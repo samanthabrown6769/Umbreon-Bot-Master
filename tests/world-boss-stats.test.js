@@ -324,10 +324,10 @@ test('new Pokémon sprite emojis preserve existing variants and distinguish Mega
     assert.equal(ctx.getPokemonSpriteEmoji({ name, isShiny: true }), emoji, name);
   }
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Wynaut', isGolden: true }), '<:9360:1573354947771371601>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Frogadier' }), '<:657:1573354950073786438>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Frogadier' }), '<:0657:1573354950073786438>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Aron', isGolden: true }), '<:9304:1562208128618209310>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mudkip' }), '<:258:1569731168088232066>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Piplup' }), '<:393:1569731162727776287>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mudkip' }), '<:0258:1569731168088232066>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Piplup' }), '<:0393:1569731162727776287>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Piplup', isGolden: true }), '<:9393:1569731123251122196>');
 });
 

@@ -678,7 +678,7 @@ function getPokemonSpriteEmojiOverrides() {
     }
     return {
       slug, name, variant,
-      emoji: emoji.replace(/^<(a?):[^:]+:/, `<$1:${String(number).padStart(3, '0')}:`),
+      emoji: emoji.replace(/^<(a?):[^:]+:/, `<$1:${String(number).padStart(4, '0')}:`),
     };
   });
 }
