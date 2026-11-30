@@ -9,6 +9,7 @@ const {
 const battle = require('../battle-effects');
 const { BOXES, LOOTBOX_EMOJI } = require('../boxes');
 const { pickWeighted } = require('../spawn-weights');
+const { pokemonInfoName } = require('../pokemon-names');
 
 const indexSource = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
@@ -301,6 +302,66 @@ test('special battle EV contributions also receive the perfect IV bonus', () => 
   result = battle.damageStats(attacker, defender, { category: 'special' }, field);
   assert.equal(result.atk, 160);
   assert.equal(result.def, 160);
+});
+
+test('lottery ticket purchases enforce a per-user per-draw cap atomically', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY, coins INTEGER);
+      CREATE TABLE lottery_state (id INTEGER PRIMARY KEY, jackpot INTEGER);
+      CREATE TABLE lottery_tickets (user_id TEXT PRIMARY KEY, ticket_count INTEGER);
+      CREATE TABLE lottery_user_stats (user_id TEXT PRIMARY KEY, lotteries_joined INTEGER DEFAULT 0, lifetime_tickets INTEGER DEFAULT 0);
+      INSERT INTO users VALUES ('u', 200000000), ('v', 200000000);
+      INSERT INTO lottery_state VALUES (1, 5000000);
+    `);
+    const ctx = vm.createContext({
+      db, LOTTERY_TICKET_PRICE: 10000, LOTTERY_MAX_TICKETS_PER_USER: 10000,
+      assertUserId: () => {},
+      getUser: (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id),
+      incrementUser: (id, updates) => db.prepare('UPDATE users SET coins = coins + ? WHERE id = ?').run(updates.coins, id),
+      getLotteryState: () => db.prepare('SELECT * FROM lottery_state WHERE id = 1').get(),
+      getUserLotteryStats: (id) => db.prepare('INSERT OR IGNORE INTO lottery_user_stats (user_id) VALUES (?)').run(id),
+    });
+    vm.runInContext(extract(dbSource, 'function buyLotteryTickets(', '\n// Picks up to 3 distinct winners'), ctx);
+    assert.equal(ctx.buyLotteryTickets('u', 9999).ticketCount, 9999);
+    const before = {
+      user: ctx.getUser('u'), state: ctx.getLotteryState(),
+      stats: db.prepare('SELECT * FROM lottery_user_stats WHERE user_id = ?').get('u'),
+    };
+    const denied = ctx.buyLotteryTickets('u', 2);
+    assert.equal(denied.error, 'ticket_limit');
+    assert.equal(denied.remaining, 1);
+    assert.deepEqual(ctx.getUser('u'), before.user);
+    assert.deepEqual(ctx.getLotteryState(), before.state);
+    assert.deepEqual(db.prepare('SELECT * FROM lottery_user_stats WHERE user_id = ?').get('u'), before.stats);
+    assert.equal(ctx.buyLotteryTickets('u', 1).ticketCount, 10000);
+    assert.equal(ctx.buyLotteryTickets('u', 1).remaining, 0);
+    assert.equal(ctx.buyLotteryTickets('v', 10001).error, 'ticket_limit');
+    assert.equal(ctx.buyLotteryTickets('v', 10000).ticketCount, 10000);
+    db.prepare("UPDATE lottery_tickets SET ticket_count = 10001 WHERE user_id = 'u'").run();
+    assert.equal(ctx.buyLotteryTickets('u', 1).remaining, 0);
+    db.prepare("DELETE FROM lottery_tickets WHERE user_id = 'u'").run();
+    assert.equal(ctx.buyLotteryTickets('u', 1).ticketCount, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('lottery reports the remaining ticket allowance', async () => {
+  let reply;
+  const ctx = vm.createContext({
+    command: 'lottery', args: ['buy', '2'], userId: 'u', PREFIX: '.',
+    getLotteryState: () => ({ ends_at: Date.now() + 3600000 }),
+    getUserLotteryStats: () => ({}), parseAmount: Number,
+    buyLotteryTickets: () => ({ error: 'ticket_limit', maxTickets: 10000, remaining: 1 }),
+    message: { reply: async (value) => { reply = value; } },
+  });
+  vm.runInContext(`async function run() { ${extract(indexSource,
+    "    if (command === 'lottery' || command === 'lot') {", "\n    if (command === 'promo') {")} }`, ctx);
+  await ctx.run();
+  assert.match(reply, /10,000 tickets/);
+  assert.match(reply, /buy \*\*1\*\* more/);
 });
 
 test('lottery draw selects all winners from ticket-weighted entries', () => {
@@ -5266,7 +5327,7 @@ test('NPC coin rewards are halved for first clears, rematches, challengers and V
   assert.match(indexSource, /Rematch won![\s\S]*?\$\{reward\.toLocaleString\(\)\}/);
 });
 
-test('EV battles do not award faction points', () => {
+test('EV and EXP battles do not award faction points', () => {
   let factionPointCalls = 0;
   const ctx = vm.createContext({
     challenge: { evStat: 'atk' },
@@ -5281,6 +5342,9 @@ test('EV battles do not award faction points', () => {
     '\n          let evResults = [];'
   );
   vm.runInContext(`function getAward() { ${award}; return factionPointsAwarded; }`, ctx);
+  assert.equal(ctx.getAward(), 0);
+  assert.equal(factionPointCalls, 0);
+  ctx.challenge = { expBattle: true };
   assert.equal(ctx.getAward(), 0);
   assert.equal(factionPointCalls, 0);
   ctx.challenge = {};
@@ -5336,12 +5400,14 @@ test('active battle reservations block both spar participants until released', (
   nextRelease();
 });
 
-test('EV battle cooldown lasts 15 seconds and expires', () => {
+test('EV and EXP battle cooldowns are independent and last 15 seconds', () => {
   let now = 1000;
   const timers = [];
   const ctx = vm.createContext({
     evBattleCooldownEndsAt: new Map(),
+    expBattleCooldownEndsAt: new Map(),
     EV_BATTLE_COOLDOWN_MS: 15000,
+    EXP_BATTLE_COOLDOWN_MS: 15000,
     Date: { now: () => now },
     setTimeout: (callback, delay) => {
       const timer = { callback, delay };
@@ -5350,7 +5416,7 @@ test('EV battle cooldown lasts 15 seconds and expires', () => {
     },
   });
   vm.runInContext(
-    extract(indexSource, 'function replyEvBattleCooldown(', '\nfunction isInteractionAlreadyAcknowledgedOrExpired('),
+    extract(indexSource, 'function replyTrainingBattleCooldown(', '\nfunction isInteractionAlreadyAcknowledgedOrExpired('),
     ctx
   );
   const message = { reply: (content) => content };
@@ -5358,11 +5424,44 @@ test('EV battle cooldown lasts 15 seconds and expires', () => {
   ctx.startEvBattleCooldown('user');
   assert.equal(timers[0].delay, 15000);
   assert.match(ctx.replyEvBattleCooldown(message, 'user'), /<t:16:R>/);
+  assert.equal(ctx.replyExpBattleCooldown(message, 'user'), null);
+  now = 2000;
+  ctx.startExpBattleCooldown('user');
+  assert.equal(timers[1].delay, 15000);
+  assert.match(ctx.replyExpBattleCooldown(message, 'user'), /EXP battle <t:17:R>/);
+  assert.equal(ctx.replyExpBattleCooldown(message, 'other'), null);
   now = 16000;
   assert.equal(ctx.replyEvBattleCooldown(message, 'user'), null);
   assert.equal(ctx.evBattleCooldownEndsAt.has('user'), false);
   timers[0].callback();
   assert.equal(ctx.evBattleCooldownEndsAt.has('user'), false);
+  assert.match(ctx.replyExpBattleCooldown(message, 'user'), /EXP battle/);
+  now = 17000;
+  assert.equal(ctx.replyExpBattleCooldown(message, 'user'), null);
+  assert.equal(ctx.expBattleCooldownEndsAt.has('user'), false);
+});
+
+test('EXP training starts its cooldown on battle end and blocks another start', async () => {
+  const ctx = vm.createContext({
+    EV_TRAINING_NPCS: [], EXP_TRAINING_NPCS: [], activeUserBattles: new Set(),
+    replyExpBattleCooldown: () => 'EXP cooldown', replyEvBattleCooldown: () => null,
+    activeBattleMessage: () => 'active battle',
+  });
+  const start = extract(indexSource, 'async function runLeagueChallenge(', '\n  const challenge = challenges[challengeIndex];');
+  vm.runInContext(`${start}\n  return 'eligible';\n}`, ctx);
+  assert.equal(await ctx.runLeagueChallenge({}, 'u', 0, ctx.EXP_TRAINING_NPCS), 'EXP cooldown');
+  assert.equal(await ctx.runLeagueChallenge({}, 'u', 0, ctx.EV_TRAINING_NPCS), 'eligible');
+  const events = [];
+  Object.assign(ctx, {
+    collector: { once: (_event, callback) => callback() },
+    releaseBattle: () => events.push('released'),
+    startExpBattleCooldown: () => events.push('exp'),
+    startEvBattleCooldown: () => events.push('ev'),
+    challenges: ctx.EXP_TRAINING_NPCS,
+    userId: 'u',
+  });
+  vm.runInContext(extract(indexSource, "  collector.once('end', () => {", '\n  if (trainerStatsIndex >= 0)'), ctx);
+  assert.deepEqual(events, ['released', 'exp']);
 });
 
 test('configured users bypass faction-change cooldown but not other faction requirements', () => {
@@ -6368,6 +6467,7 @@ test('ability details group and page the complete Pokémon list with available s
       pokemon: entries,
     }),
     db: { prepare: () => ({ all: () => [{ name: 'Mr. Mime', slug: 'mr-mime' }] }) },
+    pokemonInfoName,
     getPokemonSpriteEmoji: (pokemon) => pokemon.form_slug === 'mr-mime' ? '<:mime:123456789012345678>' : '',
     EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType,
   });
@@ -6433,6 +6533,116 @@ test('ability details group and page the complete Pokémon list with available s
   assert.match(displayed[0].description, /\*\*Primary\*\* — Primary Ability/);
   assert.match(displayed[0].description, /\*\*Secondary\*\* — Secondary Ability/);
   assert.match(displayed[0].description, /\*\*Hidden\*\* — Hidden Ability/);
+});
+
+test('move and ability info display both Nidoran names without corrupted text or duplicates', async () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const female = catalog.find((pokemon) => pokemon.slug === 'nidoran-f');
+  const male = catalog.find((pokemon) => pokemon.slug === 'nidoran-m');
+  const move = require('../data/move-info.json').captivate;
+  assert.ok(move.learners.includes('Nidoran\u2640'));
+  let payload;
+  const ctx = vm.createContext({
+    command: 'move', args: ['info', 'captivate'], PREFIX: '.', pokemonInfoName,
+    findMoveInfo: () => ({ ...move, learners: ['Nidoran\u2640', female.species_name, 'Nidoran\u2642', male.species_name] }),
+    isMaxMove: () => false, getTypeEmoji: () => '', EmbedBuilder,
+    message: { reply: async (value) => { payload = value; } },
+  });
+  vm.runInContext(`async function runMove() { ${extract(indexSource,
+    "    if ((command === 'moves' || command === 'move') && args[0]?.toLowerCase() === 'info') {",
+    "\n    if (command === 'faction' || command === 'fac') {")} }`, ctx);
+  await ctx.runMove();
+  assert.match(payload.embeds[0].toJSON().description, /Learned by\*\*\nNidoran F Nidoran M$/);
+
+  Object.assign(ctx, {
+    command: 'ability', args: ['test'], console,
+    resolvePokemonForm: () => null,
+    fetchPokemonAbilityDetails: async () => ({ name: 'Test', pokemon: [
+      { name: 'nidoran-f', slot: 1 }, { name: 'nidoran-m', slot: 1 },
+    ] }),
+    db: { prepare: () => ({ all: () => [
+      { name: female.species_name, slug: female.slug }, { name: male.species_name, slug: male.slug },
+    ] }) },
+    getPokemonSpriteEmoji: () => '',
+    sendPagedEmbeds: (_message, pages) => { payload = pages.map((page) => page.toJSON()); },
+  });
+  vm.runInContext(`async function runAbility() { ${extract(indexSource,
+    "    if (command === 'ability' || command === 'ab') {",
+    "\n    if (command === 'pokemon' || command === 'p') {")} }`, ctx);
+  await ctx.runAbility();
+  assert.match(payload[1].description, /\*\*Nidoran F\*\*.*\*\*Nidoran M\*\*/);
+  assert.doesNotMatch(payload[1].description, /â/);
+});
+
+test('Daily Hunt excludes later legendary generations and replaces unfinished ineligible hunts', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, species_name TEXT, rarity TEXT, generation TEXT, is_default INTEGER);
+      INSERT INTO pokemon_forms VALUES (1, 'Allowed', 'Legendary', 'generation-iv', 1);
+      CREATE TABLE users (id TEXT PRIMARY KEY, hunt_target_id INTEGER, hunt_target_name TEXT,
+        hunt_target_rarity TEXT, hunt_progress INTEGER, hunt_required INTEGER, hunt_completed INTEGER,
+        hunt_expires_at INTEGER, hunt_rerolls_left INTEGER);
+      INSERT INTO users VALUES ('u', 5, 'Old', 'Legendary', 1, 1, 0, 10000, 0);
+    `);
+    const insert = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, 1)');
+    for (const [id, generation] of [[5, 'generation-v'], [6, 'generation-vi'], [7, 'generation-vii'],
+      [8, 'generation-viii'], [9, 'generation-ix']]) insert.run(id, `Gen ${id}`, 'Legendary', generation);
+    const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    const ctx = vm.createContext({
+      db, getUser,
+      updateUser: (id, updates) => db.prepare(
+        `UPDATE users SET ${Object.keys(updates).map((key) => `${key} = ?`).join(', ')} WHERE id = ?`
+      ).run(...Object.values(updates), id),
+      SPECIAL_SPAWN_RESERVED_SPECIES: [],
+    });
+    vm.runInContext(extract(indexSource, 'const DAILY_HUNT_CONFIG =', '\nfunction formatPercent('), ctx);
+    for (let i = 0; i < 20; i++) assert.equal(ctx.chooseDailyHuntTarget().id, 1);
+    assert.throws(() => ctx.chooseDailyHuntTarget(1), /No Pokémon are available/);
+    for (const id of [5, 6, 7, 8, 9]) {
+      db.prepare("UPDATE users SET hunt_target_id = ?, hunt_progress = 1 WHERE id = 'u'").run(id);
+      const replaced = ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100);
+      assert.equal(replaced.hunt_target_id, 1);
+      assert.equal(replaced.hunt_progress, 0);
+      assert.equal(replaced.hunt_rerolls_left, 0);
+      assert.equal(replaced.hunt_expires_at, 10000);
+    }
+    db.prepare("UPDATE users SET hunt_target_id = 9, hunt_completed = 1 WHERE id = 'u'").run();
+    assert.equal(ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100).hunt_target_id, 9);
+    db.prepare("UPDATE users SET hunt_completed = 0, hunt_expires_at = 99 WHERE id = 'u'").run();
+    assert.equal(ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100).hunt_target_id, 9);
+    db.prepare("UPDATE users SET hunt_expires_at = ? WHERE id = 'u'").run(Date.now() + 100000);
+    let rewards = 0;
+    ctx.incrementUser = () => { rewards++; };
+    vm.runInContext(extract(indexSource, 'function recordDailyHuntCatch(', '\nfunction consumeEncounterModifier('), ctx);
+    assert.equal(ctx.recordDailyHuntCatch('u', { id: 1 }), null);
+    assert.equal(getUser('u').hunt_target_id, 1);
+    assert.equal(rewards, 0);
+    db.prepare('DELETE FROM pokemon_forms WHERE id = 1').run();
+    insert.run(10, 'Common Gen IX', 'Common', 'generation-ix');
+    assert.equal(ctx.chooseDailyHuntTarget().id, 10);
+  } finally {
+    db.close();
+  }
+});
+
+test('replacing an ineligible hunt does not consume an explicit reroll', async () => {
+  const previous = { hunt_target_id: 5, hunt_target_rarity: 'Legendary', hunt_required: 1,
+    hunt_expires_at: Date.now() + 100000, hunt_rerolls_left: 0 };
+  const replacement = { ...previous, hunt_target_id: 1, hunt_target_name: 'Allowed' };
+  let reply;
+  const ctx = vm.createContext({
+    command: 'hunt', args: ['reroll'], PREFIX: '.', userId: 'u',
+    getUser: () => previous, replaceIneligibleDailyHunt: () => replacement,
+    DAILY_HUNT_CONFIG: { Legendary: { required: 1 } },
+    message: { reply: async (value) => { reply = value; } },
+  });
+  vm.runInContext(`async function run() { ${extract(indexSource,
+    "    if (command === 'hunt' || command === 'h' || command === 'target' || command === 'hunts') {",
+    "\n    if (command === 'quest' || command === 'q') {")} }`, ctx);
+  await ctx.run();
+  assert.match(reply, /ineligible Daily Hunt target was replaced.*Allowed/);
+  assert.match(reply, /Rerolls remaining: 0/);
 });
 
 test('held-item list groups all owned Pokémon by item and pages without counting shared copies twice', async () => {

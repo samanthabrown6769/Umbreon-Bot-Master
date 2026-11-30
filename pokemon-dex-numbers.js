@@ -147,6 +147,16 @@ const LATE_SPECIES_DEX_NUMBERS = [
   ['terapagos', 8310],
   ['pecharunt', 8312],
 ];
+const GOLDEN_BASE_DEX_NUMBER_OVERRIDES = new Map([
+  ['poltchageist', 8154],
+  ['sinistcha', 8157],
+  ['okidogi', 8160],
+  ['munkidori', 8163],
+  ['fezandipiti', 8166],
+  ['ogerpon', 8169],
+  ['gouging-fire', 8178],
+  ['pecharunt', 8314],
+]);
 // Per-species shiny dex overrides for screenshot-specific entries.
 const SHINY_FORM_DEX_NUMBERS_BY_SPECIES = new Map();
 const SHINY_DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
@@ -646,7 +656,9 @@ function getGoldenDexNumber(speciesId, formSlug = null) {
       ? loadPokemonDatabase().get(formSlug)?.adminGoldenDexNumber ?? goldenForm.dexNumber : null;
     if (!isGoldenBaseForm(speciesId, formSlug)) return null;
   }
-  return loadPokemonDatabase().get(slug)?.adminGoldenDexNumber ?? GOLDEN_DEX_START - 1 + speciesId;
+  return loadPokemonDatabase().get(slug)?.adminGoldenDexNumber
+    ?? GOLDEN_BASE_DEX_NUMBER_OVERRIDES.get(slug)
+    ?? GOLDEN_DEX_START - 1 + speciesId;
 }
 
 function getGoldenSpeciesId(dexNumber) {
@@ -654,6 +666,10 @@ function getGoldenSpeciesId(dexNumber) {
   for (const [slug, override] of getAdminGoldenDexOverrides()) {
     const pokemon = pokemonBySlug.get(slug);
     if (override === dexNumber && pokemon?.is_default) return pokemon.species_id;
+  }
+  for (const slug of GOLDEN_BASE_DEX_NUMBER_OVERRIDES.keys()) {
+    const pokemon = pokemonBySlug.get(slug);
+    if (pokemon && getGoldenDexNumber(pokemon.species_id) === dexNumber) return pokemon.species_id;
   }
   const speciesId = dexNumber - GOLDEN_DEX_START + 1;
   if (speciesId > 0 && speciesId <= MAX_GOLDEN_BASE_SPECIES_ID

@@ -70,4 +70,18 @@ function regionalPokemonName(slug) {
   ].filter(Boolean).join(' ');
 }
 
-module.exports = { displayName, regionalPokemonName };
+function pokemonInfoName(name) {
+  const nidoranNames = {
+    'nidoran-f': 'Nidoran F',
+    'nidoran f': 'Nidoran F',
+    'nidoran\u2640': 'Nidoran F',
+    'nidoran\u00e2\u2122\u20ac': 'Nidoran F',
+    'nidoran-m': 'Nidoran M',
+    'nidoran m': 'Nidoran M',
+    'nidoran\u2642': 'Nidoran M',
+    'nidoran\u00e2\u2122\u201a': 'Nidoran M',
+  };
+  return nidoranNames[name.toLowerCase()] || name;
+}
+
+module.exports = { displayName, regionalPokemonName, pokemonInfoName };

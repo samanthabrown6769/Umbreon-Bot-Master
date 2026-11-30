@@ -332,6 +332,7 @@ const {
   getAutoSpawnChannel,
   getAllAutoSpawnChannels,
   LOTTERY_SCHEDULE,
+  LOTTERY_MAX_TICKETS_PER_USER,
   buyLotteryTickets,
   drawLottery,
   setLotteryChannel,
@@ -488,6 +489,7 @@ const {
   isGoldenDexNumber,
 } = require('./pokemon-dex-numbers');
 const { loadPokemonDatabase, updatePokemonDexFiles } = require('./pokemon-database');
+const { pokemonInfoName } = require('./pokemon-names');
 const { getPokedexRegion, isPokemonInPokedexRegion } = require('./pokemon-regions');
 const { getPokemonShowdownSprite } = require('./pokemon-sprites');
 const battleFx = require('./battle-effects');
@@ -1059,6 +1061,7 @@ const POKEMON_COOLDOWN_MS = 8000;
 const FISHING_COOLDOWN_MS = 20000;
 const BATTLE_COOLDOWN_MS = 45000;
 const EV_BATTLE_COOLDOWN_MS = 15000;
+const EXP_BATTLE_COOLDOWN_MS = 15000;
 function isCooldownExemptUser(userId) {
   return COOLDOWN_EXEMPT_USER_IDS.has(String(userId));
 }
@@ -1069,6 +1072,7 @@ const catchCooldowns = new Set();
 const fishCooldowns = new Set();
 const battleCooldowns = new Set();
 const evBattleCooldownEndsAt = new Map();
+const expBattleCooldownEndsAt = new Map();
 const pokemonCooldownStates = { p: new Map(), f: new Map() };
 const cooldownEndsAt = { p: new Map(), f: new Map(), battle: new Map() };
 const pokemonAbilitiesByFormId = new Map();
@@ -1116,23 +1120,39 @@ function activeBattleMessage() {
   return '⚔️ You must finish your current battle before starting another one.';
 }
 
-function replyEvBattleCooldown(message, userId) {
-  const endsAt = evBattleCooldownEndsAt.get(userId);
+function replyTrainingBattleCooldown(message, userId, cooldowns, label) {
+  const endsAt = cooldowns.get(userId);
   if (!endsAt) return null;
   if (endsAt <= Date.now()) {
-    evBattleCooldownEndsAt.delete(userId);
+    cooldowns.delete(userId);
     return null;
   }
-  return message.reply(`⏳ You can start another EV battle <t:${Math.ceil(endsAt / 1000)}:R>.`);
+  return message.reply(`⏳ You can start another ${label} battle <t:${Math.ceil(endsAt / 1000)}:R>.`);
+}
+
+function startTrainingBattleCooldown(userId, cooldowns, duration) {
+  const endsAt = Date.now() + duration;
+  cooldowns.set(userId, endsAt);
+  const timer = setTimeout(() => {
+    if (cooldowns.get(userId) === endsAt) cooldowns.delete(userId);
+  }, duration);
+  timer.unref?.();
+}
+
+function replyEvBattleCooldown(message, userId) {
+  return replyTrainingBattleCooldown(message, userId, evBattleCooldownEndsAt, 'EV');
 }
 
 function startEvBattleCooldown(userId) {
-  const endsAt = Date.now() + EV_BATTLE_COOLDOWN_MS;
-  evBattleCooldownEndsAt.set(userId, endsAt);
-  const timer = setTimeout(() => {
-    if (evBattleCooldownEndsAt.get(userId) === endsAt) evBattleCooldownEndsAt.delete(userId);
-  }, EV_BATTLE_COOLDOWN_MS);
-  timer.unref?.();
+  startTrainingBattleCooldown(userId, evBattleCooldownEndsAt, EV_BATTLE_COOLDOWN_MS);
+}
+
+function replyExpBattleCooldown(message, userId) {
+  return replyTrainingBattleCooldown(message, userId, expBattleCooldownEndsAt, 'EXP');
+}
+
+function startExpBattleCooldown(userId) {
+  startTrainingBattleCooldown(userId, expBattleCooldownEndsAt, EXP_BATTLE_COOLDOWN_MS);
 }
 
 function isInteractionAlreadyAcknowledgedOrExpired(error) {
@@ -2574,12 +2594,6 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   'mega mewtwo y': { normal: '<:7121:1566263066008756315>', shiny: '<:7122:1566263064259465326>' },
   'mewtwo mega y': { normal: '<:7121:1566263066008756315>', shiny: '<:7122:1566263064259465326>' },
   'mewtwo y mega': { normal: '<:7121:1566263066008756315>', shiny: '<:7122:1566263064259465326>' },
-  'charizard gmax': { normal: '<:GMAXCharizard:1567575571204931656>', shiny: '<:7146:1566263067334021150>' },
-  'gmax charizard': { normal: '<:GMAXCharizard:1567575571204931656>', shiny: '<:7146:1566263067334021150>' },
-  'lapras gmax': { shiny: '<:7176:1566263068650897459>' },
-  'gmax lapras': { shiny: '<:7176:1566263068650897459>' },
-  'hatterene gmax': { shiny: '<:7239:1566263070613839973>' },
-  'gmax hatterene': { shiny: '<:7239:1566263070613839973>' },
   registeel: { normal: '<:379:1566263073562562682>', shiny: '<:1379:1566263072090492938>' },
   regice: {
     normal: '<:378:1566263077941420144>',
@@ -2631,8 +2645,6 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
     normal: '<:150:1562183882885955674>',
     shiny: '<:1150:1562192202782871722>',
   },
-  'gengar gmax': { normal: '<:7151:1562192194914361455>' },
-  'gmax gengar': { normal: '<:7151:1562192194914361455>' },
   grimer: {
     normal: '<:88:1562183885817778288>',
     shiny: '<:1088:1569451545236611152>',
@@ -3002,9 +3014,9 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   'mega zygarde': { normal: '<:MegaZygarde:1567575569783193640>' },
   'zygarde mega': { normal: '<:MegaZygarde:1567575569783193640>' },
   ...Object.fromEntries([
-    ['charizard', '<:7145:1573093971868254358>', '<:sgmaxcharizard:1573093969338835035>'],
+    ['charizard', '<:7145:1573093971868254358>', '<:7146:1566263067334021150>'],
     ['cinderace', '<:7148:1573093966478573680>', '<:7149:1573093963936833578>'],
-    ['gengar', '<:gmaxgengar:1573093961604800632>', '<:7152:1573093958874304653>'],
+    ['gengar', '<:7151:1562192194914361455>', '<:7152:1573093958874304653>'],
     ['eevee', '<:7154:1573093956365852772>', '<:7155:1573093954239463444>'],
     ['machamp', '<:7157:1573093951978610728>', '<:7158:1573093949101572196>'],
     ['blastoise', '<:7160:1573093946035273769>', '<:7161:1573093943560634369>'],
@@ -3012,7 +3024,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
     ['butterfree', '<:7166:1573093935851507742>', '<:7167:1573093933624590406>'],
     ['pikachu', '<:7169:1573093930818473984>', '<:7170:1573093928176062645>'],
     ['meowth', '<:7172:1573093925701296278>', '<:7173:1573093923180777574>'],
-    ['lapras', '<:7175:1573093918277501008>', '<:sgmaxlapras:1573093915848998952>'],
+    ['lapras', '<:7175:1573093918277501008>', '<:7176:1566263068650897459>'],
     ['snorlax', '<:7178:1573093911952621669>', '<:7179:1573093908668485642>'],
     ['kingler', '<:7181:1573093905354858646>', '<:7182:1573093902951645264>'],
     ['corviknight', '<:7184:1573093900707438592>', '<:7185:1573093898698494072>'],
@@ -3035,7 +3047,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
     ['flapple', '<:7229:1573093830683533477>', '<:7230:1573093828364341298>'],
     ['urshifu single strike', '<:7232:1573093825923121342>', '<:7233:1573093823238897725>'],
     ['urshifu rapid strike', '<:7235:1573093820772515920>', '<:7236:1573093818709053511>'],
-    ['hatterene', '<:7238:1573093816473485493>', '<:sgmaxhatterene:1573093813914964109>'],
+    ['hatterene', '<:7238:1573093816473485493>', '<:7239:1566263070613839973>'],
     ['appletun', '<:7241:1573093810181771375>', '<:7242:1573093807686160394>'],
   ].flatMap(([name, normal, shiny]) => [
     [`${name} gmax`, { normal, shiny }],
@@ -3102,6 +3114,19 @@ function formatFactionFavorites(factionKey) {
 }
 
 refreshPokemonSpriteEmojis(getPokemonSpriteEmojiOverrides());
+
+function getPokedexEntryEmojis(pokemon) {
+  const rarity = pokemon.is_golden
+    ? EMOJIS.golden
+    : RARITY_EMOJIS[getDisplayRarity(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny)).toLowerCase()] || '';
+  const number = Number.isSafeInteger(pokemon.dex_number) ? String(pokemon.dex_number) : '';
+  const sprite = getPokemonSpriteEmoji(pokemon)
+    || (number && client.emojis.cache.find((emoji) =>
+      emoji.available !== false && (emoji.name === number || emoji.name === number.padStart(3, '0'))
+    )?.toString())
+    || '';
+  return [rarity, sprite].filter(Boolean).join(' ');
+}
 
 function getRarityEmojis(rarity, pokemonName = '', isShiny = false, isGolden = false) {
   const displayRarity = getDisplayRarity(rarity, pokemonName, isShiny);
@@ -3485,11 +3510,31 @@ function chooseDailyHuntTarget(excludedId = null) {
     SELECT id, species_name AS name, rarity
     FROM pokemon_forms
     WHERE is_default = 1 AND rarity IN (${rarities.map(() => '?').join(', ')}) AND id != ?
+      AND (rarity != 'Legendary' OR generation IN ('generation-i', 'generation-ii', 'generation-iii', 'generation-iv'))
     ORDER BY RANDOM()
     LIMIT 1
   `).get(...rarities, excludedId ?? 0);
   if (!target) throw new Error('No Pokémon are available for the Daily Hunt.');
   return target;
+}
+
+function replaceIneligibleDailyHunt(userId, user, now = Date.now()) {
+  if (user.hunt_target_rarity !== 'Legendary' || user.hunt_completed
+      || user.hunt_target_id <= 0 || user.hunt_expires_at <= now) return user;
+  const form = db.prepare('SELECT generation FROM pokemon_forms WHERE id = ?').get(user.hunt_target_id);
+  if (!form || ['generation-i', 'generation-ii', 'generation-iii', 'generation-iv'].includes(form.generation)) {
+    return user;
+  }
+  const target = chooseDailyHuntTarget(user.hunt_target_id);
+  updateUser(userId, {
+    hunt_target_id: target.id,
+    hunt_target_name: target.name,
+    hunt_target_rarity: target.rarity,
+    hunt_progress: 0,
+    hunt_required: DAILY_HUNT_CONFIG[target.rarity].required,
+    hunt_completed: 0,
+  });
+  return getUser(userId);
 }
 
 function formatPercent(chance) {
@@ -3526,7 +3571,9 @@ function getLegendaryEncounterRateText(
 function recordDailyHuntCatch(userId, caught) {
   return db.transaction(() => {
     const now = Date.now();
-    const user = getUser(userId);
+    const previousUser = getUser(userId);
+    const user = replaceIneligibleDailyHunt(userId, previousUser, now);
+    if (user.hunt_target_id !== previousUser.hunt_target_id) return null;
     const huntRarity = user.hunt_target_rarity;
     const config = DAILY_HUNT_CONFIG[huntRarity];
     if (
@@ -3859,7 +3906,7 @@ function rollSpecialLegendarySpawn(
 const DAILY_HUNT_SPAWN_BOOST_CHANCE = 0.1;
 
 function getActiveHuntTarget(userId) {
-  const user = getUser(userId);
+  const user = replaceIneligibleDailyHunt(userId, getUser(userId));
   const config = DAILY_HUNT_CONFIG[user.hunt_target_rarity];
   if (!config || user.hunt_completed || user.hunt_target_id <= 0 || user.hunt_expires_at <= Date.now()) {
     return null;
@@ -9902,6 +9949,9 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
   if (challenges === EV_TRAINING_NPCS) {
     const cooldownReply = replyEvBattleCooldown(message, userId);
     if (cooldownReply) return cooldownReply;
+  } else if (challenges === EXP_TRAINING_NPCS) {
+    const cooldownReply = replyExpBattleCooldown(message, userId);
+    if (cooldownReply) return cooldownReply;
   }
   const challenge = challenges[challengeIndex];
   if (!challenge || !Array.isArray(challenge.team) || !challenge.team.length) {
@@ -10086,6 +10136,7 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
   collector.once('end', () => {
     releaseBattle();
     if (challenges === EV_TRAINING_NPCS) startEvBattleCooldown(userId);
+    else if (challenges === EXP_TRAINING_NPCS) startExpBattleCooldown(userId);
   });
   if (trainerStatsIndex >= 0) {
     recordBattleTrainerFight(userId, trainerStatsIndex, partyData.map((pokemon) => ({
@@ -10285,7 +10336,7 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
           const [minFactionPoints, maxFactionPoints] = challenge.factionNpc
             ? factionPointRanges[challenge.factionNpcRole]
             : [1000, 5000];
-          const factionPointsAwarded = challenge.evStat
+          const factionPointsAwarded = challenge.evStat || challenge.expBattle
             ? 0
             : addFactionPoints(
               userId,
@@ -15119,6 +15170,12 @@ client.on('messageCreate', async (message) => {
           return message.reply(`Usage: \`${PREFIX}lottery buy <amount>\``);
         }
         const result = buyLotteryTickets(userId, amount);
+        if (result.error === 'ticket_limit') {
+          return message.reply(
+            `❌ You can hold at most **${result.maxTickets.toLocaleString()} tickets** per lottery. ` +
+            `You can buy **${result.remaining.toLocaleString()}** more.`
+          );
+        }
         if (result.error === 'insufficient_coins') {
           return message.reply(
             `❌ You need **${result.totalCost.toLocaleString()} PokéCoins** to buy **${amount.toLocaleString()}** ticket(s)!`
@@ -15155,6 +15212,7 @@ client.on('messageCreate', async (message) => {
         })
         .setDescription(
           '• Every ticket is a separate entry, so more tickets means a higher chance to win!\n' +
+          `• Maximum **${LOTTERY_MAX_TICKETS_PER_USER.toLocaleString()} tickets** per user per lottery.\n` +
           '• Ticket buying is blocked **5 minutes before & after** the lottery ends.\n' +
           '• **75% of the purchase cost** is deposited into the jackpot (25% tax)\n\n' +
           `**1st winner:** 50% of the jackpot${nextGoldenPrize ? ` + ${EMOJIS.golden} **${nextGoldenPrize.name}**!` : ''}\n` +
@@ -18426,9 +18484,9 @@ client.on('messageCreate', async (message) => {
         const sprite = getPokemonSpriteEmoji(pokemon);
         const embed = new EmbedBuilder()
           .setColor(0x5865f2)
-          .setTitle(`${pokemon.name} — Abilities`)
+          .setTitle(`${pokemonInfoName(pokemon.name)} — Abilities`)
           .setDescription(
-            `${sprite ? `${sprite} **${pokemon.name}**\n` : ''}` +
+            `${sprite ? `${sprite} **${pokemonInfoName(pokemon.name)}**\n` : ''}` +
             `**Pokédex number:** #${dexNumber}\n\n${abilityLines.join('\n')}\n\n` +
             `Use \`${PREFIX}ability <ability name>\` to read about an ability.`
           );
@@ -18457,7 +18515,7 @@ client.on('messageCreate', async (message) => {
       ]);
       for (const entry of ability.pokemon) {
         const form = formsBySlug.get(entry.name.toLowerCase());
-        const name = form?.name || entry.name.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+        const name = pokemonInfoName(form?.name || entry.name.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()));
         const sprite = getPokemonSpriteEmoji({ name, form_slug: entry.name });
         const category = entry.hidden ? 'Hidden Ability'
           : entry.slot === 1 ? 'Primary Ability' : entry.slot === 2 ? 'Secondary Ability' : 'Other Standard Ability';
@@ -20055,8 +20113,10 @@ client.on('messageCreate', async (message) => {
       if (args.length > 1 || (args[0] && huntSub !== 'reroll')) {
         return message.reply(`Usage: \`${PREFIX}hunt [reroll]\` (alias: \`${PREFIX}h [rr]\`).`);
       }
-      let user = getUser(userId);
       const now = Date.now();
+      const previousUser = getUser(userId);
+      let user = replaceIneligibleDailyHunt(userId, previousUser, now);
+      const huntReplaced = user.hunt_target_id !== previousUser.hunt_target_id;
       const currentHuntConfig = DAILY_HUNT_CONFIG[user.hunt_target_rarity];
       const hasCurrentHunt = currentHuntConfig
         && user.hunt_target_id > 0
@@ -20082,6 +20142,11 @@ client.on('messageCreate', async (message) => {
             `You can reroll it once more today with \`${PREFIX}hunt reroll\`.`
           );
         }
+      } else if (huntReplaced && huntSub === 'reroll') {
+        return message.reply(
+          `🎯 Your ineligible Daily Hunt target was replaced with **${user.hunt_target_name}** (${user.hunt_target_rarity}). ` +
+          `Rerolls remaining: ${user.hunt_rerolls_left}.`
+        );
       } else if (huntSub === 'reroll') {
         if (user.hunt_rerolls_left <= 0) {
           return message.reply('❌ You have already used today’s Daily Hunt reroll.');
@@ -20122,7 +20187,10 @@ client.on('messageCreate', async (message) => {
         .setFooter({ text: `${Math.floor(remainingSeconds / 3600)}h ${Math.floor((remainingSeconds % 3600) / 60)}m remaining` });
       const huntImage = getHuntTargetSprite(user);
       if (huntImage) embed.setImage(huntImage);
-      return message.reply({ embeds: [embed] });
+      return message.reply({
+        ...(huntReplaced ? { content: '🎯 Your ineligible Daily Hunt target was replaced.' } : {}),
+        embeds: [embed],
+      });
     }
 
     if (command === 'quest' || command === 'q') {
@@ -20200,7 +20268,7 @@ client.on('messageCreate', async (message) => {
         ORDER BY species_id, id
       `).all());
       const dexEntries = db.prepare(`
-        SELECT id, species_id, name, rarity
+        SELECT id, species_id, name, slug AS form_slug, rarity
         FROM pokemon_forms
         WHERE is_default = 1
       `).all().flatMap((pokemon) => {
@@ -20215,7 +20283,7 @@ client.on('messageCreate', async (message) => {
       ));
       const total = dexEntries.length;
       const formEntryRows = db.prepare(`
-        SELECT id, species_id, name, rarity
+        SELECT id, species_id, name, slug AS form_slug, rarity
         FROM pokemon_forms
         WHERE is_default = 0
       `).all().filter((pokemon) => /gmax|gigantamax|eternamax|\bmega\b/i.test(pokemon.name));
@@ -20293,13 +20361,9 @@ client.on('messageCreate', async (message) => {
             : seenBySpecies.has(pokemon.species_id)
               ? '<:uncaught:1560340193108566177>'
               : '<:empty:1560342156630167764>';
-          const rarityEmoji = pokemon.is_golden
-            ? EMOJIS.golden
-            : getPokemonSpriteEmoji(pokemon)
-              ? RARITY_EMOJIS[getDisplayRarity(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny)).toLowerCase()] || ''
-              : getRarityEmojis(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny));
+          const entryEmojis = getPokedexEntryEmojis(pokemon);
           const displayName = pokemon.is_golden ? `Golden ${pokemon.name}` : pokemon.is_shiny ? `Shiny ${pokemon.name}` : pokemon.name;
-          return `\`${String(pokemon.dex_number).padStart(4, '0')}\` ${marker} ${rarityEmoji} ${getPokemonSpriteEmoji(pokemon)} **${displayName}**`;
+          return `\`${String(pokemon.dex_number).padStart(4, '0')}\` ${marker} ${entryEmojis} **${displayName}**`;
         }).join('\n') || 'No entries.';
         const uniqueCount = dexRegion
           ? [...caughtByEntry.keys()].filter((key) =>
@@ -20695,9 +20759,9 @@ client.on('messageCreate', async (message) => {
             { name: 'Dex Number', value: `#${dexNumber}`, inline: true },
             {
               name: 'Rarity',
-              value: goldenEntry
-                ? `${EMOJIS.golden} Golden`
-                : `${RARITY_EMOJIS[getDisplayRarity(pokemon.rarity, pokemon.name, shinyEntry).toLowerCase()] || ''} ${getDisplayRarity(pokemon.rarity, pokemon.name, shinyEntry)}`,
+              value: `${getPokedexEntryEmojis({
+                ...pokemon, form_slug: pokemon.slug, is_shiny: shinyEntry, is_golden: goldenEntry, dex_number: dexNumber,
+              })} ${goldenEntry ? 'Golden' : getDisplayRarity(pokemon.rarity, pokemon.name, shinyEntry)}`.trim(),
               inline: true,
             },
             { name: 'Ingame', value: `🌐 ${ingameCount.toLocaleString()}`, inline: true },
@@ -22049,7 +22113,7 @@ client.on('messageCreate', async (message) => {
       const dynamicMaxLearners = isMaxMove(move) || move.name.startsWith('G-Max ')
         ? getGigantamaxMoveLearners(move.name)
         : null;
-      const learnersList = dynamicMaxLearners || move.learners || [];
+      const learnersList = [...new Set((dynamicMaxLearners || move.learners || []).map(pokemonInfoName))];
       const learnersPerPage = 15;
       const totalPages = Math.max(1, Math.ceil(learnersList.length / learnersPerPage));
       let currentPage = 1;

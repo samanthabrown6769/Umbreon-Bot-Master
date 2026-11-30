@@ -10280,6 +10280,7 @@ function getAllAutoSpawnChannels() {
 }
 
 const LOTTERY_TICKET_PRICE = 10000;
+const LOTTERY_MAX_TICKETS_PER_USER = 10000;
 const LOTTERY_BASE_JACKPOT = 5000000;
 const LOTTERY_FIRST_PLACE_EXCLUDED_USER_ID = '1497863323318882354';
 const LOTTERY_NON_WINNER_USER_IDS = new Set([
@@ -10342,6 +10343,11 @@ function buyLotteryTickets(userId, amount) {
     throw new TypeError('Ticket amount must be a positive integer.');
   }
   return db.transaction(() => {
+    const existing = db.prepare('SELECT ticket_count FROM lottery_tickets WHERE user_id = ?').get(userId);
+    const remaining = Math.max(0, LOTTERY_MAX_TICKETS_PER_USER - (existing?.ticket_count || 0));
+    if (amount > remaining) {
+      return { error: 'ticket_limit', maxTickets: LOTTERY_MAX_TICKETS_PER_USER, remaining };
+    }
     const user = getUser(userId);
     const totalCost = amount * LOTTERY_TICKET_PRICE;
     if (user.coins < totalCost) return { error: 'insufficient_coins', totalCost };
@@ -10350,7 +10356,6 @@ function buyLotteryTickets(userId, amount) {
     const state = getLotteryState();
     db.prepare('UPDATE lottery_state SET jackpot = jackpot + ? WHERE id = ?').run(addedToJackpot, state.id);
     getUserLotteryStats(userId);
-    const existing = db.prepare('SELECT ticket_count FROM lottery_tickets WHERE user_id = ?').get(userId);
     if (existing) {
       db.prepare('UPDATE lottery_tickets SET ticket_count = ticket_count + ? WHERE user_id = ?').run(amount, userId);
     } else {
@@ -11718,6 +11723,7 @@ module.exports = {
   getAutoSpawnChannel,
   getAllAutoSpawnChannels,
   LOTTERY_SCHEDULE,
+  LOTTERY_MAX_TICKETS_PER_USER,
   buyLotteryTickets,
   drawLottery,
   setLotteryChannel,

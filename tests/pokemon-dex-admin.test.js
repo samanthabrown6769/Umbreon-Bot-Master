@@ -8,6 +8,35 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 
+test('selected Golden base entries use their normal Dex number plus two without collisions', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const { getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber } = require('../pokemon-dex-numbers');
+  const numbers = getPokemonDexNumbers(catalog);
+  for (const slug of [
+    'poltchageist', 'sinistcha', 'okidogi', 'munkidori', 'fezandipiti', 'ogerpon', 'gouging-fire', 'pecharunt',
+  ]) {
+    const pokemon = catalog.find((entry) => entry.slug === slug);
+    const golden = numbers.get(pokemon.id).dexNumber + 2;
+    assert.equal(getGoldenDexNumber(pokemon.species_id), golden, slug);
+    assert.equal(getGoldenDexNumber(pokemon.species_id, slug), golden, slug);
+    assert.equal(getGoldenSpeciesId(golden), pokemon.species_id, slug);
+    assert.equal(isGoldenDexNumber(golden), true, slug);
+    assert.equal(getGoldenSpeciesId(9000 + pokemon.species_id), null, slug);
+    for (const other of catalog) {
+      const otherNumbers = numbers.get(other.id);
+      assert.notEqual(otherNumbers.dexNumber, golden, `${slug} conflicts with ${other.slug} normal`);
+      assert.notEqual(otherNumbers.shinyDexNumber, golden, `${slug} conflicts with ${other.slug} shiny`);
+      if (other.slug !== slug) {
+        assert.notEqual(getGoldenDexNumber(other.species_id, other.slug), golden, `${slug} conflicts with ${other.slug} golden`);
+      }
+    }
+  }
+  for (const slug of ['archaludon', 'hydrapple', 'raging-bolt', 'iron-boulder', 'iron-crown', 'terapagos']) {
+    const pokemon = catalog.find((entry) => entry.slug === slug);
+    assert.equal(getGoldenDexNumber(pokemon.species_id), 9000 + pokemon.species_id, slug);
+  }
+});
+
 test('dex updates persist by variant across reload and dex regeneration', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pokemon-dex-admin-'));
   try {
@@ -94,6 +123,11 @@ test('dex updates persist by variant across reload and dex regeneration', () => 
     assert.equal(rebuiltForms.find((form) => form.slug === regional.slug).shiny_dex_number, 200005);
     const rebuiltGolden = JSON.parse(fs.readFileSync(path.join(directory, 'pokemon-database', 'golden-dex.json'), 'utf8'));
     assert.equal(rebuiltGolden.find((form) => form.slug === regional.slug).dex_number, 200006);
+    assert.equal(rebuiltGolden.find((form) => form.slug === 'pecharunt').dex_number, 8314);
+    database.updatePokemonDexFiles('pecharunt', 'golden', 200010);
+    assert.equal(dex.getGoldenDexNumber(1025), 200010);
+    assert.equal(dex.getGoldenSpeciesId(200010), 1025);
+    assert.equal(dex.getGoldenSpeciesId(8314), null);
     const before = fs.readFileSync(catalogFile, 'utf8');
     assert.throws(() => database.updatePokemonDexFiles('not-in-catalog', 'normal', 200007), /missing from the catalog/);
     assert.equal(fs.readFileSync(catalogFile, 'utf8'), before);

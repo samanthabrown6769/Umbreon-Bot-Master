@@ -182,6 +182,52 @@ test('sprite emoji overrides apply by variant and retain built-in fallbacks', ()
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Iron Bundle' }), '');
 });
 
+test('Pokédex entries display rarity before the correct variant sprite', () => {
+  const cachedEmojis = [
+    { name: '001', available: true, toString: () => '<:001:111>' },
+    { name: '1001', available: true, toString: () => '<:1001:222>' },
+    { name: '9001', available: true, toString: () => '<:9001:333>' },
+    { name: '9999', available: false, toString: () => '<:9999:444>' },
+  ];
+  const context = vm.createContext({
+    client: { emojis: { cache: cachedEmojis } },
+    EMOJIS: { golden: '[golden]' },
+    RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]', gmax: '[gmax]', 'shiny gmax': '[shiny gmax]' },
+    getDisplayRarity: (rarity, name, shiny) =>
+      /gmax/i.test(name) ? (shiny ? 'Shiny Gmax' : 'Gmax') : (shiny ? 'Shiny' : rarity),
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
+  for (const [name, shiny, number, expected] of [
+    ['Hatterene Gmax', true, 7239, '[shiny gmax] <:7239:1566263070613839973>'],
+    ['Lapras Gmax', true, 7176, '[shiny gmax] <:7176:1566263068650897459>'],
+    ['Charizard Gmax', true, 7146, '[shiny gmax] <:7146:1566263067334021150>'],
+    ['Gengar Gmax', false, 7151, '[gmax] <:7151:1562192194914361455>'],
+  ]) {
+    assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Common', is_shiny: shiny, dex_number: number }), expected);
+  }
+  const pokemon = { name: 'Unmapped', rarity: 'Common' };
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, dex_number: 1 }), '[common] <:001:111>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:1001:222>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_golden: 1, dex_number: 9001 }), '[golden] <:9001:333>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, dex_number: 9999 }), '[common]');
+  context.refreshPokemonSpriteEmojis([
+    { slug: 'unmapped', name: 'Unmapped', variant: 'shiny', emoji: '<:override:555>' },
+  ]);
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:override:555>');
+  Object.assign(context, {
+    entries: [{ name: 'Hatterene Gmax', rarity: 'Common', species_id: 858, id: 10221,
+      is_form: 1, is_shiny: 1, dex_number: 7239 }],
+    caughtForms: new Set(), caughtByEntry: new Map(), seenBySpecies: new Set(),
+  });
+  vm.runInContext(`function renderEntries() {
+    ${extract(indexSource, '        const description = entries.map((pokemon) => {', '\n        const uniqueCount =')}
+    return description;
+  }`, context);
+  assert.equal(context.renderEntries(),
+    '`7239` <:empty:1560342156630167764> [shiny gmax] <:7239:1566263070613839973> **Shiny Hatterene Gmax**');
+});
+
 test('Primal Groudon migration fixes the old PC override without replacing custom overrides', () => {
   const db = new Database(':memory:');
   try {

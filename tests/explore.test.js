@@ -550,9 +550,9 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
   const context = vm.createContext({});
   vm.runInContext(extract('const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   const forms = [
-    ['charizard', '1573093971868254358', '1573093969338835035'],
+    ['charizard', '1573093971868254358', '1566263067334021150'],
     ['cinderace', '1573093966478573680', '1573093963936833578'],
-    ['gengar', '1573093961604800632', '1573093958874304653'],
+    ['gengar', '1562192194914361455', '1573093958874304653'],
     ['eevee', '1573093956365852772', '1573093954239463444'],
     ['machamp', '1573093951978610728', '1573093949101572196'],
     ['blastoise', '1573093946035273769', '1573093943560634369'],
@@ -560,7 +560,7 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
     ['butterfree', '1573093935851507742', '1573093933624590406'],
     ['pikachu', '1573093930818473984', '1573093928176062645'],
     ['meowth', '1573093925701296278', '1573093923180777574'],
-    ['lapras', '1573093918277501008', '1573093915848998952'],
+    ['lapras', '1573093918277501008', '1566263068650897459'],
     ['snorlax', '1573093911952621669', '1573093908668485642'],
     ['kingler', '1573093905354858646', '1573093902951645264'],
     ['corviknight', '1573093900707438592', '1573093898698494072'],
@@ -583,7 +583,7 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
     ['flapple', '1573093830683533477', '1573093828364341298'],
     ['urshifu single strike', '1573093825923121342', '1573093823238897725'],
     ['urshifu rapid strike', '1573093820772515920', '1573093818709053511'],
-    ['hatterene', '1573093816473485493', '1573093813914964109'],
+    ['hatterene', '1573093816473485493', '1566263070613839973'],
     ['appletun', '1573093810181771375', '1573093807686160394'],
   ];
   for (const [name, normal, shiny] of forms) {
@@ -595,10 +595,10 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
     assert.match(context.getPokemonSpriteEmoji({ form_slug: `${name.replace(/ /g, '-')}-gmax` }), new RegExp(`:${normal}>$`));
   }
   const updatedNames = {
-    charizard: ['7145', null], cinderace: ['7148', '7149'], gengar: [null, '7152'],
+    charizard: ['7145', '7146'], cinderace: ['7148', '7149'], gengar: ['7151', '7152'],
     eevee: ['7154', '7155'], machamp: ['7157', '7158'], blastoise: ['7160', '7161'],
     venusaur: ['7163', '7164'], butterfree: ['7166', '7167'], pikachu: ['7169', '7170'],
-    meowth: ['7172', '7173'], lapras: ['7175', null], snorlax: ['7178', '7179'], kingler: ['7181', '7182'],
+    meowth: ['7172', '7173'], lapras: ['7175', '7176'], snorlax: ['7178', '7179'], kingler: ['7181', '7182'],
     corviknight: ['7184', '7185'], melmetal: ['7187', '7188'], garbodor: ['7190', '7191'],
     alcremie: ['7193', '7194'], toxtricity: ['7196', '7197'], 'toxtricity amped': ['7196', '7197'],
     'toxtricity low key': ['7196', '7197'], coalossal: ['7199', '7200'], grimmsnarl: ['7202', '7203'],
@@ -606,7 +606,7 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
     duraludon: ['7214', '7215'], inteleon: ['7217', '7218'], orbeetle: ['7220', '7221'],
     drednaw: ['7223', '7224'], copperajah: ['7226', '7227'], flapple: ['7229', '7230'],
     'urshifu single strike': ['7232', '7233'], 'urshifu rapid strike': ['7235', '7236'],
-    hatterene: ['7238', null], appletun: ['7241', '7242'],
+    hatterene: ['7238', '7239'], appletun: ['7241', '7242'],
   };
   for (const [name, normal, shiny] of forms) {
     const names = updatedNames[name];
