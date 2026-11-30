@@ -44,6 +44,8 @@ test('admin sprite and emoji overrides survive a database reopen and catalog ref
       const context = vm.createContext({
         db, URL, loadPokemonDatabase: () => records, setSpriteOverrides: (value) => { animated = value; },
         setGoldenSpriteOverrides: () => {},
+        getPokemonDexNumbers: () => new Map([[1, { dexNumber: 991, shinyDexNumber: 1991 }]]),
+        getGoldenDexNumber: () => 9991,
       });
       vm.runInContext(extract(dbSource, 'function updatePokemonSpriteLinks(', '\nconst pokemonMovesPath'), context);
       return context;
@@ -55,6 +57,7 @@ test('admin sprite and emoji overrides survive a database reopen and catalog ref
     assert.equal(animated.get('iron-bundle').shiny, 'https://example.test/shiny');
     context.setPokemonSpriteEmoji(1, 'normal', '<:IronBundle:123456789012345678>');
     context.setPokemonSpriteEmoji(1, 'shiny', '<a:ShinyBundle:123456789012345679>');
+    context.setPokemonSpriteEmoji(1, 'golden', '<:GoldenBundle:123456789012345680>');
     assert.throws(() => context.setPokemonSpriteEmoji(1, 'normal', 'not-an-emoji'), /custom Discord emoji/);
     db.close();
 
@@ -69,8 +72,12 @@ test('admin sprite and emoji overrides survive a database reopen and catalog ref
     assert.equal(animated.get('iron-bundle').normal, 'https://example.test/new-normal');
     assert.equal(animated.get('iron-bundle').shiny, 'https://example.test/shiny');
     const rows = context.getPokemonSpriteEmojiOverrides();
-    assert.equal(rows.length, 2);
-    assert.equal(rows.find((row) => row.variant === 'shiny').emoji, '<a:ShinyBundle:123456789012345679>');
+    assert.equal(rows.length, 3);
+    assert.equal(rows.find((row) => row.variant === 'normal').emoji, '<:991:123456789012345678>');
+    assert.equal(rows.find((row) => row.variant === 'shiny').emoji, '<a:1991:123456789012345679>');
+    assert.equal(rows.find((row) => row.variant === 'golden').emoji, '<:9991:123456789012345680>');
+    assert.equal(db.prepare("SELECT emoji FROM pokemon_admin_emojis WHERE variant = 'shiny'").get().emoji,
+      '<a:ShinyBundle:123456789012345679>');
   } finally {
     db.close();
     fs.unlinkSync(filename);

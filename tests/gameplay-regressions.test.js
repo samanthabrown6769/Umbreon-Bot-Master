@@ -785,7 +785,7 @@ test('failed catches show the Pokémon image at the bottom of one encounter embe
     currentStreak: 9,
     playerRoll: 77,
     targetRate: 70,
-    resultNinjaBoostText: '',
+    channelBoostText: '',
     image: 'https://example.test/combee.png',
     EmbedBuilder,
     halloweenEvent: {},
@@ -799,6 +799,7 @@ test('failed catches show the Pokémon image at the bottom of one encounter embe
     recordPokemonSeen: () => {},
     resetRarityStreaks: () => {},
     getRemainingBalls: () => 'Pokeballs: 79 • Greatballs: 106',
+    spawnMessageContent: '',
     editEncounter: async (payload) => edits.push(payload),
   });
   const failedCatch = extract(indexSource, '    if (!isSuccess) {', '\n    const { finalAmount: coinsEarned }');
@@ -815,9 +816,9 @@ test('failed catches show the Pokémon image at the bottom of one encounter embe
   assert.equal(embed.image.url, 'https://example.test/combee.png');
   assert.equal(embed.thumbnail, undefined);
   assert.doesNotMatch(embed.description, /Patreon catch rate/);
-  ctx.resultNinjaBoostText = ' (+5% Patreon catch rate)';
+  ctx.channelBoostText = ' (+5% channel boost)';
   await ctx.run();
-  assert.match(edits[1].embeds[0].toJSON().description, /Your catch rate: \*\*70%\*\* \(\+5% Patreon catch rate\)/);
+  assert.match(edits[1].embeds[0].toJSON().description, /Your catch rate: \*\*70%\*\* \(\+5% channel boost\)/);
 });
 
 test('failed catch processing reuses the encounter rarity-streak state', async () => {
@@ -833,6 +834,7 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
     getUser: () => ({ pokeballs: 5, greatballs: 0, ultraballs: 0, masterballs: 0, premierballs: 0 }),
     incrementUser: () => {},
     getPatreonPerks: () => ({ catchBoost: 0 }),
+    isPokemonVariantRemoved: () => false,
     getBallCatchRate: () => 0,
     getCatchingCharmCritChance: () => 0,
     getCatchCoinReward: () => 1,
@@ -847,13 +849,14 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
     factionLogoPrefix: () => '',
     heldItemEncounterHint: () => '',
     spawnMessage: { id: 'spawn', edit: async (payload) => edits.push(payload) },
+    spawnMessageContent: '',
     inline: null,
     interaction: null,
     message: { author: { username: 'Trainer' } },
     target: { id: 1, name: 'Combee', rarity: 'Uncommon', isShiny: false, isGolden: false },
     catchDisplayRarity: 'Uncommon',
     rarityData: { rateText: '30% encounter rate' },
-    ninjaBoostText: '',
+    channelBoostText: '',
     guaranteedCatch: false,
     encounterCatchBonus: 0,
     channelCatchRateBoost: 0,
@@ -956,7 +959,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
     ancientFossilDropText: '',
     arceusPlateDropText: '',
     targetRate: 70,
-    resultNinjaBoostText: '',
+    channelBoostText: '',
     playerRoll: 77,
     remainingBalls: 'Pokeballs: 79',
     isFishing: false,
@@ -976,8 +979,8 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.equal(successEmbed.image.url, 'https://example.test/combee.png');
   assert.equal(successEmbed.thumbnail, undefined);
   assert.doesNotMatch(successEmbed.description, /Patreon catch rate/);
-  successContext.resultNinjaBoostText = ' (+5% Patreon catch rate)';
-  assert.match(successContext.buildSuccessEmbed().description, /Your catch rate: 70% \(\+5% Patreon catch rate\)/);
+  successContext.channelBoostText = ' (+5% channel boost)';
+  assert.match(successContext.buildSuccessEmbed().description, /Your catch rate: 70% \(\+5% channel boost\)/);
   successContext.isFishing = true;
   successContext.EMOJIS.fishingtoken = '🎣';
   successContext.fishingTokensEarned = 1;
@@ -1072,19 +1075,16 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.match(catchEdit, /embeds: \[successEmbed\]/);
 });
 
-test('catch result displays the applicable Patreon boost, including for shared catches', () => {
-  const ctx = vm.createContext({
-    allowAnyUserCatch: false, ninjaBoostText: ' (+5% Patreon catch rate)',
-    userId: 'catcher', getPatreonPerks: () => ({ catchBoost: 0 }),
-  });
-  vm.runInContext(extract(indexSource, 'function formatPatreonCatchBoost(', '\nfunction getBallCatchRate('), ctx);
-  const resultBoost = extract(indexSource, '    const resultNinjaBoostText =', '\n    const used =');
-  vm.runInContext(`function getResultBoost() { ${resultBoost} return resultNinjaBoostText; }`, ctx);
-  assert.equal(ctx.getResultBoost(), ' (+5% Patreon catch rate)');
-  ctx.allowAnyUserCatch = true;
-  assert.equal(ctx.getResultBoost(), '');
-  ctx.getPatreonPerks = () => ({ catchBoost: 5 });
-  assert.equal(ctx.getResultBoost(), ' (+5% Patreon catch rate)');
+test('encounter text shows the actual channel boost and omits it when inactive', () => {
+  const ctx = vm.createContext({ mode: 'catch', isFishing: false, channelBoostText: '' });
+  vm.runInContext(extract(indexSource, 'function formatChannelCatchBoost(', '\nfunction getBallCatchRate('), ctx);
+  const catchRateText = extract(indexSource, '  const catchRateText =', '\n  const tracksRarityStreak');
+  vm.runInContext(`function renderCatchRateText() { ${catchRateText} return catchRateText; }`, ctx);
+  for (const [boost, expected] of [[0, ''], [5, '**Catch rate boost:** (+5% channel boost)\n'],
+    [10, '**Catch rate boost:** (+10% channel boost)\n']]) {
+    ctx.channelBoostText = ctx.formatChannelCatchBoost(boost);
+    assert.equal(ctx.renderCatchRateText(), expected);
+  }
 });
 
 test('clan leave requires confirmation and notifies its leader', async () => {
@@ -1232,7 +1232,7 @@ test('spawn Balldex progress includes the Pokémon sprite and caught ball count'
       { key: 'gb', locked: 'gb-locked', unlocked: 'gb-unlocked' },
     ],
     db: { prepare: () => ({ all: () => [{ species_id: 12, caught_ball: 'pb' }] }) },
-    getPokemonSpriteEmoji: () => '<:WalkingWake:1568037632376569968>',
+    getPokemonSpriteEmoji: () => '<:7973:1568037632376569968>',
   });
   vm.runInContext(
     extract(indexSource, 'function getBallDexCaughtMap(', '\nfunction getBallDexIconsForCatch(')
@@ -1241,7 +1241,7 @@ test('spawn Balldex progress includes the Pokémon sprite and caught ball count'
   );
   assert.equal(
     ctx.getBallDexProgressDisplay('trainer', { speciesId: 12, name: 'Walking Wake' }),
-    '**Ball Dex:** <:WalkingWake:1568037632376569968> pb-unlockedgb-locked `[1/2]`'
+    '**Ball Dex:** <:7973:1568037632376569968> pb-unlockedgb-locked `[1/2]`'
   );
 });
 
@@ -3513,6 +3513,19 @@ test('promo scheduling respects its start and end timestamps', () => {
   assert.equal(ctx.isPromoActive(promo, Date.parse('2026-11-29T05:00:00.000Z')), false);
 });
 
+test('promo history displays Golden Munchlax as a previous promotion', () => {
+  const history = require('../promo').getPastPromos();
+  const ctx = vm.createContext({
+    history, promos: [], perPage: 8, totalPages: Math.ceil(history.length / 8), page: 0,
+    EMOJIS: { golden: '[golden]' }, EmbedBuilder,
+  });
+  const buildHistory = extract(indexSource, '        const buildHistoryEmbed =', '\n        const buildHistoryRows =');
+  const description = vm.runInContext(`${buildHistory}\nbuildHistoryEmbed().toJSON().description`, ctx);
+  assert.match(description, /Current Promo:\*\* None/);
+  assert.match(description, /Past Promos:[\s\S]*Golden Munchlax[\s\S]*Golden Apple Promo/);
+  assert.match(description, /November 24, 2026 — November 28, 2026/);
+});
+
 function battleContext() {
   const player = mon('Attacker', ['psychic']);
   const enemy = mon('Defender', ['ghost']);
@@ -4294,8 +4307,8 @@ test('Grimer, Muk, and Walking Wake use their supplied sprite emojis', () => {
   );
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Grimer', isShiny: true }), '<:1088:1569451545236611152>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Muk', isShiny: true }), '<:1089:1569451543160430724>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake' }), '<:WalkingWake:1568037632376569968>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake', isShiny: true }), '<:SWalkingWake:1568037630292140142>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake' }), '<:7973:1568037632376569968>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake', isShiny: true }), '<:7974:1568037630292140142>');
 });
 
 test('requested item, currency, ball, rarity and mega stone emojis are used', () => {
@@ -5738,7 +5751,7 @@ test('new event checklists post once per configured channel and retry failures',
   assert.deepEqual(sent.map((entry) => entry.channel), ['channel-one', 'channel-two']);
   assert.equal(sent[0].embed.title, 'November Part 2 Event Checklist');
   assert.match(sent[0].embed.description, /Shiny Gastly/);
-  assert.match(sent[0].embed.description, /WalkingWake/);
+  assert.match(sent[0].embed.description, /<:7973:1568037632376569968>/);
   assert.match(sent[0].embed.description, /Turquoise Rookidee/);
   assert.match(sent[0].embed.description, /`\.e cl`/);
 

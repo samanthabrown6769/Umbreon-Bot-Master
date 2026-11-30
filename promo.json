@@ -2,6 +2,13 @@
   "_help": "Configure promos. Edits apply without a bot restart. Each promo: speciesId is the National Dex number of the BASE form (golden sprite auto-generated); itemName/itemEmoji is the promo currency; optional startsAt/endsAt ISO timestamps control when it is active; drops.<source>.oneIn sets the 1-in-N drop chance (set enabled to false to disable). Multiple promos run at once; ;promo shows buttons to switch between them.",
   "history": [
     {
+      "name": "Golden Munchlax",
+      "promoName": "Golden Apple Promo",
+      "start": "November 24, 2026",
+      "end": "November 28, 2026",
+      "emoji": "<:goldenapple:1566807968509595819>"
+    },
+    {
       "name": "Golden Bulbasaur",
       "promoName": "Golden Leaf Promo",
       "end": "November 4, 2026",
