@@ -785,6 +785,7 @@ refreshCurrentEvent();
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildEmojisAndStickers,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.DirectMessages,
@@ -3124,10 +3125,9 @@ function getPokedexEntryEmojis(pokemon) {
     && /^\d+$/.test(emoji.name) && Number(emoji.name) === pokemon.dex_number;
   const configuredSprite = getPokemonSpriteEmoji(pokemon);
   const spriteId = configuredSprite.match(/^<a?:[^:]+:(\d+)>$/)?.[1];
-  const sprite = configuredSprite
-    ? client.emojis.cache.get(spriteId)
-    : client.emojis.cache.find(matchesDex);
-  const matchingSprite = matchesDex(sprite) ? sprite.toString() : '';
+  const configuredEmoji = client.emojis.cache.get(spriteId);
+  const sprite = matchesDex(configuredEmoji) ? configuredEmoji : client.emojis.cache.find(matchesDex);
+  const matchingSprite = sprite ? sprite.toString() : '';
   return [rarity, matchingSprite].filter(Boolean).join(' ');
 }
 

@@ -261,17 +261,21 @@ test('Pokédex entries display rarity before the correct variant sprite', () => 
   const override = addEmoji('555', '1001', true, true);
   assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <a:1001:555>');
   override.name = 'wrong';
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny]');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:1001:222>');
   override.name = '1001';
   override.available = false;
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny]');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:1001:222>');
   cachedEmojis.delete('555');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:1001:222>');
+  cachedEmojis.delete('222');
   assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny]');
   const hatterene = cachedEmojis.get('1566263070613839973');
+  addEmoji('666', '7239');
   hatterene.name = '7240';
   assert.equal(context.getPokedexEntryEmojis({
     name: 'Hatterene Gmax', rarity: 'Common', is_shiny: 1, dex_number: 7239,
-  }), '[shiny gmax]');
+  }), '[shiny gmax] <:7239:666>');
+  cachedEmojis.delete('666');
   hatterene.name = 'Hatterene';
   assert.equal(context.getPokedexEntryEmojis({
     name: 'Hatterene Gmax', rarity: 'Common', is_shiny: 1, dex_number: 7239,
