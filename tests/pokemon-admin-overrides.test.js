@@ -189,6 +189,44 @@ test('sprite emoji overrides apply by variant and retain built-in fallbacks', ()
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Iron Bundle' }), '');
 });
 
+test('supplied sprite emojis appear in Dex entries without replacing other variants or forms', () => {
+  const context = vm.createContext({
+    client: { emojis: { cache: [] } },
+    EMOJIS: { golden: '[golden]' }, RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]' },
+    getDisplayRarity: (_rarity, _name, shiny) => shiny ? 'Shiny' : 'Common',
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
+  const sprites = [
+    ['Ivysaur', 2, '<:002:1576986294498893987>'],
+    ['Venusaur', 3, '<:003:1576986292431097857>'],
+    ['Charmeleon', 5, '<:005:1576986289826173069>'],
+    ['Charizard', 6, '<:006:1576986288135872544>'],
+    ['Gastly', 92, '<:092:1576986276702191616>'],
+    ['Haunter', 93, '<:093:1576986274580144229>'],
+    ['Gengar', 94, '<:094:1576986271895527575>'],
+    ['Dragonair', 148, '<:148:1576986266824876133>'],
+    ['Girafarig', 203, '<:203:1576986269139996724>'],
+    ['Carbink', 703, '<:703:1576986264459280384>'],
+    ['Toxel', 848, '<:848:1576986262643015710>'],
+    ['Charcadet', 935, '<:935:1576986286030327828>'],
+    ['Armarouge', 936, '<:936:1576986283530522774>'],
+    ['Ceruledge', 937, '<:937:1576986281009746030>'],
+  ];
+  for (const [name, dex_number, emoji] of sprites) {
+    assert.equal(context.getPokemonSpriteEmoji({ name }), emoji, name);
+    assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Common', dex_number }), `[common] ${emoji}`, name);
+  }
+  const shinyDragonair = { name: 'Dragonair', rarity: 'Common', is_shiny: 1, dex_number: 1148 };
+  assert.equal(context.getPokedexEntryEmojis(shinyDragonair), '[shiny] <:1148:1576986260751515781>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Ivysaur', isGolden: true }), '<:9002:1566263087772991568>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard', isShiny: true }), '<:1006:1573352654250184814>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Gastly', isShiny: true }), '<:1092:1573347794121523250>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Venusaur Mega' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Gengar Mega' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Gengar Gmax' }), '<:7151:1562192194914361455>');
+});
+
 test('Pokédex entries display rarity before the correct variant sprite', () => {
   const cachedEmojis = [
     { name: '001', available: true, toString: () => '<:001:111>' },
