@@ -2659,6 +2659,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
     shiny: '<:7245:1562183895804547284>',
   },
   banette: { normal: '<:354:1562183890972708964>' },
+  feebas: { normal: '<:349:1576986278786896003>' },
   whimsicott: { normal: '<:547:1562183892574670859>' },
   bulbasaur: { normal: '<:001:1569731188774404146>', golden: '<:9001:1562255800372699228>' },
   charmander: { normal: '<:004:1569731185532215349>', shiny: '<:1004:1573352658972966923>' },
