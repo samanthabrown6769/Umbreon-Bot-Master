@@ -301,7 +301,7 @@ test('event checklist displays the requested Patreon and fishing labels with pro
   const payload = await ctx.handleEventCommand({ reply: (value) => value }, 'user', ['cl']);
   const description = payload.embeds[0].toJSON().description;
   assert.ok(description.includes('✅ <:1741:1573347784462172321> Shiny Oricorio <:patreonlogo:1573357109058470039> — **1** caught'));
-  assert.ok(description.includes('✅ <:WalkingWake:1568037632376569968> Walking Wake (`.fish`) — **2** caught'));
+  assert.ok(description.includes('✅ <:7973:1568037632376569968> Walking Wake (`.fish`) — **2** caught'));
   assert.ok(description.includes('<:1092:1573347794121523250> Shiny Gastly — **0** caught'));
 });
 
@@ -439,8 +439,8 @@ test('requested event, Turquoise and Topaz sprite emojis resolve', () => {
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Goomy', isGolden: true }), '<:9704:1566263107989282927>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Deerling Winter' }), '<:6329:1575024179567140874>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Deerling Winter', isShiny: true }), '<:6330:1575024177323319353>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Teddiursa' }), '<:10217:1573347758558023860>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Ursaring' }), '<:10216:1573347754678296596>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Teddiursa' }), '<:10216:1573347758558023860>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Ursaring' }), '<:10217:1573347754678296596>');
 });
 
 test('November Part 2 chambers open and close with the event and award the correct stones', () => {
@@ -589,7 +589,7 @@ test('requested chamber Pokémon emojis distinguish base, Mega, shiny and Gmax f
     ['Snover', false, '1573352698277924984'], ['Mega Latios', true, '1573352701239107654'],
     ['Mega Latios', false, '1573352703264956536'], ['Latios', true, '1573352705169035425'],
     ['Charmander', false, '1569731185532215349'], ['Latios', false, '1567608114994348102'],
-    ['Charizard Gmax', true, '1573093969338835035'],
+    ['Charizard Gmax', true, '1566263067334021150'],
   ];
   for (const [name, isShiny, id] of variants) {
     assert.match(ctx.getPokemonSpriteEmoji({ name, isShiny }), new RegExp(`:${id}>$`), name);

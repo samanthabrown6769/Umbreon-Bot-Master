@@ -1232,7 +1232,7 @@ test('spawn Balldex progress includes the Pokémon sprite and caught ball count'
       { key: 'gb', locked: 'gb-locked', unlocked: 'gb-unlocked' },
     ],
     db: { prepare: () => ({ all: () => [{ species_id: 12, caught_ball: 'pb' }] }) },
-    getPokemonSpriteEmoji: () => '<:WalkingWake:1568037632376569968>',
+    getPokemonSpriteEmoji: () => '<:7973:1568037632376569968>',
   });
   vm.runInContext(
     extract(indexSource, 'function getBallDexCaughtMap(', '\nfunction getBallDexIconsForCatch(')
@@ -1241,7 +1241,7 @@ test('spawn Balldex progress includes the Pokémon sprite and caught ball count'
   );
   assert.equal(
     ctx.getBallDexProgressDisplay('trainer', { speciesId: 12, name: 'Walking Wake' }),
-    '**Ball Dex:** <:WalkingWake:1568037632376569968> pb-unlockedgb-locked `[1/2]`'
+    '**Ball Dex:** <:7973:1568037632376569968> pb-unlockedgb-locked `[1/2]`'
   );
 });
 
@@ -4294,8 +4294,8 @@ test('Grimer, Muk, and Walking Wake use their supplied sprite emojis', () => {
   );
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Grimer', isShiny: true }), '<:1088:1569451545236611152>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Muk', isShiny: true }), '<:1089:1569451543160430724>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake' }), '<:WalkingWake:1568037632376569968>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake', isShiny: true }), '<:SWalkingWake:1568037630292140142>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake' }), '<:7973:1568037632376569968>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake', isShiny: true }), '<:7974:1568037630292140142>');
 });
 
 test('requested item, currency, ball, rarity and mega stone emojis are used', () => {
@@ -5738,7 +5738,7 @@ test('new event checklists post once per configured channel and retry failures',
   assert.deepEqual(sent.map((entry) => entry.channel), ['channel-one', 'channel-two']);
   assert.equal(sent[0].embed.title, 'November Part 2 Event Checklist');
   assert.match(sent[0].embed.description, /Shiny Gastly/);
-  assert.match(sent[0].embed.description, /WalkingWake/);
+  assert.match(sent[0].embed.description, /<:7973:1568037632376569968>/);
   assert.match(sent[0].embed.description, /Turquoise Rookidee/);
   assert.match(sent[0].embed.description, /`\.e cl`/);
 

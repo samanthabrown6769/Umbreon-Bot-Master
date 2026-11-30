@@ -144,6 +144,7 @@ test('admin dex command validates numbers, collisions, and exact variants', asyn
   const form = { id: 1, species_id: 1, slug: 'bulbasaur', name: 'Bulbasaur', is_default: 1 };
   const calls = [];
   const replies = [];
+  const refreshed = [];
   const context = vm.createContext({
     command: 'admin', action: 'update', args: [], PREFIX: '.',
     db: { prepare: () => ({ all: () => [form] }) },
@@ -151,6 +152,8 @@ test('admin dex command validates numbers, collisions, and exact variants', asyn
     getGoldenDexNumber: () => 9001,
     isGoldenFormSupported: () => true,
     updatePokemonDexFiles: (...args) => calls.push(args),
+    getPokemonSpriteEmojiOverrides: () => ['overrides'],
+    refreshPokemonSpriteEmojis: (rows) => refreshed.push(rows),
     message: { reply: async (value) => replies.push(value) },
     marketDexNumbersByFormId: new Map(),
     console,
@@ -161,6 +164,7 @@ test('admin dex command validates numbers, collisions, and exact variants', asyn
     await context.run();
     assert.deepEqual(calls.at(-1), ['bulbasaur', variant, 200001]);
     assert.equal(context.marketDexNumbersByFormId, null);
+    assert.deepEqual(refreshed.at(-1), ['overrides']);
   }
   const count = calls.length;
   for (const args of [
