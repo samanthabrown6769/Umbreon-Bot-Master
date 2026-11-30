@@ -3119,13 +3119,16 @@ function getPokedexEntryEmojis(pokemon) {
   const rarity = pokemon.is_golden
     ? EMOJIS.golden
     : RARITY_EMOJIS[getDisplayRarity(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny)).toLowerCase()] || '';
-  const number = Number.isSafeInteger(pokemon.dex_number) ? String(pokemon.dex_number) : '';
-  const sprite = getPokemonSpriteEmoji(pokemon)
-    || (number && client.emojis.cache.find((emoji) =>
-      emoji.available !== false && (emoji.name === number || emoji.name === number.padStart(3, '0'))
-    )?.toString())
-    || '';
-  return [rarity, sprite].filter(Boolean).join(' ');
+  const matchesDex = (emoji) => emoji && emoji.available !== false
+    && Number.isSafeInteger(pokemon.dex_number) && pokemon.dex_number > 0
+    && /^\d+$/.test(emoji.name) && Number(emoji.name) === pokemon.dex_number;
+  const configuredSprite = getPokemonSpriteEmoji(pokemon);
+  const spriteId = configuredSprite.match(/^<a?:[^:]+:(\d+)>$/)?.[1];
+  const sprite = configuredSprite
+    ? client.emojis.cache.get(spriteId)
+    : client.emojis.cache.find(matchesDex);
+  const matchingSprite = matchesDex(sprite) ? sprite.toString() : '';
+  return [rarity, matchingSprite].filter(Boolean).join(' ');
 }
 
 function getRarityEmojis(rarity, pokemonName = '', isShiny = false, isGolden = false) {
