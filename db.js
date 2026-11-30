@@ -659,28 +659,10 @@ function setPokemonSpriteEmoji(formId, variant, emoji) {
 }
 
 function getPokemonSpriteEmojiOverrides() {
-  const rows = db.prepare(`
-    SELECT pokemon_forms.id, pokemon_forms.species_id, pokemon_forms.slug, pokemon_forms.name,
-      pokemon_admin_emojis.variant, pokemon_admin_emojis.emoji
+  return db.prepare(`
+    SELECT pokemon_forms.slug, pokemon_forms.name, pokemon_admin_emojis.variant, pokemon_admin_emojis.emoji
     FROM pokemon_admin_emojis JOIN pokemon_forms ON pokemon_forms.slug = pokemon_admin_emojis.slug
   `).all();
-  if (!rows.length) return rows;
-  const forms = db.prepare('SELECT id, species_id, slug, name, is_default FROM pokemon_forms ORDER BY species_id, id').all();
-  const numbers = getPokemonDexNumbers(forms);
-  return rows.map(({ id, species_id: speciesId, slug, name, variant, emoji }) => {
-    const formNumbers = numbers.get(id);
-    const number = variant === 'golden'
-      ? getGoldenDexNumber(speciesId, slug)
-      : variant === 'shiny' ? formNumbers?.shinyDexNumber : formNumbers?.dexNumber;
-    if (!Number.isSafeInteger(number) || number <= 0) {
-      console.warn(`No ${variant} Dex number available for sprite emoji override ${slug}.`);
-      return { slug, name, variant, emoji };
-    }
-    return {
-      slug, name, variant,
-      emoji: emoji.replace(/^<(a?):[^:]+:/, `<$1:${String(number).padStart(4, '0')}:`),
-    };
-  });
 }
 
 const pokemonMovesPath = path.join(__dirname, 'data', 'pokemon-moves.json');
@@ -4802,7 +4784,7 @@ const CHAMBER_CONFIG = {
     megaSlug: 'mewtwo-mega-y',
     eventId: 'november-2026',
     closesAfterEvent: 'november-2026',
-    icon: '<:7121:1566263066008756315>',
+    icon: '<:MegaMewtwoY:1566263066008756315>',
   },
   mewtwox: {
     id: 6,
@@ -4814,7 +4796,7 @@ const CHAMBER_CONFIG = {
     megaSlug: 'mewtwo-mega-x',
     eventId: 'november-2026',
     closesAfterEvent: 'november-2026',
-    icon: '<:7109:1566263062464565248>',
+    icon: '<:MegaMewtwoX:1566263062464565248>',
   },
   altaria: {
     id: 7,
@@ -4826,7 +4808,7 @@ const CHAMBER_CONFIG = {
     megaSlug: 'altaria-mega',
     eventId: 'november-2026',
     closesAfterEvent: 'november-2026',
-    icon: '<:7115:1566263058874245160>',
+    icon: '<:MegaAltaria:1566263058874245160>',
   },
   medicham: {
     id: 8,
@@ -4838,7 +4820,7 @@ const CHAMBER_CONFIG = {
     megaSlug: 'medicham-mega',
     eventId: 'november-2026',
     closesAfterEvent: 'november-2026',
-    icon: '<:7079:1566263055313010760>',
+    icon: '<:MegaMedicham:1566263055313010760>',
   },
   latios: {
     id: 9,
@@ -10788,7 +10770,7 @@ const FACTION_TEAMS = {
   rocket: {
     id: 'rocket', name: 'Team Rocket', badge: '🚀', emoji: '<:teamrocketlogo:1560297373190725712>',
     emojiId: '1560297373190725712', emojiName: 'teamrocketlogo',
-    goldenPokemon: 'Grimer', goldenSlug: 'grimer', goldenEmoji: '<:9088:1562202548276830229>',
+    goldenPokemon: 'Grimer', goldenSlug: 'grimer', goldenEmoji: '<:goldengrimer:1562202548276830229>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: <:rocketgruntmale:1561371468162408648> Rocket Grunt Male, ' +
       '<:rocketgruntfemale:1561371492577574912> Rocket Grunt Female\n' +
@@ -10803,7 +10785,7 @@ const FACTION_TEAMS = {
   magma: {
     id: 'magma', name: 'Team Magma', badge: '🌋', emoji: '<:teammagmalogo:1560297371479572480>',
     emojiId: '1560297371479572480', emojiName: 'teammagmalogo',
-    goldenPokemon: 'Numel', goldenSlug: 'numel', goldenEmoji: '<:9322:1562202552022601748>',
+    goldenPokemon: 'Numel', goldenSlug: 'numel', goldenEmoji: '<:goldennumel:1562202552022601748>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: <:magmagruntmale:1561376294648807466> Magma Grunt Male, ' +
       '<:magmagruntfemale:1561376313472847994> Magma Grunt Female\n' +
@@ -10816,7 +10798,7 @@ const FACTION_TEAMS = {
   aqua: {
     id: 'aqua', name: 'Team Aqua', badge: '🌊', emoji: '<:teamaqualogo:1560297370174890015>',
     emojiId: '1560297370174890015', emojiName: 'teamaqualogo',
-    goldenPokemon: 'Carvanha', goldenSlug: 'carvanha', goldenEmoji: '<:9318:1562202550080507964>',
+    goldenPokemon: 'Carvanha', goldenSlug: 'carvanha', goldenEmoji: '<:goldencarvanha:1562202550080507964>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: <:aquagruntmale:1561376172359815168> Aqua Grunt Male, ' +
       '<:aquagruntfemale:1561376198305521674> Aqua Grunt Female\n' +
@@ -10829,7 +10811,7 @@ const FACTION_TEAMS = {
   galactic: {
     id: 'galactic', name: 'Team Galactic', badge: '🌌', emoji: '<:teamgalacticlogo:1560297368715534397>',
     emojiId: '1560297368715534397', emojiName: 'teamgalacticlogo',
-    goldenPokemon: 'Croagunk', goldenSlug: 'croagunk', goldenEmoji: '<:9453:1562202540521558026>',
+    goldenPokemon: 'Croagunk', goldenSlug: 'croagunk', goldenEmoji: '<:goldencroagunk:1562202540521558026>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: Galactic Grunt Male, Galactic Grunt Female\n' +
       '<:admin:1560312876596461578> Admin: Mars, Charon, Jupiter, Saturn\n' +
@@ -10840,7 +10822,7 @@ const FACTION_TEAMS = {
   plasma: {
     id: 'plasma', name: 'Team Plasma', badge: '🛡️', emoji: '<:teamplasmalogo:1560297367578738791>',
     emojiId: '1560297367578738791', emojiName: 'teamplasmalogo',
-    goldenPokemon: 'Scraggy', goldenSlug: 'scraggy', goldenEmoji: '<:9559:1562202553851191366>',
+    goldenPokemon: 'Scraggy', goldenSlug: 'scraggy', goldenEmoji: '<:goldenscraggy:1562202553851191366>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: <:plasmagruntmale:1561371323546996816> Plasma Grunt Male, ' +
       '<:plasmagruntfemale:1561371357038641212> Plasma Grunt Female\n' +
@@ -10853,7 +10835,7 @@ const FACTION_TEAMS = {
   flare: {
     id: 'flare', name: 'Team Flare', badge: '🔥', emoji: '<:teamflarelogo:1560297365540307036>',
     emojiId: '1560297365540307036', emojiName: 'teamflarelogo',
-    goldenPokemon: 'Litleo', goldenSlug: 'litleo', goldenEmoji: '<:9667:1562202542203740261>',
+    goldenPokemon: 'Litleo', goldenSlug: 'litleo', goldenEmoji: '<:goldenlitleo:1562202542203740261>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: Flare Grunt Male, Flare Grunt Female\n' +
       '<:admin:1560312876596461578> Admin: Flare Admin Male, Flare Admin Female\n' +
@@ -10864,7 +10846,7 @@ const FACTION_TEAMS = {
   skull: {
     id: 'skull', name: 'Team Skull', badge: '💀', emoji: '<:teamskulllogo:1560297364793851934>',
     emojiId: '1560297364793851934', emojiName: 'teamskulllogo',
-    goldenPokemon: 'Yungoos', goldenSlug: 'yungoos', goldenEmoji: '<:9734:1562202544007155752>',
+    goldenPokemon: 'Yungoos', goldenSlug: 'yungoos', goldenEmoji: '<:goldenyungoos:1562202544007155752>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: Skull Grunt Male, Skull Grunt Female\n' +
       '<:admin:1560312876596461578> Admin: Plumeria\n' +
@@ -10875,7 +10857,7 @@ const FACTION_TEAMS = {
   yell: {
     id: 'yell', name: 'Team Yell', badge: '📣', emoji: '<:teamyelllogo:1560297363413794987>',
     emojiId: '1560297363413794987', emojiName: 'teamyelllogo',
-    goldenPokemon: 'Galarian Zigzagoon', goldenSlug: 'zigzagoon-galar', goldenEmoji: '<:7827:1562202546339315823>',
+    goldenPokemon: 'Galarian Zigzagoon', goldenSlug: 'zigzagoon-galar', goldenEmoji: '<:goldengalarianzigzagoon:1562202546339315823>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: Yell Grunt Male, Yell Grunt Female\n' +
       '<:admin:1560312876596461578> Admin: Marnie\n' +
@@ -10886,7 +10868,7 @@ const FACTION_TEAMS = {
   star: {
     id: 'star', name: 'Team Star', badge: '⭐', emoji: '<:teamstarlogo:1560297361878552586>',
     emojiId: '1560297361878552586', emojiName: 'teamstarlogo',
-    goldenPokemon: 'Varoom', goldenSlug: 'varoom', goldenEmoji: '<:9965:1562203391835381840>',
+    goldenPokemon: 'Varoom', goldenSlug: 'varoom', goldenEmoji: '<:goldenvaroom:1562203391835381840>',
     npcs:
       '<:grunt:1560312842039726150> Grunt: <:gruntfemale:1561091678759030784> Star Grunt Female, ' +
       '<:gruntmale:1561091294795800596> Star Grunt Male\n' +

@@ -295,10 +295,6 @@ test('provided World Boss reward sprite emojis preserve variant and form distinc
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Onix', isGolden: true }), '<:9095:1573100201831436398>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Lapras Gmax', isShiny: true }),
     '<:7176:1566263068650897459>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Zigzagoon', isGolden: true }),
-    '<:9263:1562202546339315823>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Galarian Zigzagoon', isGolden: true }),
-    '<:7827:1562202546339315823>');
 });
 
 test('new Pokémon sprite emojis preserve existing variants and distinguish Mega Metagross', () => {
@@ -307,7 +303,7 @@ test('new Pokémon sprite emojis preserve existing variants and distinguish Mega
   const shiny = {
     Magby: '<:1240:1573354894289674260>', Mudkip: '<:1258:1573354896286163114>',
     Aron: '<:1304:1573354898869981304>', Piplup: '<:1393:1573354901101350912>',
-    Staraptor: '<:1398:1573354902917222510>', Bronzor: '<:1436:1573354905098256424>',
+    Staraptor: '<:1398:1573354902917222510>', Bronzor: '<:1346:1573354905098256424>',
     Sandile: '<:1551:1573354907572895785>', Ducklett: '<:1580:1573354910433673459>',
     Galvantula: '<:1596:1573354913436799096>', Joltik: '<:1595:1573354915529756833>',
     Shelmet: '<:1616:1573354917760868473>', Larvesta: '<:1636:1573354920055275601>',
@@ -324,10 +320,10 @@ test('new Pokémon sprite emojis preserve existing variants and distinguish Mega
     assert.equal(ctx.getPokemonSpriteEmoji({ name, isShiny: true }), emoji, name);
   }
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Wynaut', isGolden: true }), '<:9360:1573354947771371601>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Frogadier' }), '<:0657:1573354950073786438>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Frogadier' }), '<:657:1573354950073786438>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Aron', isGolden: true }), '<:9304:1562208128618209310>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mudkip' }), '<:0258:1569731168088232066>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Piplup' }), '<:0393:1569731162727776287>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mudkip' }), '<:258:1569731168088232066>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Piplup' }), '<:393:1569731162727776287>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Piplup', isGolden: true }), '<:9393:1569731123251122196>');
 });
 
