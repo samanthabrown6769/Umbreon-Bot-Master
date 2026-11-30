@@ -202,6 +202,19 @@ test('supplied sprite emojis appear in Dex entries without replacing other varia
     ['Venusaur', 3, '<:003:1576986292431097857>'],
     ['Charmeleon', 5, '<:005:1576986289826173069>'],
     ['Charizard', 6, '<:006:1576986288135872544>'],
+    ['Wartortle', 8, '<:008:1576992214184362044>'],
+    ['Blastoise', 9, '<:009:1576992211927564298>'],
+    ['Caterpie', 10, '<:010:1576992209402863668>'],
+    ['Metapod', 11, '<:011:1576992206886011070>'],
+    ['Butterfree', 12, '<:012:1576992204830933103>'],
+    ['Weedle', 13, '<:013:1576992202305966091>'],
+    ['Kakuna', 14, '<:014:1576992199470481569>'],
+    ['Beedrill', 15, '<:015:1576992197121671401>'],
+    ['Pidgey', 16, '<:016:1576992194529595646>'],
+    ['Pidgeotto', 17, '<:017:1576992192332042491>'],
+    ['Pidgeot', 18, '<:018:1576992190276706314>'],
+    ['Rattata', 19, '<:019:1576992188242591764>'],
+    ['Raticate', 20, '<:020:1576992185386008686>'],
     ['Gastly', 92, '<:092:1576986276702191616>'],
     ['Haunter', 93, '<:093:1576986274580144229>'],
     ['Gengar', 94, '<:094:1576986271895527575>'],
@@ -223,8 +236,15 @@ test('supplied sprite emojis appear in Dex entries without replacing other varia
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Ivysaur', isGolden: true }), '<:9002:1566263087772991568>');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard', isShiny: true }), '<:1006:1573352654250184814>');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Gastly', isShiny: true }), '<:1092:1573347794121523250>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Caterpie', isShiny: true }), '<:1010:1567600502542176386>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Weedle', isGolden: true }), '<:9013:1566263091010871337>');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Venusaur Mega' }), '');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Gengar Mega' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Blastoise Mega' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Beedrill Mega' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Rattata Alola' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Raticate Alola' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Butterfree Gmax' }), '<:7166:1573093935851507742>');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Gengar Gmax' }), '<:7151:1562192194914361455>');
 });
 
