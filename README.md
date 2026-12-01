@@ -38,6 +38,8 @@ ADMIN_IDS=your_discord_user_id
 
 `ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs also have access independently of these settings. Discord server administrator permissions alone do not grant bot-admin access.
 
+The bot registers global `/p` and `/f` slash commands on startup. They use the same encounters and cooldowns as `.p` and `.f`; the prefix commands remain available. Slash commands may take time to appear after registration, and the bot must be installed with Discord's `applications.commands` scope.
+
 Bot admins can use `.admin <dex number> update <new number>` to change one normal, shiny, or golden entry's dex number. The new number must be unused; the other variants and underlying Pokémon IDs are unchanged. Changes take effect immediately and persist in the catalog and dex override files.
 
 Bot admins can use `.admin server info <server ID>` to receive a paginated member list by DM. The bot needs access to the server and the privileged Server Members intent enabled in the Discord Developer Portal.

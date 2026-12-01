@@ -8167,6 +8167,105 @@ function buildCatchOutcomeComponents(isSuccess) {
   ];
 }
 
+async function startRegularPokemonEncounter(message, userId, sendSpawn) {
+  if (activeRegularEncounters.p.has(userId)) {
+    return message.reply('Finish your current Pokémon encounter before starting another `.p` encounter.');
+  }
+  const cooldownState = startPokemonCooldown(message, userId);
+  if (!cooldownState) return replyPokemonCooldown(message, userId);
+  const releaseEncounter = reserveRegularEncounter(userId, 'p');
+  try {
+    const roleChanceBoost = await getRoleEncounterBoost(userId);
+    const grazzActive = getUser(userId).grazz_buff_encounters > 0;
+    if (grazzActive) incrementUser(userId, { grazz_buff_encounters: -1 });
+    return await askForBall(message, userId, rollSpawn('land', userId, null, {
+      channelRateBoost: getMessageChannelCatchRateBoost(userId, message),
+      roleChanceBoost,
+      goldenRazzActive: grazzActive,
+      guildId: getMessageIncenseScope(message),
+    }), 'catch', {
+      counterSource: 'pokemon',
+      timeoutMs: 7000,
+      cooldownState,
+      onEnd: releaseEncounter,
+      ...(sendSpawn ? { sendSpawn, editSpawn: sendSpawn } : {}),
+    });
+  } catch (error) {
+    releaseEncounter();
+    throw error;
+  }
+}
+
+async function startRegularFishingEncounter(message, userId, sendSpawn) {
+  if (activeRegularEncounters.f.has(userId)) {
+    return message.reply('Finish your current fishing encounter before starting another `.f` encounter.');
+  }
+  const rod = getFishingRod(getUser(userId));
+  const isAdmin = isConfiguredBotAdmin(message);
+  const cooldownExempt = isEncounterCooldownExemptUser(userId);
+  if (!cooldownExempt && fishCooldowns.has(userId)) {
+    if (!consumeCooldownMachineForEarlyUse(userId, 'f', fishCooldowns)) {
+      return message.reply(
+        `⏳ You can fish again ${getCooldownReadyTimestamp('f', userId, rod.cooldownMs)} ` +
+        `(your ${rod.name}). A Cooldown Machine can skip it after half the cooldown.`
+      );
+    }
+  }
+  const cooldownState = cooldownExempt ? null : (() => {
+    fishCooldowns.add(userId);
+    return scheduleCooldownNotification(
+      fishCooldowns, userId, message.author.username, message.channel, rod.cooldownMs, 'f', message
+    );
+  })();
+  const releaseEncounter = reserveRegularEncounter(userId, 'f');
+  try {
+    const fishingChance = rod.baseSpawnChance
+      * (1 + getPatreonPerks(userId).fishingBoost)
+      * getFishingAbilityMultiplier(await resolveLeadOverworldAbility(userId));
+    if (!isAdmin && Math.random() >= Math.min(1, fishingChance)) {
+      const result = await message.reply(`🎣 You cast your line with the **${rod.name}**, but nothing bit.`);
+      if (cooldownState) cooldownState.notificationMessage = result;
+      releaseEncounter();
+      return result;
+    }
+    const roleChanceBoost = await getRoleEncounterBoost(userId);
+    const goldenFishingChance =
+      (1 / FISH_EXCLUSIVE_GOLDEN_DENOMINATOR) * (1 + getPatreonPerks(userId).goldenBoost)
+      * (isPlayerBonusActive('fish') ? 1.25 : 1);
+    let fishingTarget;
+    if (rod.name === 'Golden Rod' && Math.random() < goldenFishingChance) {
+      const availableFishingGoldens = FISH_EXCLUSIVE_GOLDENS.map((name) => getSpecialSpawnPokemon(name))
+        .filter((pokemon) => !isPokemonVariantRemoved(pokemon.id, false, true));
+      if (availableFishingGoldens.length) {
+        const golden = availableFishingGoldens[Math.floor(Math.random() * availableFishingGoldens.length)];
+        fishingTarget = {
+          ...golden,
+          rarity: 'Golden',
+          isGolden: true,
+          isShiny: false,
+          isEventShiny: false,
+          encounterRateText: 'Fishing-exclusive Golden',
+        };
+      }
+    }
+    if (!fishingTarget) {
+      fishingTarget = rollSpawn('water', userId, rod, {
+        channelRateBoost: getMessageChannelCatchRateBoost(userId, message),
+        roleChanceBoost,
+        guildId: getMessageIncenseScope(message),
+      });
+    }
+    return await askForBall(
+      message, userId, fishingTarget, 'fish',
+      { timeoutMs: 10000, counterSource: 'fishing', cooldownState, onEnd: releaseEncounter,
+        ...(sendSpawn ? { sendSpawn, editSpawn: sendSpawn } : {}) }
+    );
+  } catch (error) {
+    releaseEncounter();
+    throw error;
+  }
+}
+
 async function askForBall(
   message,
   userId,
@@ -8181,6 +8280,8 @@ async function askForBall(
     allowAnyUserCatch = false,
     cooldownState = null,
     onEnd = null,
+    sendSpawn = null,
+    editSpawn = null,
   } = {}
 ) {
   const overworldAbility = target.overworldAbility ?? await resolveLeadOverworldAbility(userId);
@@ -8326,7 +8427,7 @@ async function askForBall(
   }
   const spawnMessage = inline
     ? makeInlineEncounterHost(inline.onEdit)
-    : await message.channel.send({
+    : await (sendSpawn || ((payload) => message.channel.send(payload)))({
       content: spawnMessageContent,
       embeds: [embed],
       components: ballRows,
@@ -8407,7 +8508,7 @@ async function askForBall(
       buttonCollector.stop('error');
       textCollector.stop('error');
       try {
-        await spawnMessage.edit({
+        await (editSpawn || ((payload) => spawnMessage.edit(payload)))({
           content: '❌ This encounter could not be processed. Please try again.',
           embeds: [],
           components: [],
@@ -8433,11 +8534,13 @@ async function askForBall(
     if (!reserved) actionTaken = true;
     // Editing through the deferred interaction keeps Discord from re-rendering the pre-catch message over our edit.
     const editEncounter = async (payload) => {
-      if (inline || !interaction?.deferred) return spawnMessage.edit(payload);
+      if (inline || !interaction?.deferred) {
+        return editSpawn ? editSpawn(payload) : spawnMessage.edit(payload);
+      }
       try {
         return await interaction.editReply(payload);
       } catch (error) {
-        return spawnMessage.edit(payload);
+        return editSpawn ? editSpawn(payload) : spawnMessage.edit(payload);
       }
     };
     if (isPokemonVariantRemoved(target.id, Boolean(target.isShiny), Boolean(target.isGolden || target.is_golden))) {
@@ -8811,7 +8914,7 @@ async function askForBall(
       actionTaken = true;
       textCollector.stop('expired');
       try {
-        await spawnMessage.edit({
+        await (editSpawn || ((payload) => spawnMessage.edit(payload)))({
           content: `💨 The wild **${target.name}** ran away!`,
           components: [],
         });
@@ -11948,7 +12051,55 @@ client.on('interactionCreate', (interaction) => {
   });
 });
 
+async function handleSlashEncounter(interaction) {
+  const { user, channel, commandName } = interaction;
+  if (!channel || typeof channel.send !== 'function' || typeof channel.createMessageCollector !== 'function') {
+    return interaction.reply({ content: '❌ Encounters are not available in this channel.', flags: MessageFlags.Ephemeral });
+  }
+  if (isCommandThrottled(user.id)) {
+    return interaction.reply({ content: '⏳ Please wait before using another command.', flags: MessageFlags.Ephemeral });
+  }
+  await interaction.deferReply();
+  const message = {
+    author: user,
+    channel,
+    channelId: interaction.channelId,
+    guild: interaction.guild,
+    guildId: interaction.guildId,
+    content: `${PREFIX}${commandName}`,
+    createdTimestamp: interaction.createdTimestamp,
+    reply: (payload) => interaction.editReply(payload),
+    react: async (emoji) => (await interaction.fetchReply()).react(emoji),
+  };
+  try {
+    if (BOT_LOG_CHANNEL_ID) {
+      const alert = recordCommandCadence(message);
+      if (alert) {
+        void logCommandCadence(user.id, alert)
+          .catch((error) => console.error(`Failed to log automated activity alert for user ${user.id} in channel ${BOT_LOG_CHANNEL_ID}:`, error));
+      }
+    }
+    if (Date.now() - (patreonTierSyncedAt.get(user.id) || 0) > 600000) {
+      await getPatreonTier(user.id);
+    }
+    setTimeout(() => maybeSendChallengerInvite(message, user.id), 3000);
+    const sendSpawn = (payload) => interaction.editReply(payload);
+    return await (commandName === 'p'
+      ? startRegularPokemonEncounter(message, user.id, sendSpawn)
+      : startRegularFishingEncounter(message, user.id, sendSpawn));
+  } catch (error) {
+    console.error(`Failed to run /${commandName} for user ${user.id}:`, error);
+    return interaction.editReply('❌ The encounter could not be started. Please try again.');
+  }
+}
+
 async function handleInteractionCreate(interaction) {
+  if (interaction.isChatInputCommand?.()) {
+    if (interaction.commandName === 'p' || interaction.commandName === 'f') {
+      return handleSlashEncounter(interaction);
+    }
+    return;
+  }
   if (!interaction.isButton()) return;
   if (interaction.customId === 'ga_enter' || interaction.customId === 'ga_leave') {
     try {
@@ -18713,35 +18864,10 @@ client.on('messageCreate', async (message) => {
           cooldownState,
         });
       }
-      if (activeRegularEncounters.p.has(userId)) {
-        return message.reply('Finish your current Pokémon encounter before starting another `.p` encounter.');
-      }
-      const cooldownState = startPokemonCooldown(message, userId);
-      if (!cooldownState) return replyPokemonCooldown(message, userId);
-      const releaseEncounter = reserveRegularEncounter(userId, 'p');
-      try {
-        const roleChanceBoost = await getRoleEncounterBoost(userId);
-        const grazzActive = getUser(userId).grazz_buff_encounters > 0;
-        if (grazzActive) incrementUser(userId, { grazz_buff_encounters: -1 });
-        return await askForBall(message, userId, rollSpawn('land', userId, null, {
-          channelRateBoost: getMessageChannelCatchRateBoost(userId, message),
-          roleChanceBoost,
-          goldenRazzActive: grazzActive,
-          guildId: getMessageIncenseScope(message),
-        }), 'catch', {
-          counterSource: 'pokemon',
-          timeoutMs: 7000,
-          cooldownState,
-          onEnd: releaseEncounter,
-        });
-      } catch (error) {
-        releaseEncounter();
-        throw error;
-      }
+      return await startRegularPokemonEncounter(message, userId);
     }
 
     if (command === 'fish' || command === 'f') {
-      const user = getUser(userId);
       if (args[0]?.toLowerCase() === 'shop') {
         return message.reply({
           embeds: [new EmbedBuilder()
@@ -18754,81 +18880,7 @@ client.on('messageCreate', async (message) => {
         });
       }
       if (args.length) return message.reply(`Usage: \`${PREFIX}fish\` or \`${PREFIX}fish shop\`.`);
-      if (activeRegularEncounters.f.has(userId)) {
-        return message.reply('Finish your current fishing encounter before starting another `.f` encounter.');
-      }
-      const rod = getFishingRod(user);
-      const isAdmin = isConfiguredBotAdmin(message);
-      const cooldownExempt = isEncounterCooldownExemptUser(userId);
-      if (!cooldownExempt && fishCooldowns.has(userId)) {
-        if (!consumeCooldownMachineForEarlyUse(userId, 'f', fishCooldowns)) {
-          return message.reply(
-            `⏳ You can fish again ${getCooldownReadyTimestamp('f', userId, rod.cooldownMs)} ` +
-            `(your ${rod.name}). A Cooldown Machine can skip it after half the cooldown.`
-          );
-        }
-      }
-      const cooldownState = cooldownExempt ? null : (() => {
-        fishCooldowns.add(userId);
-        return scheduleCooldownNotification(
-          fishCooldowns,
-          userId,
-          message.author.username,
-          message.channel,
-          rod.cooldownMs,
-          'f',
-          message
-        );
-      })();
-      const releaseEncounter = reserveRegularEncounter(userId, 'f');
-      try {
-        const fishingChance = rod.baseSpawnChance
-          * (1 + getPatreonPerks(userId).fishingBoost)
-          * getFishingAbilityMultiplier(await resolveLeadOverworldAbility(userId));
-        if (!isAdmin && Math.random() >= Math.min(1, fishingChance)) {
-          const result = await message.reply(`🎣 You cast your line with the **${rod.name}**, but nothing bit.`);
-          if (cooldownState) cooldownState.notificationMessage = result;
-          releaseEncounter();
-          return result;
-        }
-        const roleChanceBoost = await getRoleEncounterBoost(userId);
-        const goldenFishingChance =
-          (1 / FISH_EXCLUSIVE_GOLDEN_DENOMINATOR) * (1 + getPatreonPerks(userId).goldenBoost)
-          * (isPlayerBonusActive('fish') ? 1.25 : 1);
-        let fishingTarget;
-        if (rod.name === 'Golden Rod' && Math.random() < goldenFishingChance) {
-          const availableFishingGoldens = FISH_EXCLUSIVE_GOLDENS.map((name) => getSpecialSpawnPokemon(name))
-            .filter((pokemon) => !isPokemonVariantRemoved(pokemon.id, false, true));
-          if (availableFishingGoldens.length) {
-            const golden = availableFishingGoldens[Math.floor(Math.random() * availableFishingGoldens.length)];
-            fishingTarget = {
-              ...golden,
-              rarity: 'Golden',
-              isGolden: true,
-              isShiny: false,
-              isEventShiny: false,
-              encounterRateText: 'Fishing-exclusive Golden',
-            };
-          }
-        }
-        if (!fishingTarget) {
-          fishingTarget = rollSpawn('water', userId, rod, {
-            channelRateBoost: getMessageChannelCatchRateBoost(userId, message),
-            roleChanceBoost,
-            guildId: getMessageIncenseScope(message),
-          });
-        }
-        return await askForBall(
-          message,
-          userId,
-          fishingTarget,
-          'fish',
-          { timeoutMs: 10000, counterSource: 'fishing', cooldownState, onEnd: releaseEncounter }
-        );
-      } catch (error) {
-        releaseEncounter();
-        throw error;
-      }
+      return await startRegularFishingEncounter(message, userId);
     }
 
     if (command === 'clan') {
@@ -30221,8 +30273,22 @@ function scheduleCatchbotReminder(userId, runningUntil) {
   catchbotReminderTimers.set(userId, timer);
 }
 
+async function registerEncounterSlashCommands(application) {
+  for (const command of [
+    { name: 'p', description: 'Find a wild Pokémon.' },
+    { name: 'f', description: 'Go fishing for a wild Pokémon.' },
+  ]) {
+    try {
+      await application.commands.create(command);
+    } catch (error) {
+      console.error(`Failed to register /${command.name}:`, error);
+    }
+  }
+}
+
 client.once('clientReady', () => {
   console.log(`🚀 Pokémon bot online as ${client.user.tag}`);
+  void registerEncounterSlashCommands(client.application);
   for (const blockedId of BLOCKED_GUILD_IDS) leaveIfBlockedGuild(client.guilds.cache.get(blockedId));
   const incenseEmoji = client.emojis.cache.find((emoji) => emoji.name === 'incense');
   if (incenseEmoji) EMOJIS.incense = incenseEmoji.toString();

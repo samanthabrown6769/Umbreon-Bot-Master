@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const Database = require('better-sqlite3');
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, Collection, ComponentType, EmbedBuilder, MessageMentions, PermissionsBitField,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, Collection, ComponentType, EmbedBuilder, MessageFlags, MessageMentions, PermissionsBitField,
 } = require('discord.js');
 const battle = require('../battle-effects');
 const { BOXES, LOOTBOX_EMOJI } = require('../boxes');
@@ -590,6 +590,7 @@ test('ordinary admin catches use normal rates while shared admin spawns stay gua
     },
   });
   vm.runInContext(extract(indexSource, 'function startPokemonCooldown(', '\nasync function fetchPokemonAbilities('), ctx);
+  vm.runInContext(extract(indexSource, 'async function startRegularPokemonEncounter(', '\nasync function askForBall('), ctx);
   vm.runInContext(`async function run() { ${extract(indexSource, "    if (command === 'pokemon' || command === 'p') {", "\n    if (command === 'clan') {")} }`, ctx);
   assert.notEqual((await ctx.run()).guaranteedCatch, true);
   assert.equal(encounterOptions.at(-1).timeoutMs, 7000);
@@ -647,6 +648,7 @@ test('one land and one fishing encounter can coexist without bypassing cooldowns
   });
   vm.runInContext(extract(indexSource, 'const activeRegularEncounters = {', '\nconst activeLeagueBattles'), ctx);
   vm.runInContext(extract(indexSource, 'function startPokemonCooldown(', '\nasync function fetchPokemonAbilities('), ctx);
+  vm.runInContext(extract(indexSource, 'async function startRegularPokemonEncounter(', '\nasync function askForBall('), ctx);
   vm.runInContext(`async function run() { ${extract(indexSource, "    if (command === 'pokemon' || command === 'p') {", "\n    if (command === 'clan') {")} }`, ctx);
   await ctx.run();
   ctx.command = 'fish';
@@ -717,6 +719,105 @@ test('one land and one fishing encounter can coexist without bypassing cooldowns
   assert.doesNotMatch(replies.at(-1), /Finish your current/);
 });
 
+test('slash encounters use the shared locks, cooldowns and interaction response', async () => {
+  const encounters = [];
+  const sent = [];
+  const ctx = vm.createContext({
+    PREFIX: '.', BOT_LOG_CHANNEL_ID: null, patreonTierSyncedAt: new Map(),
+    getPatreonTier: async () => {}, setTimeout: () => ({}), maybeSendChallengerInvite: () => {},
+    isCommandThrottled: () => false,
+    catchCooldowns: new Set(), fishCooldowns: new Set(),
+    isEncounterCooldownExemptUser: () => false, isConfiguredBotAdmin: () => false,
+    consumeCooldownMachineForEarlyUse: () => false, getCooldownReadyTimestamp: () => 'later',
+    scheduleCooldownNotification: () => ({}), POKEMON_COOLDOWN_MS: 8000,
+    getUser: () => ({ grazz_buff_encounters: 0 }), getRoleEncounterBoost: async () => 0,
+    getMessageChannelCatchRateBoost: () => 0, getMessageIncenseScope: (message) => message.guildId,
+    rollSpawn: (pool) => ({ name: pool }),
+    getFishingRod: () => ({ name: 'Rod', cooldownMs: 20000, baseSpawnChance: 1 }),
+    getPatreonPerks: () => ({ fishingBoost: 0, goldenBoost: 0 }),
+    resolveLeadOverworldAbility: async () => null, getFishingAbilityMultiplier: () => 1,
+    FISH_EXCLUSIVE_GOLDEN_DENOMINATOR: 1000, isPlayerBonusActive: () => false,
+    MessageFlags, console,
+    askForBall: async (message, userId, target, mode, options) => {
+      encounters.push({ message, userId, target, mode, options });
+      return options.sendSpawn({ content: target.name });
+    },
+  });
+  vm.runInContext(extract(indexSource, 'const activeRegularEncounters = {', '\nconst activeLeagueBattles'), ctx);
+  vm.runInContext(extract(indexSource, 'function startPokemonCooldown(', '\nasync function fetchPokemonAbilities('), ctx);
+  vm.runInContext(extract(indexSource, 'async function startRegularPokemonEncounter(', '\nasync function askForBall('), ctx);
+  vm.runInContext(extract(indexSource, 'async function handleSlashEncounter(', '\nasync function handleInteractionCreate('), ctx);
+  const channel = { send: () => {}, createMessageCollector: () => {} };
+  const makeInteraction = (commandName) => ({
+    commandName, user: { id: 'player', username: 'Player' }, channel,
+    guildId: 'guild', channelId: 'channel',
+    deferReply: async () => { sent.push(`defer ${commandName}`); },
+    editReply: async (payload) => { sent.push(payload); return payload; },
+  });
+  await ctx.handleSlashEncounter(makeInteraction('p'));
+  await ctx.handleSlashEncounter(makeInteraction('f'));
+  assert.deepEqual(sent.slice(0, 4), ['defer p', { content: 'land' }, 'defer f', { content: 'water' }]);
+  assert.equal(encounters[0].mode, 'catch');
+  assert.equal(encounters[1].mode, 'fish');
+  assert.equal(encounters[0].options.editSpawn, encounters[0].options.sendSpawn);
+  assert.equal(encounters[1].options.editSpawn, encounters[1].options.sendSpawn);
+  await ctx.handleSlashEncounter(makeInteraction('p'));
+  assert.match(sent.at(-1), /Finish your current Pokémon encounter/);
+  encounters[0].options.onEnd();
+  await ctx.handleSlashEncounter(makeInteraction('p'));
+  assert.match(sent.at(-1), /catch again later/);
+  assert.equal(ctx.fishCooldowns.has('player'), true);
+  ctx.isCommandThrottled = () => true;
+  const throttled = makeInteraction('f');
+  throttled.reply = async (payload) => sent.push(payload);
+  await ctx.handleSlashEncounter(throttled);
+  assert.match(sent.at(-1).content, /Please wait/);
+  assert.equal(sent.at(-1).flags, MessageFlags.Ephemeral);
+  ctx.isCommandThrottled = () => false;
+  ctx.getPatreonTier = async () => { throw new Error('sync failed'); };
+  ctx.console = { error: () => {} };
+  await ctx.handleSlashEncounter(makeInteraction('f'));
+  assert.match(sent.at(-1), /could not be started/);
+});
+
+test('slash encounter registration adds both commands without replacing other commands', async () => {
+  const commands = [];
+  const ctx = vm.createContext({ console });
+  vm.runInContext(extract(indexSource, 'async function registerEncounterSlashCommands(', "\nclient.once('clientReady'"), ctx);
+  await ctx.registerEncounterSlashCommands({
+    commands: { create: async (command) => commands.push(command.name) },
+  });
+  assert.deepEqual(commands, ['p', 'f']);
+});
+
+test('slash dispatch only handles supported commands and respects bans', async () => {
+  const calls = [];
+  let listener;
+  const ctx = vm.createContext({
+    client: { on: (_event, handler) => { listener = handler; } },
+    isUserBanned: (id) => id === 'banned',
+    isUserTemporarilyBanned: () => false,
+    handleSlashEncounter: async (interaction) => calls.push(interaction.commandName),
+    MessageFlags, console,
+  });
+  const dispatch = extract(indexSource, 'async function handleInteractionCreate(interaction)', '\n  if (!interaction.isButton())');
+  vm.runInContext(`${dispatch}\n}`, ctx);
+  vm.runInContext(extract(indexSource, "client.on('interactionCreate'", '\nasync function handleSlashEncounter('), ctx);
+  const makeInteraction = (commandName, id) => ({
+    commandName, user: { id }, isChatInputCommand: () => true, isButton: () => false,
+    isRepliable: () => true, reply: async (payload) => calls.push(payload),
+  });
+  listener(makeInteraction('p', 'player'));
+  listener(makeInteraction('f', 'player'));
+  listener(makeInteraction('other', 'player'));
+  listener(makeInteraction('p', 'banned'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls.slice(0, 2), ['p', 'f']);
+  assert.match(calls[2].content, /banned/);
+  assert.equal(calls[2].flags, MessageFlags.Ephemeral);
+  assert.equal(calls.length, 3);
+});
+
 test('Diveball text alias resolves to the fishing-only ball and supports retrying empty balls', async () => {
   const ctx = vm.createContext({ BALL_CONFIG: { pb: {}, dv: { fishingOnly: true } } });
   vm.runInContext(extract(indexSource, 'function getTextBallKey(', '\nconst BALLDEX_BALLS'), ctx);
@@ -771,6 +872,7 @@ test('encounter lock releases on resolution or expiry, not when an empty ball is
   let resolveCatch;
   const ctx = vm.createContext({
     activeCatchEncounters: new Map(), spawnMessage: { id: 'spawn', edit: async () => {} },
+    editSpawn: null,
     claimedCatchMessages: new WeakSet(),
     BALL_CONFIG: { dv: { fishingOnly: true } }, isFishing: true, allowAnyUserCatch: false, userId: 'player',
     onHandler: null, target: { name: 'Test' }, console,
@@ -922,6 +1024,7 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
     factionLogoPrefix: () => '',
     heldItemEncounterHint: () => '',
     spawnMessage: { id: 'spawn', edit: async (payload) => edits.push(payload) },
+    editSpawn: null,
     spawnMessageContent: '',
     inline: null,
     interaction: null,
@@ -952,6 +1055,11 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
 
   assert.equal(result, false);
   assert.match(edits[0].embeds[0].toJSON().description, /Your Uncommon streak of 9 has been reset!/);
+  const interactionEdits = [];
+  context.editSpawn = async (payload) => interactionEdits.push(payload);
+  await context.handleCatch('pb', null, true, { id: 'trainer', username: 'Trainer' });
+  assert.equal(interactionEdits.length, 1);
+  assert.equal(edits.length, 1);
 });
 
 test('catch EXP and level-up messages use nicknames without affecting sprite lookup', () => {
@@ -2002,7 +2110,7 @@ test('cooldown notification modes persist and react to the encounter instead of 
     { send: async (payload) => sent.push(payload) }, 1000, 'p', source);
   const encounter = vm.createContext({
     cooldownState: state, inline: null, message: { channel: { send: async () => spawn } },
-    spawnFoundText: 'spawn', spawnBallDexIcons: '', embed: {}, ballRows: [],
+    sendSpawn: null, spawnMessageContent: 'spawn', embed: {}, ballRows: [],
   });
   vm.runInContext(`async function postSpawn() { ${extract(indexSource, '  const spawnMessage = inline', '\n  const buttonCollector = inline')} }`, encounter);
   await encounter.postSpawn();
