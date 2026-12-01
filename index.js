@@ -8161,7 +8161,7 @@ function buildCatchOutcomeComponents(isSuccess) {
       new ButtonBuilder()
         .setCustomId(isSuccess ? 'catch-result:success' : 'catch-result:failed')
         .setStyle(ButtonStyle.Secondary)
-        .setEmoji(isSuccess ? '<:checkedbox:1577246500390567996>' : '❌')
+        .setEmoji(isSuccess ? '✅' : '❌')
         .setDisabled(true)
     ),
   ];

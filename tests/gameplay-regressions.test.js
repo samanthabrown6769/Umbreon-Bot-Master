@@ -1157,7 +1157,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.match(catchEdit, /embeds: \[successEmbed\]/);
 });
 
-test('successful catch edits show a disabled checked-box button', async () => {
+test('successful catch edits show a disabled check-mark button', async () => {
   const edits = [];
   const ctx = vm.createContext({
     ActionRowBuilder, ButtonBuilder, ButtonStyle,
@@ -1171,8 +1171,7 @@ test('successful catch edits show a disabled checked-box button', async () => {
   const button = edits[0].components[0].toJSON().components[0];
   assert.equal(button.disabled, true);
   assert.equal(button.style, ButtonStyle.Secondary);
-  assert.equal(button.emoji.id, '1577246500390567996');
-  assert.equal(button.emoji.name, 'checkedbox');
+  assert.equal(button.emoji.name, '✅');
 });
 
 test('encounter text shows the actual channel boost and omits it when inactive', () => {
