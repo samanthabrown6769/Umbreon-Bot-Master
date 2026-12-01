@@ -5299,7 +5299,7 @@ const SPECIAL_USER_ITEM_NAMES = Object.freeze([
   ...Object.values(VITAMIN_ITEMS).map((item) => item.name),
   'Incubator', 'Super Incubator', 'Incense', 'Pokeradar', 'Boss Coin', 'Swap Ticket',
   'Cooldown Machine', 'Ability Capsule', 'Ability Patch', 'Double XP Ticket', 'Mega Bracelet',
-  'Team Medallion', 'Event Voucher',
+  'Team Medallion', 'Event Voucher', 'Crystal Chunk',
   'Aux Guard', 'Aux Power', 'Aux Powerguard', 'Team Boost', 'Catching Charm', 'Max Revive',
   'Pomeg Berry', 'Kelpsy Berry', 'Qualot Berry', 'Hondew Berry', 'Grepa Berry', 'Tamato Berry', 'Full Restore',
   ...RESEARCH_ITEM_NAMES,

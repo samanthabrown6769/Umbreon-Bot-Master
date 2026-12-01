@@ -47,6 +47,31 @@ test('perfect IVs boost the calculated stat after variant bonuses', () => {
   }
 });
 
+test('Crystal Chunk drops use the rarity amount or shiny amount at a 1-in-50 chance', () => {
+  const ctx = vm.createContext({
+    Math: Object.assign(Object.create(Math), { random: () => 0.019 }),
+  });
+  vm.runInContext(
+    extract(indexSource, 'const CRYSTAL_CHUNK_REWARD_AMOUNTS =', '\nfunction getCatchCoinReward('),
+    ctx
+  );
+  ctx.Math.random = () => 0.019;
+  for (const [rarity, amount] of [
+    ['Common', 2],
+    ['Uncommon', 5],
+    ['Rare', 8],
+    ['Super Rare', 10],
+    ['Legendary', 25],
+  ]) {
+    assert.equal(ctx.rollCrystalChunkReward(rarity, false), amount);
+  }
+  assert.equal(ctx.rollCrystalChunkReward('Common', true), 25);
+  assert.equal(ctx.rollCrystalChunkReward('Gem', false), 0);
+
+  ctx.Math.random = () => 0.02;
+  assert.equal(ctx.rollCrystalChunkReward('Common', false), 0);
+});
+
 test('vote streak rewards repeat at every 10- and 25-vote milestone', () => {
   const ctx = vm.createContext({});
   vm.runInContext(

@@ -2262,6 +2262,7 @@ const EMOJIS = {
   sitrusBerry: '<:sitrusberry:1564308675793789031>',
   eventticket: '<:eventticket:1558834590855077938>',
   ancientFossil: '<:ancientfossil:1561779701553430608>',
+  crystalCluster: '<:crystalcluster:1577127073107935283>',
   expshare: '<:expshare:1558855049382207529>',
   pomegberry: '<:pomegberry:1562495628976726107>',
   kelpsyberry: '<:kelpsyberry:1562495623851151380>',
@@ -4471,6 +4472,21 @@ function getBallCatchRate(ballKey, ball, target, displayRarity, baseCatchChance,
 
 function getCatchChance(baseChance, ballBonus, clanBonus = 0, channelBoost = 0) {
   return Math.min(100, baseChance + ballBonus + clanBonus + channelBoost);
+}
+
+const CRYSTAL_CHUNK_REWARD_AMOUNTS = Object.freeze({
+  common: 2,
+  uncommon: 5,
+  rare: 8,
+  'super rare': 10,
+  legendary: 25,
+});
+
+function rollCrystalChunkReward(rarity, isShiny) {
+  const amount = isShiny
+    ? 25
+    : CRYSTAL_CHUNK_REWARD_AMOUNTS[String(rarity).toLowerCase()] || 0;
+  return amount && Math.random() < 1 / 50 ? amount : 0;
 }
 
 function getCatchCoinReward(rarity, isShiny) {
@@ -7871,6 +7887,7 @@ const WORLD_BOSS_BAG_ITEMS = [
 function getItemEmoji(name) {
   const baseEmojis = {
     'Rare Candy': EMOJIS.rarecandy,
+    'Crystal Chunk': EMOJIS.crystalCluster,
     ...EXP_CANDY_EMOJIS,
     Repel: EMOJIS.repel,
     'Super Repel': EMOJIS.superRepel,
@@ -8551,7 +8568,14 @@ async function askForBall(
     const ancientFossilChance = (target.researchToolBoosts?.pokeToy ? 1.3 : 1) / 10000;
     if (Math.random() < ancientFossilChance) {
       addUserItem(userId, 'Ancient Fossil');
-      ancientFossilDropText = '\n🦴 You found an **Ancient Fossil**!';
+      ancientFossilDropText = `\n${EMOJIS.ancientFossil} You found an **Ancient Fossil**!`;
+    }
+    let crystalChunkDropText = '';
+    const crystalChunkAmount = rollCrystalChunkReward(target.rarity, Boolean(target.isShiny));
+    if (crystalChunkAmount) {
+      addUserItem(userId, 'Crystal Chunk', crystalChunkAmount);
+      crystalChunkDropText =
+        `\n${EMOJIS.crystalCluster} You found **${crystalChunkAmount} Crystal Chunks**!`;
     }
     let arceusPlateDropText = '';
     if (target.speciesId === 493 || /^(shiny |golden )?arceus\b/i.test(String(target.name))) {
@@ -8680,7 +8704,7 @@ async function askForBall(
         `${streakRewardText}\n` +
         `${isNewDexEntry ? `${target.name} has been added to your Pokédex.\n\n` : ''}` +
         `${huntRewardText}` +
-        `${ancientFossilDropText}${arceusPlateDropText}` +
+        `${ancientFossilDropText}${crystalChunkDropText}${arceusPlateDropText}` +
         `Pokémon roll: ${Math.round(playerRoll)}\n` +
         `Your catch rate: ${Math.round(targetRate)}%${channelBoostText}\n\n` +
         `═══════ Balls left ═══════\n` +
@@ -24135,6 +24159,7 @@ client.on('messageCreate', async (message) => {
                 line(EMOJIS.patreonToken, bagUser.patreon_tokens.toLocaleString(), 'Patreon tokens'),
                 line(RESEARCH_POINT_EMOJI, bagUser.research_points.toLocaleString(), 'Research Points'),
                 line(EMOJIS.votecoin, bagUser.vote_coins.toLocaleString(), 'Vote coins'),
+                line(EMOJIS.crystalCluster, owned('Crystal Chunk'), 'Crystal Chunks'),
                 line('🎟️', owned('Swap Ticket'), 'Swap tickets'),
               ].join('\n'),
               inline: true,
@@ -25581,7 +25606,7 @@ client.on('messageCreate', async (message) => {
             .setAuthor({ name: 'Ancient Fossil — Item Information' })
             .setDescription(
               `A rare fossil that attracts Genesect to your special Legendary encounter pool.\n\n` +
-              `**You currently own:** 🦴 **${owned.toLocaleString()}x Ancient Fossil**\n\n` +
+              `**You currently own:** ${EMOJIS.ancientFossil} **${owned.toLocaleString()}x Ancient Fossil**\n\n` +
               `**How to obtain**\n` +
               `• A **1/10,000** chance to find one when catching a Pokémon (CatchBot catches are excluded).\n\n` +
               `**Can be held by Pokémon?** ❌ No`
@@ -25803,6 +25828,13 @@ client.on('messageCreate', async (message) => {
           description:
             `\`23\` ${FUN_ITEM_EMOJIS['Sitrus Berry']} **Sitrus Berry** — ${EMOJIS.pokecoin} 2,500 Coins each`,
         },
+        crystals: {
+          label: 'Crystals',
+          emoji: EMOJIS.crystalCluster,
+          description:
+            `Exchange ${EMOJIS.crystalCluster} **Crystal Chunks** for Pokémon. ` +
+            'Pokémon exchanges will be added here soon.',
+        },
         research: {
           label: 'Research',
           emoji: RESEARCH_POINT_EMOJI,
@@ -25866,6 +25898,13 @@ client.on('messageCreate', async (message) => {
             `**${message.author.username}'s Research Points:** ${RESEARCH_POINT_EMOJI} ${balance.research_points.toLocaleString()}\n\n` +
             `${category.description}\n\n` +
             `Buy with \`${PREFIX}shop buy <number|item> [amount]\`.`,
+            0xf1c40f
+          );
+        }
+        if (selectedCategory === 'crystals') {
+          return makeEmbed(
+            `${category.emoji} PokéMart — ${category.label}`,
+            category.description,
             0xf1c40f
           );
         }
