@@ -673,7 +673,7 @@ function getChanceFromFlooredOdds(chance) {
   return 1 / Math.max(1, flooredDenominator);
 }
 
-const EVENT_SPAWN_ODDS = 210;
+const EVENT_SPAWN_ODDS = 150;
 function getEventSpawnChance(roleChanceBoost = 0, eventShinyPct = 0, shinyBonusActive = false) {
   const tierMultiplier = 1 + (eventShinyPct / 100) * (70 / 27);
   const chance = (1 / EVENT_SPAWN_ODDS)
