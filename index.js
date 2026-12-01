@@ -16398,6 +16398,17 @@ async function handleMessageCreate(message) {
         if (args.length !== 2) {
           return message.reply(`Usage: \`${PREFIX}admin clear messages\`.`);
         }
+        const replyWithAutoDelete = async (content) => {
+          const reply = await message.reply(content);
+          setTimeout(async () => {
+            try {
+              await reply.delete();
+            } catch (error) {
+              console.error(`Failed to delete the bot-message cleanup reply in channel ${message.channel.id}:`, error);
+            }
+          }, 1000);
+          return reply;
+        };
         let botMessages;
         try {
           botMessages = await findBotMessagesInChannel(message.channel, client.user.id, 100);
@@ -16415,10 +16426,12 @@ async function handleMessageCreate(message) {
             deleted += 1;
           } catch (error) {
             console.error(`Failed to delete bot message ${post.id} from channel ${message.channel.id}:`, error);
-            return message.reply(`⚠️ Deleted ${deleted} bot message(s), then failed to delete message \`${post.id}\`.`);
+            return replyWithAutoDelete(
+              `⚠️ Deleted ${deleted} bot message(s), then failed to delete message \`${post.id}\`.`
+            );
           }
         }
-        return message.reply(`✅ Deleted ${deleted} of this bot’s messages from this channel.`);
+        return replyWithAutoDelete(`✅ Deleted ${deleted} of this bot’s messages from this channel.`);
       }
 
       if (command === 'admin' && subtype === 'bot' && action === 'ban') {

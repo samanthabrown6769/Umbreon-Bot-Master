@@ -53,10 +53,13 @@ test('bot-message lookup paginates and returns at most 100 messages from this bo
 test('admin clear messages deletes the selected bot messages and reports the count', async () => {
   const deletedIds = [];
   const replies = [];
+  let replyDeleted = false;
+  let scheduledDeletion;
   const messages = ['one', 'two', 'three'].map((id) => ({
     id,
     delete: async () => deletedIds.push(id),
   }));
+  const replyMessage = { delete: async () => { replyDeleted = true; } };
   const context = vm.createContext({
     command: 'admin',
     subtype: 'clear',
@@ -66,7 +69,10 @@ test('admin clear messages deletes the selected bot messages and reports the cou
     client: { user: { id: 'bot' } },
     message: {
       channel: { id: 'channel-id' },
-      reply: async (reply) => replies.push(reply),
+      reply: async (reply) => {
+        replies.push(reply);
+        return replyMessage;
+      },
     },
     findBotMessagesInChannel: async (channel, botUserId, limit) => {
       assert.equal(channel.id, 'channel-id');
@@ -74,6 +80,7 @@ test('admin clear messages deletes the selected bot messages and reports the cou
       assert.equal(limit, 100);
       return messages;
     },
+    setTimeout: (callback, delay) => { scheduledDeletion = { callback, delay }; },
     console: { error() {} },
   });
   vm.runInContext(
@@ -88,6 +95,9 @@ test('admin clear messages deletes the selected bot messages and reports the cou
 
   assert.deepEqual(deletedIds, ['one', 'two', 'three']);
   assert.match(replies[0], /Deleted 3/);
+  assert.equal(scheduledDeletion.delay, 1000);
+  await scheduledDeletion.callback();
+  assert.equal(replyDeleted, true);
 });
 
 test('admin bot ban persists the server ID and leaves when the bot is present', async () => {
