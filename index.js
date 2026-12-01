@@ -1080,15 +1080,17 @@ let allPokemonAbilities = null;
 const pokemonAbilityDetails = new Map();
 const pokemonItemDetails = new Map();
 const activeCatchEncounters = new Map();
-const activeRegularEncounters = new Set();
-function reserveRegularEncounter(userId) {
-  if (activeRegularEncounters.has(userId)) return null;
-  activeRegularEncounters.add(userId);
+const claimedCatchMessages = new WeakSet();
+const activeRegularEncounters = { p: new Set(), f: new Set() };
+function reserveRegularEncounter(userId, mode) {
+  const encounters = activeRegularEncounters[mode];
+  if (encounters.has(userId)) return null;
+  encounters.add(userId);
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    activeRegularEncounters.delete(userId);
+    encounters.delete(userId);
   };
 }
 
@@ -8153,6 +8155,18 @@ function buildRareEncounterAlert(target, options) {
   };
 }
 
+function buildCatchOutcomeComponents(isSuccess) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(isSuccess ? 'catch-result:success' : 'catch-result:failed')
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji(isSuccess ? '<:checkedbox:1577246500390567996>' : '❌')
+        .setDisabled(true)
+    ),
+  ];
+}
+
 async function askForBall(
   message,
   userId,
@@ -8499,7 +8513,7 @@ async function askForBall(
         );
       const fledImage = image;
       if (fledImage) fledEmbed.setImage(fledImage);
-      await editEncounter({ content: spawnMessageContent, embeds: [fledEmbed], components: [] });
+      await editEncounter({ content: spawnMessageContent, embeds: [fledEmbed], components: buildCatchOutcomeComponents(false) });
       return false;
     }
 
@@ -8749,7 +8763,7 @@ async function askForBall(
     await editEncounter({
       content: [ballDexIcons, experienceMessage, levelUpMessage].filter(Boolean).join('\n'),
       embeds: [successEmbed],
-      components: [],
+      components: buildCatchOutcomeComponents(true),
     });
     for (const promo of getActivePromos()) {
       if (!rollPromoItemDrop(promo, isFishing ? 'fish' : 'catch', getPromoChanceMultiplier(userId, target.incenseActive))) continue;
@@ -8773,7 +8787,8 @@ async function askForBall(
   }
 
   textCollector.on('collect', async (response) => {
-    if (actionTaken) return;
+    if (actionTaken || claimedCatchMessages.has(response)) return;
+    claimedCatchMessages.add(response);
     actionTaken = true;
     try {
       await handleCatch(getTextBallKey(response.content), null, true, response.author);
@@ -18698,12 +18713,12 @@ client.on('messageCreate', async (message) => {
           cooldownState,
         });
       }
-      if (activeRegularEncounters.has(userId)) {
-        return message.reply('Finish your current Pokémon encounter before starting another.');
+      if (activeRegularEncounters.p.has(userId)) {
+        return message.reply('Finish your current Pokémon encounter before starting another `.p` encounter.');
       }
       const cooldownState = startPokemonCooldown(message, userId);
       if (!cooldownState) return replyPokemonCooldown(message, userId);
-      const releaseEncounter = reserveRegularEncounter(userId);
+      const releaseEncounter = reserveRegularEncounter(userId, 'p');
       try {
         const roleChanceBoost = await getRoleEncounterBoost(userId);
         const grazzActive = getUser(userId).grazz_buff_encounters > 0;
@@ -18739,8 +18754,8 @@ client.on('messageCreate', async (message) => {
         });
       }
       if (args.length) return message.reply(`Usage: \`${PREFIX}fish\` or \`${PREFIX}fish shop\`.`);
-      if (activeRegularEncounters.has(userId)) {
-        return message.reply('Finish your current Pokémon encounter before starting another.');
+      if (activeRegularEncounters.f.has(userId)) {
+        return message.reply('Finish your current fishing encounter before starting another `.f` encounter.');
       }
       const rod = getFishingRod(user);
       const isAdmin = isConfiguredBotAdmin(message);
@@ -18765,7 +18780,7 @@ client.on('messageCreate', async (message) => {
           message
         );
       })();
-      const releaseEncounter = reserveRegularEncounter(userId);
+      const releaseEncounter = reserveRegularEncounter(userId, 'f');
       try {
         const fishingChance = rod.baseSpawnChance
           * (1 + getPatreonPerks(userId).fishingBoost)
