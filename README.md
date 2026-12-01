@@ -38,7 +38,19 @@ ADMIN_IDS=your_discord_user_id
 
 `ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs also have access independently of these settings. Discord server administrator permissions alone do not grant bot-admin access.
 
-The bot registers global `/p` and `/f` slash commands on startup. They use the same encounters and cooldowns as `.p` and `.f`; the prefix commands remain available. Slash commands may take time to appear after registration, and the bot must be installed with Discord's `applications.commands` scope.
+The bot registers these global slash commands on startup:
+
+- Encounters and trainer: `/pokemon`, `/fish`, `/balance`, `/bag`, `/daily`, `/profile`, `/stats`, `/dex`, `/pc`, `/team`, `/shop`, `/battle`, `/quest`, `/explore`
+- Pokémon and battles: `/buddy`, `/moves`, `/ability`, `/evolve`, `/mega`, `/release`, `/gym`, `/league`, `/elitefour`, `/champion`, `/worldboss`, `/megachamber`
+- Trading and social: `/trade`, `/market`, `/auction`, `/gift`, `/give`, `/swap`, `/clan`, `/faction`, `/leaderboard`, `/collection`
+- Rewards, items and utilities: `/vote`, `/monthly`, `/hunt`, `/egg`, `/boxes`, `/open`, `/use`, `/help`, `/checklist`, `/cooldown`, `/toggle`, `/events`, `/research`, `/catchbot`
+- Additional information and progress: `/balldex`, `/excl`, `/item`, `/perks`, `/unlock`, `/time`, `/dailycatchers`, `/counters`, `/streak`, `/bonus`, `/challenges`
+- Items and boosts: `/hold`, `/unhold`, `/evoitems`, `/charges`, `/lootbox`, `/incense`, `/pokeradar`, `/doublexp`, `/repel`, `/honey`, `/grazz`
+- Other and server settings: `/promo`, `/lottery`, `/token`, `/autospawn`, `/rarespawn`, `/giveaway`
+- More commands: `/pokedex`, `/superrepel`, `/maxrepel`, `/patreon`, `/channel`
+- Administrator commands: `/admin`, `/admingive`, `/adminboss`
+
+They share behavior, permissions, and cooldowns with their prefix equivalents. Enter subcommands and arguments in the `arguments` field (for example, `buy 1 2` for `/shop`, `shop` for `/fish`, or `icon` for `/leaderboard`); supported commands also offer user, channel, or role fields. For example, choose a user and enter `Pikachu` in `/trade`, or choose a channel and enter `set` in `/autospawn`. Prefix shortcuts remain available; not every shortcut is a separate slash command. Text cooldown notifications link to the relevant encounter command when registration succeeds. Slash commands may take time to appear after registration, and the bot must be installed with Discord's `applications.commands` scope.
 
 Bot admins can use `.admin <dex number> update <new number>` to change one normal, shiny, or golden entry's dex number. The new number must be unused; the other variants and underlying Pokémon IDs are unchanged. Changes take effect immediately and persist in the catalog and dex override files.
 

@@ -89,12 +89,15 @@ function startTopggWebhook() {
 
 const {
   ActionRowBuilder,
+  ApplicationCommandOptionType,
+  ApplicationCommandType,
   AuditLogEvent,
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
   Client,
+  Collection,
   ComponentType,
   EmbedBuilder,
   GatewayIntentBits,
@@ -1075,6 +1078,7 @@ const evBattleCooldownEndsAt = new Map();
 const expBattleCooldownEndsAt = new Map();
 const pokemonCooldownStates = { p: new Map(), f: new Map() };
 const cooldownEndsAt = { p: new Map(), f: new Map(), battle: new Map() };
+const slashEncounterCommandIds = new Map();
 const pokemonAbilitiesByFormId = new Map();
 let allPokemonAbilities = null;
 const pokemonAbilityDetails = new Map();
@@ -1787,12 +1791,18 @@ function scheduleCooldownNotification(cooldowns, userId, username, channel, dura
         await state.notificationMessage.react('✅');
         return;
       }
+      const slashName = { p: 'pokemon', f: 'fish' }[command];
+      const slashId = slashEncounterCommandIds.get(slashName);
+      const commandReference = slashId ? `</${slashName}:${slashId}>` : `\`${PREFIX}${command}\``;
+      const icon = command === 'p' ? EMOJIS.pokeball : command === 'f' ? '🎣' : '✅';
       await channel.send({
-        content: `✅ ${mode === 'ping' ? `<@${userId}>` : `**${username}**`}, ` +
+        content: `${icon} ${mode === 'ping' ? `<@${userId}>` : `**${username}**`}, ` +
           (usesMachine
             ? `your ${EMOJIS.cooldownMachine} Cooldown Machine is ready for ${action}. ` +
-              `You can use \`${PREFIX}${command}\` again now (uses 1 charge).`
-            : `your ${action} cooldown is over. You can use \`${PREFIX}${command}\` again.`),
+              `You can use ${commandReference} again now (uses 1 charge).`
+            : slashName
+              ? `your ${commandReference} command is ready!`
+              : `your ${action} cooldown is over. You can use ${commandReference} again.`),
         allowedMentions: mode === 'ping' ? { users: [userId] } : { parse: [] },
         keepMentions: true,
       });
@@ -10898,6 +10908,10 @@ function prepareTradeHeldItems(moves) {
   }
 }
 
+function sendTradePrompt(message, payload) {
+  return message.isSlashCommand ? message.reply(payload) : message.channel.send(payload);
+}
+
 async function handleNameTrade(message, userId, targetUser, yourArg, theirArg) {
   if (activeTradeLocks.has(userId) || activeTradeLocks.has(targetUser.id)) {
     return message.reply('⏳ One of the trainers is already in an active trade.');
@@ -10924,23 +10938,31 @@ async function handleNameTrade(message, userId, targetUser, yourArg, theirArg) {
     new ButtonBuilder().setCustomId('trade_accept').setLabel('Accept').setStyle(ButtonStyle.Success).setEmoji('✅'),
     new ButtonBuilder().setCustomId('trade_decline').setLabel('Decline').setStyle(ButtonStyle.Danger).setEmoji('❌')
   );
-  const tradeMessage = await message.channel.send({
-    content: `<@${targetUser.id}>, you have a trade request from <@${userId}>!`,
-    embeds: [makeEmbed(
-      '🤝 Trade Offer Pending Confirmation',
-      `**${message.author.username}** offers:\n└ ${describe(yourMon)}\n\n` +
-      `**${targetUser.username}** offers:\n└ ${describe(theirMon)}\n\n` +
-      '*Both trainers must click Accept. The offer expires in 60 seconds.*'
-    )],
-    components: [row],
-    allowedMentions: { users: [targetUser.id] },
-  });
+  let tradeMessage;
+  let collector;
+  try {
+    tradeMessage = await sendTradePrompt(message, {
+      content: `<@${targetUser.id}>, you have a trade request from <@${userId}>!`,
+      embeds: [makeEmbed(
+        '🤝 Trade Offer Pending Confirmation',
+        `**${message.author.username}** offers:\n└ ${describe(yourMon)}\n\n` +
+        `**${targetUser.username}** offers:\n└ ${describe(theirMon)}\n\n` +
+        '*Both trainers must click Accept. The offer expires in 60 seconds.*'
+      )],
+      components: [row],
+      allowedMentions: { users: [targetUser.id] },
+    });
+    collector = tradeMessage.createMessageComponentCollector({
+      componentType: ComponentType.Button,
+      time: 60000,
+    });
+  } catch (error) {
+    activeTradeLocks.delete(userId);
+    activeTradeLocks.delete(targetUser.id);
+    throw error;
+  }
 
   const accepted = new Set();
-  const collector = tradeMessage.createMessageComponentCollector({
-    componentType: ComponentType.Button,
-    time: 60000,
-  });
   collector.on('collect', async (interaction) => {
     if (interaction.user.id !== userId && interaction.user.id !== targetUser.id) {
       await interaction.reply({ content: 'You are not part of this trade.', ephemeral: true });
@@ -11194,7 +11216,7 @@ async function handleMultiTrade(message, userId, args) {
       new ButtonBuilder().setCustomId('mtrade_accept').setLabel('Accept').setStyle(ButtonStyle.Success).setEmoji('✅'),
       new ButtonBuilder().setCustomId('mtrade_decline').setLabel('Decline').setStyle(ButtonStyle.Danger).setEmoji('❌')
     );
-    const prompt = await message.channel.send({
+    const prompt = await sendTradePrompt(message, {
       content: `<@${targetUser.id}>`,
       embeds: [makeEmbed(
         '🤝 Multi-Trade Request',
@@ -11562,7 +11584,7 @@ async function handleTrade(message, userId, args) {
     return message.reply('You cannot trade a Pokémon that is currently in your active team!');
   }
 
-  await message.channel.send({
+  await sendTradePrompt(message, {
     embeds: [makeEmbed(
       '🤝 Trade Request',
       `<@${userId}> offers **${offeredCatch.name}** ` +
@@ -12066,7 +12088,7 @@ async function handleSlashEncounter(interaction) {
     channelId: interaction.channelId,
     guild: interaction.guild,
     guildId: interaction.guildId,
-    content: `${PREFIX}${commandName}`,
+    content: `${PREFIX}${commandName === 'pokemon' || commandName === 'p' ? 'p' : 'f'}`,
     createdTimestamp: interaction.createdTimestamp,
     reply: (payload) => interaction.editReply(payload),
     react: async (emoji) => (await interaction.fetchReply()).react(emoji),
@@ -12084,7 +12106,7 @@ async function handleSlashEncounter(interaction) {
     }
     setTimeout(() => maybeSendChallengerInvite(message, user.id), 3000);
     const sendSpawn = (payload) => interaction.editReply(payload);
-    return await (commandName === 'p'
+    return await (commandName === 'pokemon' || commandName === 'p'
       ? startRegularPokemonEncounter(message, user.id, sendSpawn)
       : startRegularFishingEncounter(message, user.id, sendSpawn));
   } catch (error) {
@@ -12093,10 +12115,190 @@ async function handleSlashEncounter(interaction) {
   }
 }
 
+const ADDITIONAL_SLASH_COMMANDS = [
+  { name: 'balance', description: 'View your currencies.' },
+  { name: 'bag', description: 'View your inventory.' },
+  { name: 'daily', description: 'Claim your daily reward.' },
+  { name: 'profile', description: 'View a trainer profile.', user: true },
+  { name: 'stats', description: 'View trainer statistics.', user: true },
+  { name: 'dex', description: 'Browse or search the Pokédex.', user: true },
+  { name: 'pc', description: 'Browse or manage a Pokémon box.', user: true },
+  { name: 'team', description: 'View or manage your team.' },
+  { name: 'shop', description: 'Browse the shop or buy items.' },
+  { name: 'battle', description: 'Battle trainers or view battle options.', user: true },
+  { name: 'quest', description: 'View or reroll quests.' },
+  { name: 'explore', description: 'Explore a map.' },
+  { name: 'buddy', description: 'View or manage your buddy Pokémon.' },
+  { name: 'moves', description: 'View or manage Pokémon moves.' },
+  { name: 'ability', description: 'View Pokémon abilities.' },
+  { name: 'evolve', description: 'Evolve a Pokémon.' },
+  { name: 'mega', description: 'Mega Evolve a Pokémon.' },
+  { name: 'release', description: 'Release or manage Pokémon in your box.' },
+  { name: 'gym', description: 'View gym challenges.' },
+  { name: 'league', description: 'View league challenges.' },
+  { name: 'elitefour', description: 'View Elite Four challenges.' },
+  { name: 'champion', description: 'View Champion challenges.' },
+  { name: 'worldboss', description: 'View or participate in World Boss battles.' },
+  { name: 'megachamber', description: 'View or challenge the Mega Chamber.' },
+  { name: 'trade', description: 'Trade Pokémon with another trainer.', user: true },
+  { name: 'market', description: 'Browse or manage market listings.' },
+  { name: 'auction', description: 'Browse auctions or place a bid.' },
+  { name: 'gift', description: 'Send or claim Pokémon gifts.', user: true },
+  { name: 'give', description: 'Give currencies or items to another trainer.', user: true },
+  { name: 'swap', description: 'Swap Pokémon.' },
+  { name: 'clan', description: 'View or manage your clan.', user: true },
+  { name: 'faction', description: 'View or manage your faction.' },
+  { name: 'leaderboard', description: 'View leaderboards.', user: true },
+  { name: 'collection', description: 'View or manage Pokémon collections.', user: true },
+  { name: 'vote', description: 'View voting information and rewards.' },
+  { name: 'monthly', description: 'Claim your monthly reward.' },
+  { name: 'hunt', description: 'View or manage your hunt.' },
+  { name: 'egg', description: 'View or manage your eggs.' },
+  { name: 'boxes', description: 'View available boxes.' },
+  { name: 'open', description: 'Open a box.' },
+  { name: 'use', description: 'Use an item.' },
+  { name: 'help', description: 'View the command guide.' },
+  { name: 'checklist', description: 'View your daily checklist.' },
+  { name: 'cooldown', description: 'Manage cooldown notifications.' },
+  { name: 'toggle', description: 'Manage game settings.' },
+  { name: 'events', description: 'View active events and event information.' },
+  { name: 'research', description: 'View or manage research.' },
+  { name: 'catchbot', description: 'View or manage your CatchBot.' },
+  { name: 'balldex', description: 'View a trainer’s ball collection.', user: true },
+  { name: 'excl', description: 'View exclusive Pokémon.' },
+  { name: 'item', description: 'View item information.' },
+  { name: 'perks', description: 'View trainer perks.', user: true },
+  { name: 'unlock', description: 'View special Pokémon unlocks.' },
+  { name: 'time', description: 'View the current bot time.' },
+  { name: 'dailycatchers', description: 'View today’s top catchers.' },
+  { name: 'counters', description: 'View encounter counters.' },
+  { name: 'streak', description: 'View your streaks.' },
+  { name: 'bonus', description: 'View current bonuses.' },
+  { name: 'challenges', description: 'View challenger invitations.' },
+  { name: 'hold', description: 'Give an item to a Pokémon.' },
+  { name: 'unhold', description: 'Remove a held item from a Pokémon.' },
+  { name: 'evoitems', description: 'View evolution items.' },
+  { name: 'charges', description: 'View active item charges.' },
+  { name: 'lootbox', description: 'Open lootboxes.' },
+  { name: 'incense', description: 'Use incense.' },
+  { name: 'pokeradar', description: 'Use a Pokéradar.' },
+  { name: 'doublexp', description: 'Use Double XP tickets.' },
+  { name: 'repel', description: 'Use repels.' },
+  { name: 'honey', description: 'Use honey.' },
+  { name: 'grazz', description: 'Use Golden Razz Berries.' },
+  { name: 'promo', description: 'View or claim promotions.' },
+  { name: 'lottery', description: 'View or enter the lottery.', channel: true },
+  { name: 'token', description: 'View or manage token orders.' },
+  { name: 'autospawn', description: 'View or configure server autospawns.', channel: true },
+  { name: 'rarespawn', description: 'Configure the rare-spawn channel.', channel: true },
+  { name: 'giveaway', description: 'Manage server giveaways.', channel: true, role: true },
+  { name: 'pokedex', description: 'Browse the full Pokédex.', user: true },
+  { name: 'superrepel', description: 'Use Super Repels.' },
+  { name: 'maxrepel', description: 'Use Max Repels.' },
+  { name: 'patreon', description: 'View the Patreon shop.' },
+  { name: 'channel', description: 'View or manage channel boosts.' },
+  { name: 'admin', description: 'Use configured bot administrator commands.' },
+  { name: 'admingive', description: 'Use configured administrator grant commands.' },
+  { name: 'adminboss', description: 'Spawn an administrator World Boss.' },
+];
+
+async function handleSlashCommand(interaction) {
+  const { user, channel, commandName } = interaction;
+  if (!channel || typeof channel.send !== 'function') {
+    return interaction.reply({ content: '❌ Commands are not available in this channel.', flags: MessageFlags.Ephemeral });
+  }
+  await interaction.deferReply();
+  let replied = false;
+  const reply = async (payload) => {
+    if (replied) return interaction.followUp(payload);
+    const result = await interaction.editReply(payload);
+    replied = true;
+    return result;
+  };
+  try {
+    const argumentsText = interaction.options.getString('arguments')?.trim() || '';
+    if (['pokemon', 'p'].includes(commandName) && /^admin(?:\s|$)/i.test(argumentsText)
+        && typeof channel.createMessageCollector !== 'function') {
+      return reply('❌ Encounters are not available in this channel.');
+    }
+    const selectedUser = interaction.options.getUser('user');
+    const selectedChannel = interaction.options.getChannel?.('channel');
+    const selectedRole = interaction.options.getRole?.('role');
+    const mentionIds = [...argumentsText.matchAll(/<@!?(\d{15,25})>/g)].map((match) => match[1]);
+    const channelIds = [...argumentsText.matchAll(/<#(\d{15,25})>/g)].map((match) => match[1]);
+    const roleIds = [...argumentsText.matchAll(/<@&(\d{15,25})>/g)].map((match) => match[1]);
+    if (selectedUser && mentionIds.some((id) => id !== selectedUser.id)) {
+      return reply('❌ Select only one target user, or put the target in the arguments.');
+    }
+    if ((selectedChannel && channelIds.some((id) => id !== selectedChannel.id))
+        || (selectedRole && roleIds.some((id) => id !== selectedRole.id))) {
+      return reply('❌ Select only one channel or role, or put it in the arguments.');
+    }
+    const mentionedUsers = new Collection();
+    for (const id of new Set(mentionIds)) {
+      const mentioned = selectedUser?.id === id ? selectedUser : await client.users.fetch(id);
+      mentionedUsers.set(id, mentioned);
+    }
+    if (selectedUser) mentionedUsers.set(selectedUser.id, selectedUser);
+    if ((selectedChannel || selectedRole || channelIds.length || roleIds.length) && !interaction.guild) {
+      return reply('❌ Channel and role targets are only available in a server.');
+    }
+    const mentionedChannels = new Collection();
+    const mentionedRoles = new Collection();
+    for (const id of new Set([...channelIds, ...(selectedChannel ? [selectedChannel.id] : [])])) {
+      const mentioned = await interaction.guild.channels.fetch(id);
+      if (!mentioned) throw new Error(`Channel ${id} could not be found.`);
+      mentionedChannels.set(id, mentioned);
+    }
+    for (const id of new Set([...roleIds, ...(selectedRole ? [selectedRole.id] : [])])) {
+      const mentioned = await interaction.guild.roles.fetch(id);
+      if (!mentioned) throw new Error(`Role ${id} could not be found.`);
+      mentionedRoles.set(id, mentioned);
+    }
+    const selectedMention = selectedUser && !mentionIds.includes(selectedUser.id) ? `<@${selectedUser.id}>` : '';
+    const channelMention = selectedChannel && !channelIds.includes(selectedChannel.id) ? `<#${selectedChannel.id}>` : '';
+    const roleMention = selectedRole && !roleIds.includes(selectedRole.id) ? `<@&${selectedRole.id}>` : '';
+    const targetFirst = commandName === 'trade'
+      || (commandName === 'gift' && !/^(claim|history|list)(\s|$)/i.test(argumentsText));
+    const message = {
+      author: user,
+      client,
+      channel,
+      channelId: interaction.channelId,
+      guild: interaction.guild,
+      guildId: interaction.guildId,
+      member: interaction.memberPermissions ? { permissions: interaction.memberPermissions } : null,
+      content: (targetFirst
+        ? [`${PREFIX}${commandName}`, selectedMention, argumentsText, channelMention, roleMention]
+        : [`${PREFIX}${commandName}`, argumentsText, selectedMention, channelMention, roleMention]).filter(Boolean).join(' '),
+      createdTimestamp: interaction.createdTimestamp,
+      mentions: { users: mentionedUsers, parsedUsers: mentionedUsers, channels: mentionedChannels, roles: mentionedRoles },
+      isSlashCommand: true,
+      reply,
+      editReply: (payload) => interaction.editReply(payload),
+    };
+    await handleMessageCreate(message);
+    if (!replied) await reply('❌ The command did not produce a response.');
+  } catch (error) {
+    console.error(`Failed to run /${commandName} for user ${user.id}:`, error);
+    await reply('❌ The command could not be completed. Please try again.');
+  }
+}
+
 async function handleInteractionCreate(interaction) {
   if (interaction.isChatInputCommand?.()) {
-    if (interaction.commandName === 'p' || interaction.commandName === 'f') {
+    if (['pokemon', 'fish', 'p', 'f'].includes(interaction.commandName)) {
+      const argumentsText = interaction.options?.getString?.('arguments')?.trim();
+      if (argumentsText && (
+        ['fish', 'f'].includes(interaction.commandName)
+        || /^admin(?:\s|$)/i.test(argumentsText)
+      )) {
+        return handleSlashCommand(interaction);
+      }
       return handleSlashEncounter(interaction);
+    }
+    if (ADDITIONAL_SLASH_COMMANDS.some((command) => command.name === interaction.commandName)) {
+      return handleSlashCommand(interaction);
     }
     return;
   }
@@ -13503,7 +13705,7 @@ MessagePayload.prototype.resolveBody = function resolveBodyWithSafeMentions(...r
   return originalResolveBody.apply(this, resolveArgs);
 };
 
-client.on('messageCreate', async (message) => {
+async function handleMessageCreate(message) {
   if (message.author.bot) return;
   const automatedActivityAlert = BOT_LOG_CHANNEL_ID ? recordCommandCadence(message) : null;
   if (automatedActivityAlert) {
@@ -13530,7 +13732,10 @@ client.on('messageCreate', async (message) => {
     }
     return message.reply(`${message.author.username} is permanently banned from the game`);
   }
-  if (isCommandThrottled(message.author.id)) return;
+  if (isCommandThrottled(message.author.id)) {
+    if (message.isSlashCommand) return message.reply('⏳ Please wait before using another command.');
+    return;
+  }
   const bannedTargetName = await getBannedCommandTargetName(message, input, command, args);
   if (bannedTargetName) {
     return message.reply(bannedTargetName.temporary
@@ -15272,7 +15477,7 @@ client.on('messageCreate', async (message) => {
         message.guildId, targetChannel, prizeTitle, prizeData, winnerCount, durationMinutes * 60 * 1000,
         message.author
       );
-      if (targetChannel.id !== message.channel.id) {
+      if (targetChannel.id !== message.channel.id || message.isSlashCommand) {
         return message.reply(`✅ Giveaway started in <#${targetChannel.id}>!`);
       }
       return;
@@ -18818,6 +19023,7 @@ client.on('messageCreate', async (message) => {
             allowAnyUserCatch: true,
             timeoutMs: 7000,
             cooldownState,
+            ...(message.isSlashCommand ? { sendSpawn: message.reply, editSpawn: message.editReply } : {}),
           });
         }
         const shinySpawn = args[1]?.toLowerCase() === 'shiny';
@@ -18862,6 +19068,7 @@ client.on('messageCreate', async (message) => {
           allowAnyUserCatch: true,
           timeoutMs: 7000,
           cooldownState,
+          ...(message.isSlashCommand ? { sendSpawn: message.reply, editSpawn: message.editReply } : {}),
         });
       }
       return await startRegularPokemonEncounter(message, userId);
@@ -20364,7 +20571,10 @@ client.on('messageCreate', async (message) => {
     if (
       command === 'pokedex'
       || command === 'pdex'
-      || ((command === 'dex' || command === 'd') && (args.length === 0 || requestedDexRegion))
+      || ((command === 'dex' || command === 'd') && (
+        args.length === 0 || requestedDexRegion
+        || (args.length === 1 && /^<@!?\d+>$/.test(args[0]) && message.mentions.users.first())
+      ))
     ) {
       const dexRegion = requestedDexRegion;
       const targetUser = message.mentions.users.first() || message.author;
@@ -29666,7 +29876,7 @@ client.on('messageCreate', async (message) => {
       });
     }
 
-    if (command === 'lb' && args[0]?.toLowerCase() === 'icon') {
+    if (['lb', 'leaderboard'].includes(command) && args[0]?.toLowerCase() === 'icon') {
       const mentioned = message.mentions.users.first();
       const targetMatch = args[1]?.match(/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/);
       if (args.length > 2 || (args[1] && !mentioned && !targetMatch)) {
@@ -30169,7 +30379,9 @@ client.on('messageCreate', async (message) => {
     console.error(`Command "${command}" failed:`, error);
     await message.reply('❌ Something went wrong while processing that command.').catch(() => {});
   }
-});
+}
+
+client.on('messageCreate', handleMessageCreate);
 
 client.on('error', (error) => console.error('[client] error:', error));
 client.on('shardError', (error) => console.error('[client] shard error:', error));
@@ -30274,15 +30486,84 @@ function scheduleCatchbotReminder(userId, runningUntil) {
 }
 
 async function registerEncounterSlashCommands(application) {
+  const registered = new Set();
   for (const command of [
-    { name: 'p', description: 'Find a wild Pokémon.' },
-    { name: 'f', description: 'Go fishing for a wild Pokémon.' },
+    {
+      name: 'pokemon',
+      description: 'Find a wild Pokémon.',
+      options: [{
+        type: ApplicationCommandOptionType.String,
+        name: 'arguments',
+        description: 'Optional encounter subcommand and arguments.',
+        required: false,
+      }],
+    },
+    {
+      name: 'fish',
+      description: 'Go fishing for a wild Pokémon.',
+      options: [{
+        type: ApplicationCommandOptionType.String,
+        name: 'arguments',
+        description: 'Optional fishing subcommand and arguments.',
+        required: false,
+      }],
+    },
+    ...ADDITIONAL_SLASH_COMMANDS.map(({ name, description, user, channel, role }) => ({
+      name,
+      description,
+      options: [
+        {
+          type: ApplicationCommandOptionType.String,
+          name: 'arguments',
+          description: 'Subcommands and arguments, as used with the prefix command.',
+          required: false,
+        },
+        ...(user ? [{
+          type: ApplicationCommandOptionType.User,
+          name: 'user',
+          description: 'Trainer to target.',
+          required: false,
+        }] : []),
+        ...(channel ? [{
+          type: ApplicationCommandOptionType.Channel,
+          name: 'channel',
+          description: 'Server channel to configure.',
+          required: false,
+        }] : []),
+        ...(role ? [{
+          type: ApplicationCommandOptionType.Role,
+          name: 'role',
+          description: 'Server role to configure.',
+          required: false,
+        }] : []),
+      ],
+    })),
   ]) {
     try {
-      await application.commands.create(command);
+      const created = await application.commands.create(command);
+      if (command.name === 'pokemon' || command.name === 'fish') {
+        slashEncounterCommandIds.set(command.name, created.id);
+      }
+      registered.add(command.name);
+      console.log(`Registered global /${command.name}.`);
     } catch (error) {
       console.error(`Failed to register /${command.name}:`, error);
     }
+  }
+  try {
+    const commands = await application.commands.fetch();
+    for (const command of commands.values()) {
+      const replacement = { p: 'pokemon', f: 'fish' }[command.name];
+      if (command.type !== ApplicationCommandType.ChatInput || !replacement || !registered.has(replacement)) continue;
+      try {
+        await application.commands.delete(command.id);
+        console.log(`Removed legacy global /${command.name}.`);
+      } catch (error) {
+        console.error(`Failed to remove legacy global /${command.name}:`, error);
+      }
+    }
+  } catch (error) {
+    console.error('Failed to inspect legacy global slash commands:', error);
   }
 }
 

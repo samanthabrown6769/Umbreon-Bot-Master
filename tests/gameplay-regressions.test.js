@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const Database = require('better-sqlite3');
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, Collection, ComponentType, EmbedBuilder, MessageFlags, MessageMentions, PermissionsBitField,
+  ActionRowBuilder, ApplicationCommandOptionType, ApplicationCommandType, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, EmbedBuilder, MessageFlags, MessageMentions, PermissionsBitField,
 } = require('discord.js');
 const battle = require('../battle-effects');
 const { BOXES, LOOTBOX_EMOJI } = require('../boxes');
@@ -754,21 +754,21 @@ test('slash encounters use the shared locks, cooldowns and interaction response'
     deferReply: async () => { sent.push(`defer ${commandName}`); },
     editReply: async (payload) => { sent.push(payload); return payload; },
   });
-  await ctx.handleSlashEncounter(makeInteraction('p'));
-  await ctx.handleSlashEncounter(makeInteraction('f'));
-  assert.deepEqual(sent.slice(0, 4), ['defer p', { content: 'land' }, 'defer f', { content: 'water' }]);
+  await ctx.handleSlashEncounter(makeInteraction('pokemon'));
+  await ctx.handleSlashEncounter(makeInteraction('fish'));
+  assert.deepEqual(sent.slice(0, 4), ['defer pokemon', { content: 'land' }, 'defer fish', { content: 'water' }]);
   assert.equal(encounters[0].mode, 'catch');
   assert.equal(encounters[1].mode, 'fish');
   assert.equal(encounters[0].options.editSpawn, encounters[0].options.sendSpawn);
   assert.equal(encounters[1].options.editSpawn, encounters[1].options.sendSpawn);
-  await ctx.handleSlashEncounter(makeInteraction('p'));
+  await ctx.handleSlashEncounter(makeInteraction('pokemon'));
   assert.match(sent.at(-1), /Finish your current Pokémon encounter/);
   encounters[0].options.onEnd();
-  await ctx.handleSlashEncounter(makeInteraction('p'));
+  await ctx.handleSlashEncounter(makeInteraction('pokemon'));
   assert.match(sent.at(-1), /catch again later/);
   assert.equal(ctx.fishCooldowns.has('player'), true);
   ctx.isCommandThrottled = () => true;
-  const throttled = makeInteraction('f');
+  const throttled = makeInteraction('fish');
   throttled.reply = async (payload) => sent.push(payload);
   await ctx.handleSlashEncounter(throttled);
   assert.match(sent.at(-1).content, /Please wait/);
@@ -776,18 +776,88 @@ test('slash encounters use the shared locks, cooldowns and interaction response'
   ctx.isCommandThrottled = () => false;
   ctx.getPatreonTier = async () => { throw new Error('sync failed'); };
   ctx.console = { error: () => {} };
-  await ctx.handleSlashEncounter(makeInteraction('f'));
+  await ctx.handleSlashEncounter(makeInteraction('fish'));
   assert.match(sent.at(-1), /could not be started/);
 });
 
-test('slash encounter registration adds both commands without replacing other commands', async () => {
+test('slash registration adds the selected commands without replacing other commands', async () => {
   const commands = [];
-  const ctx = vm.createContext({ console });
+  const removed = [];
+  const ids = new Map();
+  const ctx = vm.createContext({ console, ApplicationCommandOptionType, ApplicationCommandType, slashEncounterCommandIds: ids });
+  vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
   vm.runInContext(extract(indexSource, 'async function registerEncounterSlashCommands(', "\nclient.once('clientReady'"), ctx);
   await ctx.registerEncounterSlashCommands({
-    commands: { create: async (command) => commands.push(command.name) },
+    commands: {
+      create: async (command) => { commands.push(command); return { id: `${command.name}-id` }; },
+      fetch: async () => new Map([
+        ['p', { id: 'old-p', name: 'p', type: ApplicationCommandType.ChatInput }],
+        ['f', { id: 'old-f', name: 'f', type: ApplicationCommandType.ChatInput }],
+        ['other', { id: 'other', name: 'other', type: ApplicationCommandType.ChatInput }],
+        ['user-command', { id: 'user-command', name: 'p', type: ApplicationCommandType.User }],
+      ]),
+      delete: async (id) => removed.push(id),
+    },
   });
-  assert.deepEqual(commands, ['p', 'f']);
+  assert.deepEqual(commands.map((command) => command.name), [
+    'pokemon', 'fish', 'balance', 'bag', 'daily', 'profile', 'stats',
+    'dex', 'pc', 'team', 'shop', 'battle', 'quest', 'explore',
+    'buddy', 'moves', 'ability', 'evolve', 'mega', 'release', 'gym', 'league',
+    'elitefour', 'champion', 'worldboss', 'megachamber', 'trade', 'market',
+    'auction', 'gift', 'give', 'swap', 'clan', 'faction', 'leaderboard',
+    'collection', 'vote', 'monthly', 'hunt', 'egg', 'boxes', 'open', 'use',
+    'help', 'checklist', 'cooldown', 'toggle', 'events', 'research', 'catchbot',
+    'balldex', 'excl', 'item', 'perks', 'unlock', 'time', 'dailycatchers',
+    'counters', 'streak', 'bonus', 'challenges', 'hold', 'unhold', 'evoitems',
+    'charges', 'lootbox', 'incense', 'pokeradar', 'doublexp', 'repel', 'honey',
+    'grazz', 'promo', 'lottery', 'token', 'autospawn', 'rarespawn', 'giveaway',
+    'pokedex', 'superrepel', 'maxrepel', 'patreon', 'channel', 'admin', 'admingive', 'adminboss',
+  ]);
+  assert.ok(commands.length <= 100);
+  assert.equal(commands[0].options[0].type, ApplicationCommandOptionType.String);
+  assert.equal(commands[1].options[0].type, ApplicationCommandOptionType.String);
+  for (const command of commands.slice(2)) {
+    assert.equal(command.options[0].name, 'arguments');
+    assert.equal(command.options[0].type, ApplicationCommandOptionType.String);
+  }
+  assert.equal(commands.find((command) => command.name === 'battle').options[1].type, ApplicationCommandOptionType.User);
+  for (const name of ['trade', 'gift', 'give', 'clan', 'collection', 'balldex', 'perks', 'pokedex', 'leaderboard']) {
+    assert.equal(commands.find((command) => command.name === name).options[1].type, ApplicationCommandOptionType.User);
+  }
+  for (const name of ['lottery', 'autospawn', 'rarespawn', 'giveaway']) {
+    assert.equal(commands.find((command) => command.name === name).options[1].type, ApplicationCommandOptionType.Channel);
+  }
+  assert.equal(commands.find((command) => command.name === 'giveaway').options[2].type, ApplicationCommandOptionType.Role);
+  assert.equal(commands.find((command) => command.name === 'shop').options.length, 1);
+  assert.deepEqual(removed, ['old-p', 'old-f']);
+  assert.equal(ids.get('pokemon'), 'pokemon-id');
+  assert.equal(ids.get('fish'), 'fish-id');
+});
+
+test('failed slash registration keeps the corresponding old command', async () => {
+  const removed = [];
+  const errors = [];
+  const ctx = vm.createContext({
+    ApplicationCommandOptionType, ApplicationCommandType, slashEncounterCommandIds: new Map(),
+    console: { log: () => {}, error: (...args) => errors.push(args) },
+  });
+  vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
+  vm.runInContext(extract(indexSource, 'async function registerEncounterSlashCommands(', "\nclient.once('clientReady'"), ctx);
+  await ctx.registerEncounterSlashCommands({
+    commands: {
+      create: async (command) => {
+        if (command.name === 'pokemon') throw new Error('registration failed');
+        return { id: 'fish-id' };
+      },
+      fetch: async () => new Map([
+        ['p', { id: 'old-p', name: 'p', type: ApplicationCommandType.ChatInput }],
+        ['f', { id: 'old-f', name: 'f', type: ApplicationCommandType.ChatInput }],
+      ]),
+      delete: async (id) => removed.push(id),
+    },
+  });
+  assert.deepEqual(removed, ['old-f']);
+  assert.match(errors[0][0], /Failed to register \/pokemon/);
 });
 
 test('slash dispatch only handles supported commands and respects bans', async () => {
@@ -797,9 +867,11 @@ test('slash dispatch only handles supported commands and respects bans', async (
     client: { on: (_event, handler) => { listener = handler; } },
     isUserBanned: (id) => id === 'banned',
     isUserTemporarilyBanned: () => false,
-    handleSlashEncounter: async (interaction) => calls.push(interaction.commandName),
+    handleSlashEncounter: async (interaction) => calls.push(`encounter:${interaction.commandName}`),
+    handleSlashCommand: async (interaction) => calls.push(`command:${interaction.commandName}`),
     MessageFlags, console,
   });
+  vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
   const dispatch = extract(indexSource, 'async function handleInteractionCreate(interaction)', '\n  if (!interaction.isButton())');
   vm.runInContext(`${dispatch}\n}`, ctx);
   vm.runInContext(extract(indexSource, "client.on('interactionCreate'", '\nasync function handleSlashEncounter('), ctx);
@@ -807,15 +879,443 @@ test('slash dispatch only handles supported commands and respects bans', async (
     commandName, user: { id }, isChatInputCommand: () => true, isButton: () => false,
     isRepliable: () => true, reply: async (payload) => calls.push(payload),
   });
-  listener(makeInteraction('p', 'player'));
-  listener(makeInteraction('f', 'player'));
+  listener(makeInteraction('pokemon', 'player'));
+  listener(makeInteraction('fish', 'player'));
+  listener(makeInteraction('quest', 'player'));
+  const fishShop = makeInteraction('fish', 'player');
+  fishShop.options = { getString: () => 'shop' };
+  listener(fishShop);
+  const pokemonAdmin = makeInteraction('pokemon', 'player');
+  pokemonAdmin.options = { getString: () => 'admin pikachu' };
+  listener(pokemonAdmin);
   listener(makeInteraction('other', 'player'));
-  listener(makeInteraction('p', 'banned'));
+  listener(makeInteraction('pokemon', 'banned'));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls.slice(0, 2), ['p', 'f']);
-  assert.match(calls[2].content, /banned/);
-  assert.equal(calls[2].flags, MessageFlags.Ephemeral);
-  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.slice(0, 5), [
+    'encounter:pokemon', 'encounter:fish', 'command:quest', 'command:fish', 'command:pokemon',
+  ]);
+  assert.match(calls[5].content, /banned/);
+  assert.equal(calls[5].flags, MessageFlags.Ephemeral);
+  assert.equal(calls.length, 6);
+});
+
+test('slash commands reuse prefix routing, arguments, bans, throttling and interactive messages', async () => {
+  const errors = [];
+  const events = {};
+  const updated = [];
+  const trainer = { id: '123456789012345678', username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const target = { id: '234567890123456789', username: 'Target', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const sentMessage = {
+    createMessageComponentCollector: () => ({ on: (event, handler) => { events[event] = handler; } }),
+    edit: async (payload) => updated.push(payload),
+  };
+  let locked = false;
+  const ctx = vm.createContext({
+    PREFIX: '.', BOT_LOG_CHANNEL_ID: null, EMOJIS: {}, RARITY_EMOJIS: {}, Collection, MessageFlags, EmbedBuilder,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType,
+    client: { users: { fetch: async (id) => {
+      if (id !== target.id) throw new Error('unknown user');
+      return target;
+    }, cache: new Map() } },
+    isUserBanned: (id) => id === '345678901234567890',
+    isUserTemporarilyBanned: () => false,
+    isCommandThrottled: () => false,
+    patreonTierSyncedAt: new Map([[trainer.id, Date.now()]]),
+    getUser: () => ({ pc_locked: locked }),
+    updateUser: (_id, changes) => { locked = Boolean(changes.pc_locked); },
+    getLeagueProgress: () => ({ cleared_challenges: 0 }),
+    NPC_CAMPAIGN: Array.from({ length: 16 }, (_, index) => ({ name: `Trainer ${index + 1}` })),
+    NPC_SPECIAL_BATTLES: [],
+    getNpcIconEmojiOrBlank: () => '',
+    setTimeout: () => {},
+    console: { error: (...args) => errors.push(args) },
+  });
+  vm.runInContext(extract(indexSource, 'function ignoreImplicitReplyMention(', '\nconst originalResolveBody'), ctx);
+  vm.runInContext(extract(indexSource, 'async function getBannedCommandTargetName(', '\nfunction shouldLogAdminCommand('), ctx);
+  vm.runInContext(extract(indexSource, 'async function handleMessageCreate(message)', "\nclient.on('messageCreate'"), ctx);
+  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  const makeInteraction = (commandName, argumentsText = null, selectedUser = null) => {
+    const responses = [];
+    return {
+      commandName, user: trainer, channel: { send: async () => {} }, guild: null,
+      channelId: 'channel', guildId: null, createdTimestamp: Date.now(),
+      options: { getString: () => argumentsText, getUser: () => selectedUser },
+      deferReply: async () => responses.push('deferred'),
+      editReply: async (payload) => { responses.push(payload); return sentMessage; },
+      followUp: async (payload) => { responses.push(payload); return sentMessage; },
+      responses,
+    };
+  };
+
+  const lock = makeInteraction('pc', 'lock on');
+  await ctx.handleSlashCommand(lock);
+  assert.equal(locked, true);
+  assert.match(lock.responses[1], /PC is locked/);
+
+  const quest = makeInteraction('quest', 'rr invalid');
+  ctx.getUserQuestSlots = () => 3;
+  await ctx.handleSlashCommand(quest);
+  assert.match(quest.responses[1], /Usage/);
+
+  const shop = makeInteraction('shop', 'buy');
+  await ctx.handleSlashCommand(shop);
+  assert.match(shop.responses[1], /shop buy/);
+
+  const egg = makeInteraction('egg', 'use-incubator invalid');
+  await ctx.handleSlashCommand(egg);
+  assert.match(egg.responses[1], /egg use-incubator/);
+
+  ctx.findBox = () => null;
+  ctx.findVoteBox = () => null;
+  ctx.getUserEggIncubators = () => [];
+  ctx.getUserItems = () => [];
+  ctx.EGG_INCUBATOR_LIMITS = { incubator: 5 };
+  ctx.getUser = () => ({ vote_eggs: 1 });
+  const use = makeInteraction('use', 'incubator');
+  await ctx.handleSlashCommand(use);
+  assert.match(use.responses[1], /0.*Incubator/);
+  ctx.getCatchbotData = () => ({});
+  const catchbot = makeInteraction('catchbot', 'upgrade invalid');
+  await ctx.handleSlashCommand(catchbot);
+  assert.match(catchbot.responses[1], /cb upgrade/);
+  const activations = [];
+  ctx.parseEncounterModifierAmount = (_command, amount) => Number(amount);
+  ctx.activateEncounterModifier = (...args) => { activations.push(args); return { encounters: 60 }; };
+  const repel = makeInteraction('repel', '2');
+  await ctx.handleSlashCommand(repel);
+  assert.match(repel.responses[1], /2x Repel.*60 encounters/);
+  assert.deepEqual(activations[0], [trainer.id, 'repel', 2]);
+
+  let statsTarget;
+  ctx.handleStatsCommand = async (message, args) => {
+    statsTarget = { user: message.mentions.users.first(), args: Array.from(args) };
+    return message.reply('stats');
+  };
+  const stats = makeInteraction('stats', null, target);
+  await ctx.handleSlashCommand(stats);
+  assert.equal(errors.length, 0, errors.map((entry) => entry.map((value) => value.stack || value).join(' ')).join('\n'));
+  assert.equal(statsTarget.user, target);
+  assert.deepEqual(statsTarget.args, [`<@${target.id}>`]);
+  assert.equal(stats.responses[1], 'stats');
+
+  const mentionedStats = makeInteraction('stats', `<@${target.id}>`);
+  await ctx.handleSlashCommand(mentionedStats);
+  assert.equal(statsTarget.user, target);
+  assert.deepEqual(statsTarget.args, [`<@${target.id}>`]);
+
+  const list = makeInteraction('battle', 'npc list');
+  await ctx.handleSlashCommand(list);
+  assert.equal(list.responses[0], 'deferred');
+  assert.equal(list.responses[1].components.length, 1);
+  assert.equal(typeof events.collect, 'function');
+  const buttonUpdates = [];
+  await events.collect({
+    user: trainer, customId: 'npc_next',
+    update: async (payload) => buttonUpdates.push(payload),
+  });
+  assert.match(buttonUpdates[0].embeds[0].data.footer.text, /Page 2 \/ 2/);
+  await events.end();
+  assert.equal(updated[0].components.length, 0);
+
+  const dexTargets = [];
+  ctx.getPokedexRegion = () => null;
+  ctx.getPokemonDexNumbers = () => new Map();
+  ctx.db = { prepare: () => ({ all: (...args) => { if (args.length) dexTargets.push(args[0]); return []; } }) };
+  const dex = makeInteraction('dex', null, target);
+  await ctx.handleSlashCommand(dex);
+  assert.match(dex.responses[1].embeds[0].data.author.name, /Target's Pokédex/);
+  assert.ok(dexTargets.length > 0 && dexTargets.every((id) => id === target.id));
+  const pokedex = makeInteraction('pokedex', null, target);
+  await ctx.handleSlashCommand(pokedex);
+  assert.match(pokedex.responses[1].embeds[0].data.author.name, /Target's Pokédex/);
+
+  ctx.getUnlockedBattleIcons = () => [1, 2];
+  ctx.getBattleIconRank = () => 3;
+  const icons = makeInteraction('leaderboard', 'icon', target);
+  await ctx.handleSlashCommand(icons);
+  assert.match(icons.responses[1].embeds[0].data.description, /2.*battle icons/);
+  assert.match(icons.responses[1].embeds[0].data.description, new RegExp(target.id));
+
+  const fishShop = makeInteraction('fish', 'shop');
+  await ctx.handleSlashCommand(fishShop);
+  assert.equal(fishShop.responses[1].embeds[0].data.author.name, '🎣 Fishing Shop');
+
+  ctx.isBotAdmin = () => false;
+  ctx.WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set();
+  for (const command of ['admin', 'admingive', 'adminboss']) {
+    const denied = makeInteraction(command, 'help');
+    await ctx.handleSlashCommand(denied);
+    assert.match(denied.responses[1], /admin|permission/i);
+  }
+  const deniedSpawn = makeInteraction('pokemon', 'admin Pikachu');
+  deniedSpawn.channel.createMessageCollector = () => {};
+  await ctx.handleSlashCommand(deniedSpawn);
+  assert.match(deniedSpawn.responses[1], /admin/);
+  ctx.isBotAdmin = () => true;
+  ctx.resolvePokemonForm = () => ({
+    id: 25, name: 'Pikachu', slug: 'pikachu', rarity: 'Common',
+    base_hp: 1, base_atk: 1, base_def: 1, base_spd: 1, types: '[]',
+  });
+  ctx.startPokemonCooldown = () => ({});
+  ctx.askForBall = async (_message, _userId, pokemon, _mode, options) => {
+    assert.equal(pokemon.name, 'Pikachu');
+    await options.sendSpawn({ content: 'spawn' });
+    await options.editSpawn({ content: 'finished' });
+  };
+  const adminSpawn = makeInteraction('pokemon', 'admin Pikachu');
+  adminSpawn.channel.createMessageCollector = () => {};
+  await ctx.handleSlashCommand(adminSpawn);
+  assert.equal(adminSpawn.responses[1].content, 'spawn');
+  assert.equal(adminSpawn.responses[2].content, 'finished');
+
+  let routed;
+  ctx.handleTrade = async (message, _userId, args) => {
+    routed = { target: message.mentions.users.first(), args: Array.from(args) };
+    return message.reply('trade');
+  };
+  ctx.handleGift = async (message, _userId, args) => {
+    routed = { target: message.mentions.users.first(), args: Array.from(args) };
+    return message.reply('gift');
+  };
+  const trade = makeInteraction('trade', 'Pikachu Bulbasaur', target);
+  await ctx.handleSlashCommand(trade);
+  assert.equal(routed.target, target);
+  assert.deepEqual(routed.args, [`<@${target.id}>`, 'Pikachu', 'Bulbasaur']);
+  const gift = makeInteraction('gift', 'Pikachu x 2', target);
+  await ctx.handleSlashCommand(gift);
+  assert.deepEqual(routed.args, [`<@${target.id}>`, 'Pikachu', 'x', '2']);
+  const claim = makeInteraction('gift', 'claim', target);
+  await ctx.handleSlashCommand(claim);
+  assert.deepEqual(routed.args, ['claim', `<@${target.id}>`]);
+  const conflict = makeInteraction('gift', '<@456789012345678901> Pikachu', target);
+  await ctx.handleSlashCommand(conflict);
+  assert.match(conflict.responses[1], /only one target/);
+
+  const transfers = [];
+  ctx.getTransferEligibilityError = () => null;
+  ctx.parseAmount = Number;
+  ctx.getUser = () => ({ coins: 1000 });
+  ctx.incrementUser = (id, changes) => transfers.push({ id, changes });
+  ctx.db.transaction = (operation) => ({ immediate: operation });
+  const give = makeInteraction('give', 'coins 50', target);
+  await ctx.handleSlashCommand(give);
+  assert.match(give.responses[1].content, /50 PokéCoins/);
+  assert.deepEqual(transfers.map(({ id, changes }) => [id, changes.coins]), [
+    [trainer.id, -50], [target.id, 50],
+  ]);
+
+  const banned = makeInteraction('stats', null, { id: '345678901234567890', username: 'Banned' });
+  await ctx.handleSlashCommand(banned);
+  assert.match(banned.responses[1], /permanently banned/);
+  ctx.isCommandThrottled = () => true;
+  const throttled = makeInteraction('bag');
+  await ctx.handleSlashCommand(throttled);
+  assert.match(throttled.responses[1], /Please wait/);
+  assert.equal(errors.length, 0);
+});
+
+test('slash server commands resolve channel and role targets and retain permission checks', async () => {
+  const trainer = { id: '123456789012345678', username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const channel = {
+    id: '234567890123456789', guildId: 'guild', type: ChannelType.GuildText,
+    send: async () => {}, permissionsFor: () => ({ has: () => true }),
+  };
+  const role = { id: '345678901234567890' };
+  const guild = {
+    id: 'guild',
+    channels: { fetch: async (id) => id === channel.id ? channel : null },
+    roles: { fetch: async (id) => id === role.id ? role : null, cache: new Collection() },
+    members: { me: {} },
+  };
+  const changes = [];
+  const errors = [];
+  let botAdmin = false;
+  const ctx = vm.createContext({
+    PREFIX: '.', BOT_LOG_CHANNEL_ID: null, EMOJIS: {}, Collection, MessageFlags, EmbedBuilder,
+    PermissionsBitField, ChannelType,
+    client: { users: { cache: new Map() }, user: { displayAvatarURL: () => 'https://example.com/avatar.png' } },
+    isUserBanned: () => false, isUserTemporarilyBanned: () => false,
+    isCommandThrottled: () => false, isBotAdmin: () => botAdmin,
+    patreonTierSyncedAt: new Map([[trainer.id, Date.now()]]),
+    setAutoSpawnChannel: (...args) => changes.push(['autospawn', ...args]),
+    setGiveawayChannel: (...args) => changes.push(['giveaway', ...args]),
+    setGiveawayRole: (...args) => changes.push(['role', ...args]),
+    setLotteryChannel: (...args) => changes.push(['lottery', ...args]),
+    setRareSpawnAnnouncementChannel: (...args) => changes.push(['rarespawn', ...args]),
+    autospawnStates: new Map(),
+    getLotteryState: () => ({ ends_at: Date.now() + 7200000, jackpot: 0 }),
+    getUserLotteryStats: () => ({
+      wins_first: 0, wins_second: 0, wins_third: 0, lotteries_joined: 0,
+      lifetime_tickets: 0, lifetime_winnings: 0,
+    }),
+    LOTTERY_MAX_TICKETS_PER_USER: 100, LOTTERY_SCHEDULE: {},
+    db: { prepare: () => ({ all: () => [] }) },
+    getGiveawayChannel: () => null,
+    rollGiveawayItems: () => ({}), GIVEAWAY_MAX_MINUTES: 60,
+    postGiveaway: async (...args) => changes.push(['post', ...args]),
+    console: { error: (...args) => errors.push(args) },
+  });
+  vm.runInContext(extract(indexSource, 'function ignoreImplicitReplyMention(', '\nconst originalResolveBody'), ctx);
+  vm.runInContext(extract(indexSource, 'async function getBannedCommandTargetName(', '\nfunction shouldLogAdminCommand('), ctx);
+  vm.runInContext(extract(indexSource, 'async function handleMessageCreate(message)', "\nclient.on('messageCreate'"), ctx);
+  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  const makeInteraction = (commandName, argumentsText, options = {}) => {
+    const responses = [];
+    return {
+      commandName, user: trainer, channel, channelId: channel.id, guild, guildId: guild.id,
+      memberPermissions: options.permissions || new PermissionsBitField(),
+      options: {
+        getString: () => argumentsText, getUser: () => null,
+        getChannel: () => options.channel || null, getRole: () => options.role || null,
+      },
+      deferReply: async () => responses.push('deferred'),
+      editReply: async (payload) => { responses.push(payload); return {}; },
+      followUp: async (payload) => { responses.push(payload); return {}; },
+      responses,
+    };
+  };
+  const manager = new PermissionsBitField([
+    PermissionsBitField.Flags.ManageGuild, PermissionsBitField.Flags.ManageChannels,
+  ]);
+  const denied = makeInteraction('giveaway', 'set', { channel });
+  await ctx.handleSlashCommand(denied);
+  assert.match(denied.responses[1], /Only server managers/);
+  assert.equal(changes.length, 0);
+
+  const configured = makeInteraction('giveaway', 'set', { channel, permissions: manager });
+  await ctx.handleSlashCommand(configured);
+  assert.match(configured.responses[1], /Giveaway channel set/);
+  assert.deepEqual(changes[0], ['giveaway', guild.id, channel.id]);
+  const configuredRole = makeInteraction('giveaway', 'role set', { role, permissions: manager });
+  await ctx.handleSlashCommand(configuredRole);
+  assert.deepEqual(changes[1], ['role', guild.id, role.id]);
+
+  const lotteryDenied = makeInteraction('lottery', 'channel', { channel });
+  await ctx.handleSlashCommand(lotteryDenied);
+  assert.match(lotteryDenied.responses[1], /Manage Channels/);
+  const lottery = makeInteraction('lottery', 'channel', { channel, permissions: manager });
+  await ctx.handleSlashCommand(lottery);
+  assert.deepEqual(changes[2], ['lottery', guild.id, channel.id]);
+  const lotteryView = makeInteraction('lottery', '');
+  await ctx.handleSlashCommand(lotteryView);
+  assert.equal(lotteryView.responses[1].embeds[0].data.author.name, 'PokéLottery — Win the Jackpot!');
+
+  const autospawn = makeInteraction('autospawn', `set <#${channel.id}>`);
+  await ctx.handleSlashCommand(autospawn);
+  assert.deepEqual(changes[3], ['autospawn', guild.id, channel.id]);
+  const rare = makeInteraction('rarespawn', 'set', { channel });
+  await ctx.handleSlashCommand(rare);
+  assert.deepEqual(changes[4], ['rarespawn', guild.id, channel.id]);
+  botAdmin = true;
+  const start = makeInteraction('giveaway', 'items 1 5');
+  await ctx.handleSlashCommand(start);
+  assert.match(start.responses[1], /Giveaway started/);
+  assert.equal(changes[5][0], 'post');
+  assert.equal(errors.length, 0, errors.map((entry) => entry.map((value) => value.stack || value).join(' ')).join('\n'));
+
+  const conflicting = makeInteraction('autospawn', 'set <#456789012345678901>', { channel });
+  await ctx.handleSlashCommand(conflicting);
+  assert.match(conflicting.responses[1], /only one channel or role/);
+  const missing = makeInteraction('giveaway', 'role set <@&456789012345678901>', { permissions: manager });
+  await ctx.handleSlashCommand(missing);
+  assert.match(missing.responses[1], /could not be completed/);
+  assert.equal(errors.length, 1);
+  assert.equal(changes.length, 6);
+});
+
+test('slash commands acknowledge failures and preserve multiple replies', async () => {
+  const replies = [];
+  const errors = [];
+  const ctx = vm.createContext({
+    PREFIX: '.', Collection, MessageFlags,
+    client: { users: { fetch: async () => { throw new Error('fetch failed'); } } },
+    console: { error: (...args) => errors.push(args) },
+    handleMessageCreate: async (message) => {
+      await message.reply('first');
+      await message.reply('second');
+    },
+  });
+  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  const interaction = {
+    commandName: 'team', user: { id: 'player' }, channel: { send: () => {} },
+    options: { getString: () => null, getUser: () => null },
+    deferReply: async () => replies.push('deferred'),
+    editReply: async (payload) => replies.push(['edit', payload]),
+    followUp: async (payload) => replies.push(['followUp', payload]),
+  };
+  await ctx.handleSlashCommand(interaction);
+  assert.deepEqual(replies, ['deferred', ['edit', 'first'], ['followUp', 'second']]);
+  replies.length = 0;
+  interaction.options.getString = () => '<@123456789012345678>';
+  await ctx.handleSlashCommand(interaction);
+  assert.match(replies[1][1], /could not be completed/);
+  assert.equal(errors.length, 1);
+  replies.length = 0;
+  interaction.options.getString = () => null;
+  ctx.handleMessageCreate = async () => {};
+  await ctx.handleSlashCommand(interaction);
+  assert.match(replies[1][1], /did not produce a response/);
+});
+
+test('slash trades acknowledge each kind of trade prompt while prefix trades still use the channel', async () => {
+  const replies = [];
+  const channelSends = [];
+  let collectorEvents = {};
+  const sentMessage = {
+    createMessageComponentCollector: () => ({ on: (event, handler) => { collectorEvents[event] = handler; } }),
+    awaitMessageComponent: async () => { const error = new Error('expired'); error.code = 'InteractionCollectorError'; throw error; },
+    edit: async () => {},
+  };
+  const target = { id: 'target', username: 'Target', bot: false };
+  const ctx = vm.createContext({
+    PREFIX: '.', ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EMOJIS: {},
+    activeTradeLocks: new Set(),
+    parseTradeMonInput: (arg) => arg,
+    findTradeCatch: (_id, name) => ({ name }),
+    findUserPokemonMatches: (_id, name) => [{ name }],
+    getTransferEligibilityError: () => null,
+    makeEmbed: (title, description) => ({ title, description }),
+    console,
+  });
+  vm.runInContext(extract(indexSource, 'function sendTradePrompt(', '\nconst MULTI_TRADE_MAX_SPECIES'), ctx);
+  vm.runInContext(extract(indexSource, 'async function handleMultiTrade(', '\nfunction getGiftTarget('), ctx);
+  vm.runInContext(extract(indexSource, 'async function handleTrade(', '\nasync function handleEventCommand('), ctx);
+  const message = {
+    isSlashCommand: true, author: { id: 'player', username: 'Player' },
+    mentions: { users: new Collection([[target.id, target]]) },
+    reply: async (payload) => { replies.push(payload); return sentMessage; },
+    channel: {
+      send: async (payload) => { channelSends.push(payload); return sentMessage; },
+      awaitMessages: async () => { const error = new Error('expired'); error.code = 'time'; throw error; },
+    },
+  };
+  await ctx.handleTrade(message, 'player', ['<@target>', 'Pikachu', 'Bulbasaur']);
+  assert.match(replies[0].embeds[0].title, /Trade Offer/);
+  assert.equal(channelSends.length, 0);
+  collectorEvents.end();
+  assert.equal(ctx.activeTradeLocks.size, 0);
+
+  replies.length = 0;
+  await ctx.handleTrade(message, 'player', ['<@target>', '-m']);
+  assert.match(replies[0].embeds[0].title, /Multi-Trade/);
+  assert.equal(ctx.activeTradeLocks.size, 0);
+
+  replies.length = 0;
+  await ctx.handleTrade(message, 'player', ['<@target>', 'Pikachu']);
+  assert.match(replies[0].embeds[0].title, /Trade Request/);
+  assert.match(channelSends[0], /Trade expired/);
+
+  channelSends.length = 0;
+  message.isSlashCommand = false;
+  collectorEvents = {};
+  await ctx.handleTrade(message, 'player', ['<@target>', 'Pikachu', 'Bulbasaur']);
+  assert.match(channelSends[0].embeds[0].title, /Trade Offer/);
+  collectorEvents.end();
+
+  message.isSlashCommand = true;
+  message.reply = async () => { throw new Error('send failed'); };
+  await assert.rejects(ctx.handleTrade(message, 'player', ['<@target>', 'Pikachu', 'Bulbasaur']), /send failed/);
+  assert.equal(ctx.activeTradeLocks.size, 0);
 });
 
 test('Diveball text alias resolves to the fishing-only ball and supports retrying empty balls', async () => {
@@ -2090,7 +2590,8 @@ test('cooldown notification modes persist and react to the encounter instead of 
   const reactions = [];
   const sent = [];
   const ctx = vm.createContext({
-    db, assertUserId: () => {}, console, PREFIX: '.', EMOJIS: { cooldownMachine: 'machine' },
+    db, assertUserId: () => {}, console, PREFIX: '.', EMOJIS: { cooldownMachine: 'machine', pokeball: 'ball' },
+    slashEncounterCommandIds: new Map([['pokemon', '123456789012345678'], ['fish', '987654321098765432']]),
     cooldownEndsAt: { p: new Map(), f: new Map(), battle: new Map() },
     pokemonCooldownStates: { p: new Map(), f: new Map() },
     getUser: () => ({ cooldown_machine_catch_charges: 0 }),
@@ -2136,6 +2637,32 @@ test('cooldown notification modes persist and react to the encounter instead of 
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(sent[0].content, /\*\*Trainer\*\*/);
   assert.deepEqual(Array.from(sent[0].allowedMentions.parse), []);
+  ctx.getUser = () => ({ cooldown_machine_catch_charges: 0, cooldown_machine_fish_charges: 0 });
+  ctx.scheduleCooldownNotification(new Set(['u']), 'u', 'Trainer',
+    { send: async (payload) => sent.push(payload) }, 1000, 'p', source);
+  timers.at(-1).callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.at(-1).content, 'ball **Trainer**, your </pokemon:123456789012345678> command is ready!');
+  ctx.setCooldownNotificationMode('u', 'ping');
+  ctx.scheduleCooldownNotification(new Set(['u']), 'u', 'Trainer',
+    { send: async (payload) => sent.push(payload) }, 1000, 'f', source);
+  timers.at(-1).callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.at(-1).content, '🎣 <@u>, your </fish:987654321098765432> command is ready!');
+  assert.deepEqual(Array.from(sent.at(-1).allowedMentions.users), ['u']);
+  ctx.getUser = () => ({ cooldown_machine_catch_charges: 1 });
+  ctx.scheduleCooldownNotification(new Set(['u']), 'u', 'Trainer',
+    { send: async (payload) => sent.push(payload) }, 1000, 'p', source);
+  timers.at(-1).callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(sent.at(-1).content, /Cooldown Machine is ready.*<\/pokemon:123456789012345678>.*uses 1 charge/);
+  ctx.slashEncounterCommandIds.delete('pokemon');
+  ctx.getUser = () => ({ cooldown_machine_catch_charges: 0 });
+  ctx.scheduleCooldownNotification(new Set(['u']), 'u', 'Trainer',
+    { send: async (payload) => sent.push(payload) }, 1000, 'p', source);
+  timers.at(-1).callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(sent.at(-1).content, /`\.p` command is ready/);
   db.close();
 });
 
