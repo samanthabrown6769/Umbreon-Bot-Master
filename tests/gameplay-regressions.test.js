@@ -3687,38 +3687,123 @@ test('automated command pattern logging does not send messages to a Discord chan
   assert.deepEqual(sent, []);
 });
 
-test('guild join logging does not fetch audit data or send messages to a Discord channel', async () => {
-  const messages = [];
+test('guild join reports DM the designated admin with the inviter', async () => {
+  const dms = [];
+  const fetchedUserIds = [];
   let auditFetches = 0;
-  let ownerFetches = 0;
   const context = vm.createContext({
     client: {
       user: { id: 'bot' },
-      channels: { fetch: async (id) => ({
-        isTextBased: () => true, send: async (payload) => messages.push({ id, payload }),
-      }) },
-      users: { fetch: async () => { throw new Error('Guild join reports must not be sent by DM'); } },
+      users: { fetch: async (id) => {
+        fetchedUserIds.push(id);
+        return { send: async (payload) => dms.push(payload) };
+      } },
     },
-    AuditLogEvent: { BotAdd: 'bot-add' },
     BLOCKED_GUILD_IDS: new Set(),
+    BLOCKED_ADDER_IDS: new Set(),
+    SERVER_TRANSCRIPT_RECIPIENT_ID: '1514082847609061541',
     console: { warn: () => {}, error: (...args) => { throw new Error(args.join(' ')); } },
-    Date,
-    setTimeout: (callback) => callback(),
   });
   vm.runInContext(
-    extract(indexSource, 'const BOT_LOG_CHANNEL_ID', '\nconst AUCTION_ANNOUNCEMENT_CHANNEL_ID') +
-      extract(indexSource, 'async function reportGuildJoin(', "\nclient.on('guildCreate'"),
+    extract(indexSource, 'async function reportGuildJoin(', "\nclient.on('guildCreate'"),
     context,
   );
   const guild = {
     id: '456', name: 'Server', memberCount: 42,
-    fetchOwner: async () => { ownerFetches++; return { id: 'owner', user: { username: 'Owner' } }; },
     fetchAuditLogs: async () => { auditFetches++; return { entries: [] }; },
   };
-  await context.reportGuildJoin(guild);
-  assert.deepEqual(messages, []);
+  await context.reportGuildJoin(guild, { id: 'adder', username: 'Inviter' });
+  assert.deepEqual(fetchedUserIds, ['1514082847609061541']);
+  assert.equal(dms.length, 1);
+  assert.match(dms[0].content, /Bot joined \*\*Server\*\* \(`456`\)/);
+  assert.match(dms[0].content, /Inviter \(`adder`\)/);
+  assert.deepEqual([...dms[0].allowedMentions.parse], []);
   assert.equal(auditFetches, 0);
-  assert.equal(ownerFetches, 0);
+});
+
+test('blocked guilds are left and unlisted guilds are retained', async () => {
+  const context = vm.createContext({
+    console: { log: () => {}, error: (...args) => { throw new Error(args.join(' ')); } },
+  });
+  vm.runInContext(
+    `const storedBlockedGuildIds = [];\n${extract(indexSource, 'const BLOCKED_GUILD_IDS', '\nasync function reportGuildJoin(')}\nglobalThis.testBlockedIds = BLOCKED_GUILD_IDS;`,
+    context,
+  );
+  const blockedIds = [
+    '1407148715885723678',
+    '1572487061964070974',
+    '1577124317882220716',
+    '1572485644234657896',
+    '1572487755680714932',
+    '1572486779360251907',
+    '1572487500264505397',
+    '1572488850037678081',
+    '1572490782965764128',
+    '1572490019351035964',
+    '1572488145298268281',
+    '1572488597058097264',
+    '1572490445693522003',
+    '1577124607264034898',
+    '1577107561956646962',
+  ];
+  assert.equal(context.testBlockedIds.size, blockedIds.length);
+  for (const id of blockedIds) {
+    assert.equal(context.testBlockedIds.has(id), true);
+    let left = false;
+    await context.leaveIfBlockedGuild({ id, leave: async () => { left = true; } });
+    assert.equal(left, true, `expected blocked guild ${id} to be left`);
+  }
+  let left = false;
+  await context.leaveIfBlockedGuild({ id: 'unlisted', leave: async () => { left = true; } });
+  assert.equal(left, false);
+});
+
+test('guilds added by blocked users are left', async () => {
+  const context = vm.createContext({
+    BLOCKED_GUILD_IDS: new Set(),
+    AuditLogEvent: { BotAdd: 'bot-add' },
+    client: { user: { id: 'bot' } },
+    console: { log: () => {}, warn: (...args) => { throw new Error(args.join(' ')); }, error: (...args) => { throw new Error(args.join(' ')); } },
+    Date,
+    setTimeout: (callback) => callback(),
+  });
+  vm.runInContext(
+    `${extract(indexSource, 'const BLOCKED_ADDER_IDS', '\nasync function reportGuildJoin(')}\nglobalThis.testBlockedAdderIds = BLOCKED_ADDER_IDS;`,
+    context,
+  );
+  const blockedIds = [
+    '183625933041827840',
+    '1352997432929288194',
+    '1525850778626162858',
+  ];
+  assert.equal(context.testBlockedAdderIds.size, blockedIds.length);
+  for (const id of blockedIds) {
+    assert.equal(context.testBlockedAdderIds.has(id), true);
+  }
+
+  const adder = { id: blockedIds[0], username: 'Blocked user' };
+  const guild = {
+    id: 'guild',
+    fetchAuditLogs: async () => ({
+      entries: [{
+        target: { id: 'bot' },
+        createdTimestamp: Date.now(),
+        executor: adder,
+      }],
+    }),
+    leave: async () => { guild.left = true; },
+  };
+  const foundAdder = await context.findGuildAdder(guild);
+  assert.equal(foundAdder.id, adder.id);
+  await context.leaveIfBlockedGuild(guild, foundAdder.id);
+  assert.equal(guild.left, true);
+
+  let unblockedGuildLeft = false;
+  await context.leaveIfBlockedGuild(
+    { id: 'other', leave: async () => { unblockedGuildLeft = true; } },
+    'unblocked-user',
+  );
+  assert.equal(unblockedGuildLeft, false);
 });
 
 test('CatchBot Pokémon, cost, and duration upgrade prices double at every level', () => {

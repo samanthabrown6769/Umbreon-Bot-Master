@@ -7409,6 +7409,33 @@ async function forEachServerMessage(channel, { before: initialBefore, since, unt
   }
 }
 
+async function findBotMessagesInChannel(channel, botUserId, limit = 100) {
+  if (!channel?.messages || typeof channel.messages.fetch !== 'function') {
+    throw new Error('This channel does not support message history.');
+  }
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
+    throw new TypeError('Message limit must be a positive whole number.');
+  }
+  const botMessages = [];
+  let before;
+  while (botMessages.length < limit) {
+    const fetchOptions = { limit: 100 };
+    if (before) fetchOptions.before = before;
+    const page = await channel.messages.fetch(fetchOptions);
+    const messages = [...page.values()]
+      .sort((first, second) => first.createdTimestamp - second.createdTimestamp);
+    if (!messages.length) break;
+    for (const post of messages) {
+      if (post.author?.id !== botUserId) continue;
+      botMessages.push(post);
+      if (botMessages.length >= limit) break;
+    }
+    if (botMessages.length >= limit || messages.length < 100) break;
+    before = messages[0].id;
+  }
+  return botMessages;
+}
+
 function getServerMessageSearchText(post) {
   return [
     post.content,
@@ -16367,6 +16394,62 @@ async function handleMessageCreate(message) {
       const subtype = args[0]?.toLowerCase();
       const action = args[1]?.toLowerCase();
 
+      if (command === 'admin' && subtype === 'clear' && action === 'messages') {
+        if (args.length !== 2) {
+          return message.reply(`Usage: \`${PREFIX}admin clear messages\`.`);
+        }
+        let botMessages;
+        try {
+          botMessages = await findBotMessagesInChannel(message.channel, client.user.id, 100);
+        } catch (error) {
+          console.error(`Failed to find bot messages in channel ${message.channel.id}:`, error);
+          return message.reply('❌ I could not read this channel’s message history.');
+        }
+        if (!botMessages.length) {
+          return message.reply('ℹ️ No messages from this bot were found in this channel.');
+        }
+        let deleted = 0;
+        for (const post of botMessages) {
+          try {
+            await post.delete();
+            deleted += 1;
+          } catch (error) {
+            console.error(`Failed to delete bot message ${post.id} from channel ${message.channel.id}:`, error);
+            return message.reply(`⚠️ Deleted ${deleted} bot message(s), then failed to delete message \`${post.id}\`.`);
+          }
+        }
+        return message.reply(`✅ Deleted ${deleted} of this bot’s messages from this channel.`);
+      }
+
+      if (command === 'admin' && subtype === 'bot' && action === 'ban') {
+        const serverId = args[2];
+        if (args.length !== 3 || !/^\d{15,25}$/.test(serverId || '')) {
+          return message.reply(`Usage: \`${PREFIX}admin bot ban <server ID>\`.`);
+        }
+        try {
+          blockGuildId(serverId);
+        } catch (error) {
+          console.error(`Failed to persist blocked server ${serverId}:`, error);
+          return message.reply('❌ I could not save that server to the blocked-server list.');
+        }
+        const targetGuild = client.guilds.cache.get(serverId);
+        if (!targetGuild) {
+          return message.reply(
+            `✅ Server \`${serverId}\` is on the denylist. I will automatically leave if invited again.`
+          );
+        }
+        try {
+          await message.reply(`✅ Server \`${serverId}\` is on the denylist. I’m leaving now and will leave if invited again.`);
+        } catch (error) {
+          console.error(`Failed to confirm blocked server ${serverId} before leaving:`, error);
+        }
+        const left = await leaveIfBlockedGuild(targetGuild);
+        if (!left) {
+          return message.reply(`⚠️ Server \`${serverId}\` is on the denylist, but I could not leave it. Check the bot logs.`);
+        }
+        return;
+      }
+
       if (command === 'admin' && action === 'update') {
         if (args.length !== 3 || !/^\d+$/.test(args[0]) || !/^\d+$/.test(args[2])
             || !Number.isSafeInteger(Number(args[0])) || Number(args[0]) <= 0
@@ -17199,6 +17282,8 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin auction start\` — Start up to 10 unique queued form/variant auctions\n` +
             `• \`${PREFIX}admin users\` — DM all registered users' names and Discord IDs\n` +
             `• \`${PREFIX}admin servers\` — DM the servers the bot is in\n` +
+            `• \`${PREFIX}admin clear messages\` — delete up to 100 of the bot's messages from this channel\n` +
+            `• \`${PREFIX}admin bot ban <server ID>\` — leave and automatically leave again if invited to that server\n` +
             `• \`${PREFIX}admin server info <server ID>\` — DM the server's member list\n` +
             `• \`${PREFIX}admin server transcript <server ID> <start date> [end date]\` — DM available messages to the designated bot admin\n` +
             `• \`${PREFIX}admin <server ID> search message <word or phrase>\` — DM matching messages to the designated bot admin\n` +
@@ -30387,21 +30472,48 @@ client.on('messageCreate', handleMessageCreate);
 client.on('error', (error) => console.error('[client] error:', error));
 client.on('shardError', (error) => console.error('[client] shard error:', error));
 
-const BLOCKED_GUILD_IDS = new Set(['1407148715885723678']);
+const BLOCKED_GUILD_SETTING_PREFIX = 'blocked_guild:';
+const storedBlockedGuildIds = db.prepare('SELECT key FROM bot_settings WHERE key LIKE ?')
+  .all(`${BLOCKED_GUILD_SETTING_PREFIX}%`)
+  .map(({ key }) => key.slice(BLOCKED_GUILD_SETTING_PREFIX.length))
+  .filter((id) => /^\d{15,25}$/.test(id));
 
-async function leaveIfBlockedGuild(guild) {
-  if (!guild || !BLOCKED_GUILD_IDS.has(guild.id)) return;
-  try {
-    await guild.leave();
-    console.log(`Left blocked server ${guild.id}`);
-  } catch (error) {
-    console.error(`Failed to leave blocked server ${guild.id}:`, error);
-  }
+const BLOCKED_GUILD_IDS = new Set([
+  '1407148715885723678',
+  '1572487061964070974',
+  '1577124317882220716',
+  '1572485644234657896',
+  '1572487755680714932',
+  '1572486779360251907',
+  '1572487500264505397',
+  '1572488850037678081',
+  '1572490782965764128',
+  '1572490019351035964',
+  '1572488145298268281',
+  '1572488597058097264',
+  '1572490445693522003',
+  '1577124607264034898',
+  '1577107561956646962',
+  ...storedBlockedGuildIds,
+]);
+
+const BLOCKED_ADDER_IDS = new Set([
+  '183625933041827840',
+  '1352997432929288194',
+  '1525850778626162858',
+]);
+
+function blockGuildId(guildId) {
+  if (!/^\d{15,25}$/.test(guildId)) throw new TypeError('Invalid server ID.');
+  db.prepare(`
+    INSERT INTO bot_settings (key, value)
+    VALUES (?, 'true')
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(`${BLOCKED_GUILD_SETTING_PREFIX}${guildId}`);
+  BLOCKED_GUILD_IDS.add(guildId);
 }
 
-async function reportGuildJoin(guild) {
-  if (!BOT_LOG_CHANNEL_ID) return;
-  let adder = 'Unknown (no recent bot-add audit log entry)';
+async function findGuildAdder(guild) {
   try {
     let entry;
     for (let attempt = 0; attempt < 2 && !entry; attempt += 1) {
@@ -30413,37 +30525,52 @@ async function reportGuildJoin(guild) {
         && item.createdTimestamp <= Date.now() + 15000
       );
     }
-    if (entry?.executor) adder = `${entry.executor.username} (\`${entry.executor.id}\`)`;
+    return entry?.executor || null;
   } catch (error) {
-    adder = 'Unknown (audit log unavailable)';
     console.warn(`Could not read bot-add audit log in server ${guild.id}:`, error);
+    return null;
   }
-  let ownerText = 'unknown';
+}
+
+async function leaveIfBlockedGuild(guild, adderId) {
+  if (!guild) return false;
+  const blockedByServer = BLOCKED_GUILD_IDS.has(guild.id);
+  const blockedByAdder = BLOCKED_ADDER_IDS.has(adderId);
+  if (!blockedByServer && !blockedByAdder) return false;
   try {
-    const owner = await guild.fetchOwner();
-    ownerText = `${owner.user.username} (\`${owner.id}\`)`;
+    await guild.leave();
+    console.log(`Left blocked server ${guild.id}${blockedByAdder ? ` (added by blocked user ${adderId})` : ''}`);
+    return true;
   } catch (error) {
-    console.warn(`Could not fetch owner of server ${guild.id}:`, error);
+    console.error(`Failed to leave blocked server ${guild.id}:`, error);
+    return false;
   }
+}
+
+async function reportGuildJoin(guild, adderUser) {
+  let adder = 'Unknown (no recent bot-add audit log entry; check View Audit Log permission)';
+  if (adderUser) adder = `${adderUser.username} (\`${adderUser.id}\`)`;
   const content =
-    `📥 Bot joined **${guild.name}** (\`${guild.id}\`)${BLOCKED_GUILD_IDS.has(guild.id) ? ' — BLOCKED, leaving' : ''}\n` +
-    `Added by: ${adder}\nMembers: ${guild.memberCount}\nOwner: ${ownerText}`;
+    `📥 Bot joined **${guild.name}** (\`${guild.id}\`)` +
+    `${BLOCKED_GUILD_IDS.has(guild.id) || BLOCKED_ADDER_IDS.has(adderUser?.id) ? ' — BLOCKED, leaving' : ''}\n` +
+    `Added by: ${adder}\nMembers: ${guild.memberCount ?? 'Unknown'}`;
   try {
-    const channel = await client.channels.fetch(BOT_LOG_CHANNEL_ID);
-    if (!channel?.isTextBased()) throw new Error('not a text channel');
-    await channel.send({ content, allowedMentions: { parse: [] } });
+    const recipient = await client.users.fetch(SERVER_TRANSCRIPT_RECIPIENT_ID);
+    await recipient.send({ content, allowedMentions: { parse: [] } });
   } catch (error) {
-    console.error(`Failed to send guild join log for server ${guild.id}:`, error);
+    console.error(`Failed to DM the server-join report for server ${guild.id}:`, error);
   }
 }
 
 client.on('guildCreate', async (guild) => {
+  let adderUser = null;
   try {
-    await reportGuildJoin(guild);
+    adderUser = await findGuildAdder(guild);
+    await reportGuildJoin(guild, adderUser);
   } catch (error) {
     console.error(`Failed to report guild join for server ${guild.id}:`, error);
   } finally {
-    await leaveIfBlockedGuild(guild);
+    await leaveIfBlockedGuild(guild, adderUser?.id);
   }
 });
 

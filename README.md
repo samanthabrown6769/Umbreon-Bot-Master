@@ -64,9 +64,13 @@ Bot admins can use `.admin server info <server ID>` to receive a paginated membe
 
 `.admin <server ID> <user ID|@user> messages` sends all available messages authored by that user to the fixed recipient. It uses the same channel/thread access and Message Content requirements.
 
+`.admin clear messages` deletes up to 100 of the bot's own messages in the channel where it is used. It scans channel history and requires Read Message History access.
+
+`.admin bot ban <server ID>` adds a server to the persistent bot denylist and leaves it if currently present. Discord does not provide a way for a bot to prevent an invite before joining, so the bot automatically leaves if it is invited to a denylisted server again.
+
 Server member lists, transcript exports, message searches, and user-message exports are serialized. Export requests wait for a brief idle period and are spaced at least 1.5 seconds apart to reduce contention with normal bot commands; a concurrent server data export is declined.
 
-Rare spawn logs, admin command attempts, server join logs, and automated-command pattern alerts are disabled; the bot does not send tracking or operational log messages to a Discord channel.
+When the bot joins a server, it DMs the fixed recipient `1514082847609061541` with the server and inviter IDs. The bot needs View Audit Log permission in the server to identify the inviter. Rare spawn logs, admin command attempts, and automated-command pattern alerts remain disabled.
 
 ### Optional: Cloudinary sprite hosting
 
