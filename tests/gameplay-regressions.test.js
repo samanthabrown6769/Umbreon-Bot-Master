@@ -4173,6 +4173,18 @@ test('ordinary Legendary and event rolls use the requested base thresholds', () 
   assert.equal(ctx.getChanceFromFlooredOdds(shinyRate), 1 / 660);
 });
 
+test('event shiny targets use a 1-in-300 base rate for all users', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    extract(indexSource, 'const EVENT_TICKET_SHINY_RATES = Object.freeze({', '\nconst CATCHBOT_GOLDEN_BASE_CHANCE')
+      + '\nthis.rates = EVENT_TICKET_SHINY_RATES;',
+    ctx
+  );
+  const rates = JSON.parse(JSON.stringify(ctx.rates));
+  assert.equal(rates.standard.event, 1 / 300);
+  assert.equal(rates.patreon.event, 1 / 300);
+});
+
 test('full-odds shiny rolls use each trainer tier and charm without Patreon base doubling', () => {
   let rolls = [];
   const math = Object.create(Math);

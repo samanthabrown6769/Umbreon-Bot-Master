@@ -3480,8 +3480,8 @@ const BASE_SHINY_RATE = 1 / 3000;
 // Incense: +10% shiny encounter rate and +10% promo item drop rate while context charges last.
 const INCENSE_BOOST = 1.1;
 const EVENT_TICKET_SHINY_RATES = Object.freeze({
-  patreon: { event: 1 / 50 },
-  standard: { event: 1 / 100 },
+  patreon: { event: 1 / 300 },
+  standard: { event: 1 / 300 },
 });
 const CATCHBOT_GOLDEN_BASE_CHANCE = 1 / 250000;
 const CATCHBOT_LEGENDARY_DENOMINATORS = Object.freeze([
@@ -24037,12 +24037,14 @@ client.on('messageCreate', async (message) => {
 
     if (command === 'balance' || command === 'bal') {
       const user = getUser(userId);
+      const balanceItems = new Map(getUserItems(userId).map((item) => [item.item_name, item.amount]));
       const balances = [
         `🪙 **${user.coins.toLocaleString()} PokéCoins**`,
         `<:patreontoken:1560376902374522980> **${user.patreon_tokens.toLocaleString()} Patreon tokens**`,
         `${EMOJIS.votecoin} **${user.vote_coins.toLocaleString()} Vote coins**`,
         `${EMOJIS.fishingtoken} **${user.fishing_tokens.toLocaleString()} Fishing tokens**`,
-        `🎟️ **${(getUserItems(userId).find((item) => item.item_name === 'Swap Ticket')?.amount || 0).toLocaleString()} Swap tickets**`,
+        `${EMOJIS.crystalCluster} **${(balanceItems.get('Crystal Chunk') || 0).toLocaleString()} Crystal Chunks**`,
+        `🎟️ **${(balanceItems.get('Swap Ticket') || 0).toLocaleString()} Swap tickets**`,
         `${RESEARCH_POINT_EMOJI} **${(user.research_points || 0).toLocaleString()} Research points**`,
       ];
       const faction = getUserFaction(userId);
