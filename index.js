@@ -101,6 +101,7 @@ const {
   ComponentType,
   EmbedBuilder,
   GatewayIntentBits,
+  InteractionContextType,
   Message,
   MessageFlags,
   MessagePayload,
@@ -12197,9 +12198,9 @@ const ADDITIONAL_SLASH_COMMANDS = [
   { name: 'maxrepel', description: 'Use Max Repels.' },
   { name: 'patreon', description: 'View the Patreon shop.' },
   { name: 'channel', description: 'View or manage channel boosts.' },
-  { name: 'admin', description: 'Use configured bot administrator commands.' },
-  { name: 'admingive', description: 'Use configured administrator grant commands.' },
-  { name: 'adminboss', description: 'Spawn an administrator World Boss.' },
+  { name: 'admin', description: 'Use configured bot administrator commands.', adminOnly: true },
+  { name: 'admingive', description: 'Use configured administrator grant commands.', adminOnly: true },
+  { name: 'adminboss', description: 'Spawn an administrator World Boss.', adminOnly: true },
 ];
 
 async function handleSlashCommand(interaction) {
@@ -30508,9 +30509,13 @@ async function registerEncounterSlashCommands(application) {
         required: false,
       }],
     },
-    ...ADDITIONAL_SLASH_COMMANDS.map(({ name, description, user, channel, role }) => ({
+    ...ADDITIONAL_SLASH_COMMANDS.map(({ name, description, user, channel, role, adminOnly }) => ({
       name,
       description,
+      ...(adminOnly ? {
+        defaultMemberPermissions: '0',
+        contexts: [InteractionContextType.Guild],
+      } : {}),
       options: [
         {
           type: ApplicationCommandOptionType.String,

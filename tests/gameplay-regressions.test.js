@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const Database = require('better-sqlite3');
 const {
-  ActionRowBuilder, ApplicationCommandOptionType, ApplicationCommandType, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, EmbedBuilder, MessageFlags, MessageMentions, PermissionsBitField,
+  ActionRowBuilder, ApplicationCommandManager, ApplicationCommandOptionType, ApplicationCommandType, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, EmbedBuilder, InteractionContextType, MessageFlags, MessageMentions, PermissionsBitField,
 } = require('discord.js');
 const battle = require('../battle-effects');
 const { BOXES, LOOTBOX_EMOJI } = require('../boxes');
@@ -784,7 +784,7 @@ test('slash registration adds the selected commands without replacing other comm
   const commands = [];
   const removed = [];
   const ids = new Map();
-  const ctx = vm.createContext({ console, ApplicationCommandOptionType, ApplicationCommandType, slashEncounterCommandIds: ids });
+  const ctx = vm.createContext({ console, ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType, slashEncounterCommandIds: ids });
   vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
   vm.runInContext(extract(indexSource, 'async function registerEncounterSlashCommands(', "\nclient.once('clientReady'"), ctx);
   await ctx.registerEncounterSlashCommands({
@@ -829,6 +829,16 @@ test('slash registration adds the selected commands without replacing other comm
   }
   assert.equal(commands.find((command) => command.name === 'giveaway').options[2].type, ApplicationCommandOptionType.Role);
   assert.equal(commands.find((command) => command.name === 'shop').options.length, 1);
+  for (const command of commands) {
+    const data = ApplicationCommandManager.transformCommand(command);
+    if (['admin', 'admingive', 'adminboss'].includes(command.name)) {
+      assert.equal(data.default_member_permissions, '0');
+      assert.deepEqual(Array.from(data.contexts), [InteractionContextType.Guild]);
+    } else {
+      assert.equal(data.default_member_permissions, undefined);
+      assert.equal(data.contexts, undefined);
+    }
+  }
   assert.deepEqual(removed, ['old-p', 'old-f']);
   assert.equal(ids.get('pokemon'), 'pokemon-id');
   assert.equal(ids.get('fish'), 'fish-id');
@@ -838,7 +848,7 @@ test('failed slash registration keeps the corresponding old command', async () =
   const removed = [];
   const errors = [];
   const ctx = vm.createContext({
-    ApplicationCommandOptionType, ApplicationCommandType, slashEncounterCommandIds: new Map(),
+    ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType, slashEncounterCommandIds: new Map(),
     console: { log: () => {}, error: (...args) => errors.push(args) },
   });
   vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
