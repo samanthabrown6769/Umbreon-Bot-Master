@@ -8485,16 +8485,15 @@ async function askForBall(
           : getRarityColor(target.rarity, target.name, target.isShiny))
         .setAuthor({
           name: `❌ ${catcher.username} used a ${ball.name}!`,
-          iconURL: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${ball.image}`,
         })
         .setDescription(
-          `❌ ${getRarityEmojis(catchDisplayRarity, target.name, target.isShiny, target.isGolden || target.is_golden)} ` +
+          `${getRarityEmojis(catchDisplayRarity, target.name, target.isShiny, target.isGolden || target.is_golden)} ` +
           `${target.heldItem ? `${HELD_ITEM_EMOJI} ` : ''}${factionLogoPrefix(target)}**${target.name}** broke out of the ${ball.emoji} **${ball.name}**!\n\n` +
           heldItemEncounterHint(target) +
-          `**Rarity:** ${catchDisplayRarity} (${rarityData.rateText})\n\n` +
-          `${tracksRarityStreak ? `Your ${catchDisplayRarity} streak of ${currentStreak} has been reset!\n\n` : ''}` +
-          `Pokémon roll: **${Math.round(playerRoll)}**\n` +
-          `Your catch rate: **${Math.round(targetRate)}%**${channelBoostText}\n\n` +
+          `Rarity: ${catchDisplayRarity} (${rarityData.rateText})\n` +
+          `${tracksRarityStreak ? `Your ${catchDisplayRarity} streak of ${currentStreak} has been reset!\n` : ''}\n` +
+          `Pokémon roll: ${Math.round(playerRoll)}\n` +
+          `Your catch rate: ${Math.round(targetRate)}%${channelBoostText}\n\n` +
           '═══════ Balls left ═══════\n' +
           `${getRemainingBalls()}`
         );
@@ -8680,16 +8679,17 @@ async function askForBall(
         fishing_tokens: fishingTokensEarned,
       });
     }
+    const catcherTrainerIcon = getTrainerIconEmoji(userId);
     const successEmbed = new EmbedBuilder()
       .setColor(isEventOpen(halloweenEvent) && isEventChecklistSpawn(target)
         ? EVENT_EMBED_COLOR
         : getRarityColor(target.rarity, target.name, target.isShiny))
       .setAuthor({
-        name: `✅ ${catcher.username} used a ${ball.name}!`,
+        name: `Well done, ${catcher.username}!`,
         iconURL: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${ball.image}`,
       })
       .setDescription(
-        `✅ You caught ` +
+        `<:checkedbox:1577246500390567996> ${catcherTrainerIcon ? `${catcherTrainerIcon} ` : ''}You caught ` +
         `${/^[aeiou]/i.test(target.name) ? 'an' : 'a'} ` +
         `${factionLogoPrefix(target)}${getPokemonSpriteEmoji(target) ? `${getPokemonSpriteEmoji(target)} ` : ''}**${target.name}** with a ` +
         `${ball.emoji} **${ball.name}**!` +
@@ -8700,7 +8700,7 @@ async function askForBall(
         `${target.heldItem
           ? `${HELD_ITEM_EMOJI} **It was holding ${target.heldItemEmoji} ${target.heldItem}; the item was added to your inventory.**\n`
           : ''}` +
-        `${tracksRarityStreak ? `${catchDisplayRarity} catches: ${nextStreak}\n` : ''}` +
+        `${tracksRarityStreak ? `${catchDisplayRarity} streak: ${nextStreak}\n` : ''}` +
         `${streakRewardText}\n` +
         `${isNewDexEntry ? `${target.name} has been added to your Pokédex.\n\n` : ''}` +
         `${huntRewardText}` +

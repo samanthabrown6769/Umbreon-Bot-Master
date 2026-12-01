@@ -838,14 +838,15 @@ test('failed catches show the Pokémon image at the bottom of one encounter embe
   assert.equal(edits[0].embeds.length, 1);
   const embed = edits[0].embeds[0].toJSON();
   assert.equal(embed.author.name, '❌ Trainer used a Pokeball!');
-  assert.match(embed.description, /^❌ .*?\*\*Combee\*\* broke out of the/);
-  assert.match(embed.description, /Your Uncommon streak of 9 has been reset!/);
+  assert.equal(embed.author.icon_url, undefined);
+  assert.match(embed.description, /^\s*\*\*Combee\*\* broke out of the/);
+  assert.match(embed.description, /Rarity: Uncommon \(30% encounter rate\)\nYour Uncommon streak of 9 has been reset!\n\nPokémon roll: 77\nYour catch rate: 70%/);
   assert.equal(embed.image.url, 'https://example.test/combee.png');
   assert.equal(embed.thumbnail, undefined);
   assert.doesNotMatch(embed.description, /Patreon catch rate/);
   ctx.channelBoostText = ' (+5% channel boost)';
   await ctx.run();
-  assert.match(edits[1].embeds[0].toJSON().description, /Your catch rate: \*\*70%\*\* \(\+5% channel boost\)/);
+  assert.match(edits[1].embeds[0].toJSON().description, /Your catch rate: 70% \(\+5% channel boost\)/);
 });
 
 test('failed catch processing reuses the encounter rarity-streak state', async () => {
@@ -969,10 +970,12 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
     halloweenEvent: {},
     isEventChecklistSpawn: () => false,
     getRarityColor: () => 0x123456,
+    userId: 'trainer',
     catcher: { username: 'Trainer' },
     ball: { name: 'Pokeball', image: 'pokeball.png', emoji: '🔴' },
     target: { name: 'Combee', rarity: 'Uncommon', isShiny: false, isGolden: false },
     factionLogoPrefix: () => '',
+    catcherTrainerIcon: '<:trainer:123>',
     getPokemonSpriteEmoji: () => '',
     criticalCatch: false,
     ballSaved: false,
@@ -1002,11 +1005,15 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   );
   vm.runInContext(`function buildSuccessEmbed() { ${successEmbedCode} return successEmbed.toJSON(); }`, successContext);
   const successEmbed = successContext.buildSuccessEmbed();
-  assert.equal(successEmbed.author.name, '✅ Trainer used a Pokeball!');
-  assert.match(successEmbed.description, /^✅ You caught a \*\*Combee\*\*/);
+  assert.equal(successEmbed.author.name, 'Well done, Trainer!');
+  assert.equal(successEmbed.author.icon_url, 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/pokeball.png');
+  assert.match(successEmbed.description, /^<:checkedbox:1577246500390567996> <:trainer:123> You caught a \*\*Combee\*\*/);
+  assert.match(successEmbed.description, /Rarity: Uncommon \(30% encounter rate\)\nUncommon streak: 2/);
   assert.equal(successEmbed.image.url, 'https://example.test/combee.png');
   assert.equal(successEmbed.thumbnail, undefined);
   assert.doesNotMatch(successEmbed.description, /Patreon catch rate/);
+  successContext.catcherTrainerIcon = '';
+  assert.match(successContext.buildSuccessEmbed().description, /^<:checkedbox:1577246500390567996> You caught/);
   successContext.channelBoostText = ' (+5% channel boost)';
   assert.match(successContext.buildSuccessEmbed().description, /Your catch rate: 70% \(\+5% channel boost\)/);
   successContext.isFishing = true;
