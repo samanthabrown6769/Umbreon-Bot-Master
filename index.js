@@ -8488,7 +8488,7 @@ async function askForBall(
           iconURL: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${ball.image}`,
         })
         .setDescription(
-          `${getRarityEmojis(catchDisplayRarity, target.name, target.isShiny, target.isGolden || target.is_golden)} ` +
+          `❌ ${getRarityEmojis(catchDisplayRarity, target.name, target.isShiny, target.isGolden || target.is_golden)} ` +
           `${target.heldItem ? `${HELD_ITEM_EMOJI} ` : ''}${factionLogoPrefix(target)}**${target.name}** broke out of the ${ball.emoji} **${ball.name}**!\n\n` +
           heldItemEncounterHint(target) +
           `**Rarity:** ${catchDisplayRarity} (${rarityData.rateText})\n\n` +
@@ -8689,7 +8689,7 @@ async function askForBall(
         iconURL: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/${ball.image}`,
       })
       .setDescription(
-        `You caught ` +
+        `✅ You caught ` +
         `${/^[aeiou]/i.test(target.name) ? 'an' : 'a'} ` +
         `${factionLogoPrefix(target)}${getPokemonSpriteEmoji(target) ? `${getPokemonSpriteEmoji(target)} ` : ''}**${target.name}** with a ` +
         `${ball.emoji} **${ball.name}**!` +

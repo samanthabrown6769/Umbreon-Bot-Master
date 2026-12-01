@@ -838,6 +838,7 @@ test('failed catches show the Pokémon image at the bottom of one encounter embe
   assert.equal(edits[0].embeds.length, 1);
   const embed = edits[0].embeds[0].toJSON();
   assert.equal(embed.author.name, '❌ Trainer used a Pokeball!');
+  assert.match(embed.description, /^❌ .*?\*\*Combee\*\* broke out of the/);
   assert.match(embed.description, /Your Uncommon streak of 9 has been reset!/);
   assert.equal(embed.image.url, 'https://example.test/combee.png');
   assert.equal(embed.thumbnail, undefined);
@@ -983,6 +984,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
     isNewDexEntry: false,
     huntRewardText: '',
     ancientFossilDropText: '',
+    crystalChunkDropText: '',
     arceusPlateDropText: '',
     targetRate: 70,
     channelBoostText: '',
@@ -1001,7 +1003,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   vm.runInContext(`function buildSuccessEmbed() { ${successEmbedCode} return successEmbed.toJSON(); }`, successContext);
   const successEmbed = successContext.buildSuccessEmbed();
   assert.equal(successEmbed.author.name, '✅ Trainer used a Pokeball!');
-  assert.match(successEmbed.description, /You caught a \*\*Combee\*\*/);
+  assert.match(successEmbed.description, /^✅ You caught a \*\*Combee\*\*/);
   assert.equal(successEmbed.image.url, 'https://example.test/combee.png');
   assert.equal(successEmbed.thumbnail, undefined);
   assert.doesNotMatch(successEmbed.description, /Patreon catch rate/);
