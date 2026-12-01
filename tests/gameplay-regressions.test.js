@@ -201,7 +201,7 @@ test('egg ability progress only uses the buddy and stacks with the global hatch 
 });
 
 test('gameplay override users have a displayed and applied 100% catch rate', () => {
-  const overrideIds = new Set(['537500331953881088', '1573782664773767301']);
+  const overrideIds = new Set(['1573782664773767301']);
   const ctx = vm.createContext({ GUARANTEED_CATCH_RATE_USER_IDS: overrideIds });
   vm.runInContext(
     extract(indexSource, 'function getBallCatchRate(', '\nfunction getCatchChance('),
@@ -212,6 +212,7 @@ test('gameplay override users have a displayed and applied 100% catch rate', () 
   for (const id of overrideIds) {
     assert.equal(ctx.getBallCatchRate('pb', ball, target, 'Common', 27, 0, 0, id), 100);
   }
+  assert.equal(ctx.getBallCatchRate('pb', ball, target, 'Common', 27, 0, 0, '537500331953881088'), 27);
   assert.equal(ctx.getBallCatchRate('pb', ball, target, 'Common', 27, 0, 0, '1514082847609061541'), 27);
   assert.equal(ctx.getBallCatchRate('pb', ball, target, 'Common', 27, 0, 0, 'ordinary'), 27);
 });
@@ -671,7 +672,7 @@ test('regular encounters block both spawn commands until finished without bypass
   assert.match(replies.at(-1), /fish again later/);
   ctx.catchCooldowns.clear();
   ctx.fishCooldowns.clear();
-  const exemptIds = new Set(['537500331953881088', '1573782664773767301']);
+  const exemptIds = new Set(['1573782664773767301']);
   ctx.isEncounterCooldownExemptUser = (id) => exemptIds.has(id);
   for (const id of exemptIds) {
     ctx.userId = id;
@@ -685,7 +686,7 @@ test('regular encounters block both spawn commands until finished without bypass
     endEncounter();
     ctx.command = 'p';
   }
-  const cooldownReenabledId = '1514082847609061541';
+  const cooldownReenabledId = '537500331953881088';
   ctx.userId = cooldownReenabledId;
   ctx.message.author.id = cooldownReenabledId;
   await ctx.run();
@@ -1960,8 +1961,8 @@ test('cooldown notification modes persist and react to the encounter instead of 
 test('cooldown exemptions skip encounter timers while other users can use Cooldown Machines', () => {
   let now = 10000;
   const user = { cooldown_machine_catch_charges: 1, cooldown_machine_fish_charges: 1 };
-  const exemptIds = new Set(['1514082847609061541', '537500331953881088', '1573782664773767301']);
-  const encounterExemptIds = new Set(['537500331953881088', '1573782664773767301']);
+  const exemptIds = new Set(['1514082847609061541', '1573782664773767301']);
+  const encounterExemptIds = new Set(['1573782664773767301']);
   const ctx = vm.createContext({
     Date: class extends Date { static now() { return now; } },
     COOLDOWN_EXEMPT_USER_IDS: exemptIds,
@@ -1988,6 +1989,11 @@ test('cooldown exemptions skip encounter timers while other users can use Cooldo
   assert.equal(ctx.isEncounterCooldownExemptUser(restoredId), false);
   assert.ok(ctx.startPokemonCooldown(message, restoredId));
   assert.equal(ctx.catchCooldowns.has(restoredId), true);
+  const removedId = '537500331953881088';
+  assert.equal(ctx.isCooldownExemptUser(removedId), false);
+  assert.equal(ctx.isEncounterCooldownExemptUser(removedId), false);
+  assert.ok(ctx.startPokemonCooldown(message, removedId));
+  assert.equal(ctx.catchCooldowns.has(removedId), true);
 
   const id = 'ordinary';
   assert.ok(ctx.startPokemonCooldown(message, id));
@@ -5405,7 +5411,7 @@ test('EV and EXP battles do not award faction points', () => {
 test('battle cooldown is bypassed only for configured users', async () => {
   const notifications = [];
   let teamReady = true;
-  const exemptIds = new Set(['1514082847609061541', '537500331953881088', '1573782664773767301']);
+  const exemptIds = new Set(['1514082847609061541', '1573782664773767301']);
   const ctx = vm.createContext({
     battleCooldowns: new Set(), BATTLE_COOLDOWN_MS: 45000,
     activeUserBattles: new Set(),
@@ -5427,10 +5433,13 @@ test('battle cooldown is bypassed only for configured users', async () => {
     assert.equal(await ctx.startLeagueChallengeWithCooldown(message, id, 0, []), 'started');
     assert.equal(await ctx.startLeagueChallengeWithCooldown(message, id, 0, []), 'started');
   }
-  assert.deepEqual(notifications, []);
+  const removedId = '537500331953881088';
+  assert.equal(await ctx.startLeagueChallengeWithCooldown(message, removedId, 0, []), 'started');
+  assert.match(await ctx.startLeagueChallengeWithCooldown(message, removedId, 0, []), /battle again later/);
+  assert.deepEqual(notifications, [removedId]);
   assert.equal(await ctx.startLeagueChallengeWithCooldown(message, 'ordinary', 0, []), 'started');
   assert.match(await ctx.startLeagueChallengeWithCooldown(message, 'ordinary', 0, []), /battle again later/);
-  assert.deepEqual(notifications, ['ordinary']);
+  assert.deepEqual(notifications, [removedId, 'ordinary']);
   teamReady = false;
   assert.equal(await ctx.startLeagueChallengeWithCooldown(message, 'no-team', 0, []), 'started');
   assert.equal(ctx.battleCooldowns.has('no-team'), false);
@@ -5515,8 +5524,8 @@ test('EXP training starts its cooldown on battle end and blocks another start', 
 });
 
 test('configured users bypass faction-change cooldown but not other faction requirements', () => {
-  const exemptIds = new Set(['1514082847609061541', '537500331953881088', '1573782664773767301']);
-  const faction = { user_id: '537500331953881088', faction_key: 'rocket', last_changed_at: 1000 };
+  const exemptIds = new Set(['1514082847609061541', '1573782664773767301']);
+  const faction = { user_id: '1573782664773767301', faction_key: 'rocket', last_changed_at: 1000 };
   const updates = [];
   const ctx = vm.createContext({
     COOLDOWN_EXEMPT_USER_IDS: exemptIds,
@@ -5537,7 +5546,7 @@ test('configured users bypass faction-change cooldown but not other faction requ
     ctx
   );
 
-  assert.equal(ctx.changeUserFaction('537500331953881088', 'aqua', 1001).faction, ctx.FACTION_TEAMS.aqua);
+  assert.equal(ctx.changeUserFaction('1573782664773767301', 'aqua', 1001).faction, ctx.FACTION_TEAMS.aqua);
   assert.equal(updates.length, 1);
   faction.faction_key = 'rocket';
   const cooldown = ctx.changeUserFaction('ordinary', 'aqua', 1001);
@@ -5550,7 +5559,7 @@ test('configured users bypass the swap command cooldown without changing other u
   let now = 5000;
   const replies = [];
   const timeouts = [];
-  const exemptIds = new Set(['1514082847609061541', '537500331953881088', '1573782664773767301']);
+  const exemptIds = new Set(['1514082847609061541', '1573782664773767301']);
   const ctx = vm.createContext({
     Date: class extends Date { static now() { return now; } },
     SWAP_COOLDOWN_MS: 3000,
