@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const Database = require('better-sqlite3');
 const catalog = require('../data/pokemon-catalog.json');
 const rarities = require('../data/pokemon-rarities.json');
 const referenceForms = require('../pokemon-database/formes.json');
@@ -94,5 +95,94 @@ test('new seasonal forms survive catalog regeneration without renumbering existi
   appendCustomPokemonForms(regenerated);
   for (const slug of additions) {
     assert.deepEqual(regenerated.find((entry) => entry.slug === slug), catalog.find((entry) => entry.slug === slug));
+  }
+});
+
+test('Shadow Mewtwo and Pink Rhyhorn retain their requested Dex numbers, stats and sprites', () => {
+  const definitions = require('../data/custom-pokemon-forms.json');
+  const customSlugs = new Set(definitions.map((entry) => entry.slug));
+  const regenerated = catalog.filter((entry) => !customSlugs.has(entry.slug));
+  appendCustomPokemonForms(regenerated);
+  const numbers = getPokemonDexNumbers(catalog);
+  const baseUrl = 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/';
+  const expected = [
+    ['shadow-mewtwo', 7982, 7983, 'Legendary', '7982.gif', '7983.gif'],
+    ['pink-rhyhorn', 8301, undefined, 'Super Rare', '8301.gif', null],
+  ];
+  for (const [slug, normalDex, shinyDex, rarity, normalSprite, shinySprite] of expected) {
+    const form = catalog.find((entry) => entry.slug === slug);
+    assert.deepEqual(regenerated.find((entry) => entry.slug === slug), form);
+    assert.equal(form.rarity, rarity);
+    assert.equal(rarities.find((entry) => entry.id === form.id).rarity, rarity);
+    assert.deepEqual(numbers.get(form.id), shinyDex === undefined
+      ? { dexNumber: normalDex }
+      : { dexNumber: normalDex, shinyDexNumber: shinyDex });
+    const reference = referenceForms.find((entry) => entry.slug === slug);
+    assert.equal(reference.dex_number, normalDex);
+    assert.equal(reference.shiny_dex_number, shinyDex);
+    assert.equal(reference.animated_sprite, baseUrl + normalSprite);
+    assert.equal(getPokemonShowdownSprite(slug), baseUrl + normalSprite);
+    if (shinySprite) {
+      assert.equal(reference.shiny_animated_sprite, baseUrl + shinySprite);
+      assert.equal(getPokemonShowdownSprite(slug, true), baseUrl + shinySprite);
+    }
+    for (const dexNumber of [normalDex, shinyDex].filter((value) => value !== undefined)) {
+      assert.deepEqual(catalog.filter((entry) => {
+        const dex = numbers.get(entry.id);
+        return dex.dexNumber === dexNumber || dex.shinyDexNumber === dexNumber
+          || getGoldenDexNumber(entry.species_id, entry.slug) === dexNumber;
+      }).map((entry) => entry.slug), [slug]);
+    }
+  }
+  const shadow = catalog.find((entry) => entry.slug === 'shadow-mewtwo');
+  assert.deepEqual(
+    [shadow.base_hp, shadow.base_atk, shadow.base_def, shadow.base_spa, shadow.base_spdef, shadow.base_spd, shadow.base_stat_total],
+    [106, 132, 72, 185, 72, 130, 697]
+  );
+  const archaludon = catalog.find((entry) => entry.slug === 'archaludon');
+  assert.equal(numbers.get(archaludon.id).shinyDexNumber, 8171);
+  assert.equal(rarities.find((entry) => entry.id === archaludon.id).shiny_dex_number, 8171);
+  assert.equal(require('../pokemon-database/shiny-dex.json').find((entry) => entry.slug === 'archaludon').dex_number, 8171);
+
+  const withoutPink = catalog.filter((entry) => entry.slug !== 'pink-rhyhorn');
+  const oldNumbers = getPokemonDexNumbers(withoutPink);
+  for (const form of withoutPink) assert.deepEqual(numbers.get(form.id), oldNumbers.get(form.id), form.slug);
+
+  const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
+  const start = source.indexOf('const POKEMON_SPRITE_EMOJIS =');
+  const end = source.indexOf('\nfunction formatFactionFavorites(', start);
+  const ctx = vm.createContext({});
+  vm.runInContext(source.slice(start, end), ctx);
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Shadow Mewtwo' }), '<:7982:1577665750867382474>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Shiny Shadow Mewtwo' }), '<:7983:1577665434747150460>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Pink Rhyhorn' }), '<:8301:1577665983617835108>');
+});
+
+test('ordinary Legendary encounters can select Shadow Mewtwo', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`CREATE TABLE pokemon_forms (
+      id INTEGER, species_id INTEGER, slug TEXT, name TEXT, species_name TEXT,
+      rarity TEXT, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER,
+      sprite TEXT, shiny_sprite TEXT, types TEXT, is_default INTEGER, is_legendary INTEGER,
+      is_mythical INTEGER, generation TEXT
+    )`);
+    const form = catalog.find((entry) => entry.slug === 'shadow-mewtwo');
+    db.prepare(`INSERT INTO pokemon_forms VALUES (
+      @id, @species_id, @slug, @name, @species_name, @rarity, @base_hp, @base_atk,
+      @base_def, @base_spd, @sprite, @shiny_sprite, @types, @is_default,
+      @is_legendary, @is_mythical, @generation
+    )`).run(form);
+    const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
+    const start = source.indexOf('function getRandomLegendaryFromGenerations(');
+    const end = source.indexOf('\nfunction consumeLegendaryResearchShard(', start);
+    const ctx = vm.createContext({
+      db, RESEARCH_SHARD_BY_SPECIES: new Map(), SPECIAL_SPAWN_RESERVED_SPECIES: [],
+      pickWeighted: (candidates) => candidates[0],
+    });
+    vm.runInContext(source.slice(start, end), ctx);
+    assert.equal(ctx.getRandomLegendaryFromGenerations(['generation-i']).slug, 'shadow-mewtwo');
+  } finally {
+    db.close();
   }
 });

@@ -1,5 +1,17 @@
 [
   {
+    "slug": "shadow-mewtwo",
+    "sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7982.gif",
+    "shiny_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7983.gif",
+    "animated_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7982.gif",
+    "shiny_animated_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7983.gif"
+  },
+  {
+    "slug": "pink-rhyhorn",
+    "sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1796215397/8301.gif",
+    "animated_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1796215397/8301.gif"
+  },
+  {
     "slug": "turquoise-rookidee",
     "sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1795184766/Rookidee_Animated.gif",
     "animated_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1795184766/Rookidee_Animated.gif"

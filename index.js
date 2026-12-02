@@ -2572,6 +2572,8 @@ function getEggHatchRarityEmoji(pokemon, result) {
 const MEGA_SPECIES_EMOJIS = {};
 
 const POKEMON_SPRITE_EMOJIS = Object.freeze({
+  'shadow mewtwo': { normal: '<:7982:1577665750867382474>', shiny: '<:7983:1577665434747150460>' },
+  'pink rhyhorn': { normal: '<:8301:1577665983617835108>' },
   'hisuian typhlosion': {
     normal: '<:7807:1562183795011096647>',
     shiny: '<:7808:1562183793190637708>',
@@ -2637,6 +2639,19 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   poochyena: { shiny: '<:1261:1562183825025405019>' },
   misdreavus: { shiny: '<:1200:1562183826883485866>' },
   spinarak: { shiny: '<:1167:1562183828901072926>' },
+  sandshrew: { shiny: '<:1027:1577664311638102026>' },
+  venonat: { shiny: '<:1048:1577664296962494586>' },
+  machop: { shiny: '<:1066:1577664309201473546>' },
+  horsea: { shiny: '<:1116:1577664306638618766>' },
+  togepi: { shiny: '<:1175:1577664281200173127>' },
+  shroomish: { shiny: '<:1285:1577664294546444398>' },
+  electrike: { shiny: '<:1309:1577664291522478203>' },
+  wailmer: { shiny: '<:1320:1577664302125686946>', golden: '<:9320:1577664300112158720>' },
+  vibrava: { shiny: '<:1329:1577664288250667140>' },
+  grotle: { shiny: '<:1388:1577664286199644170>' },
+  carnivine: { shiny: '<:1455:1577664283381342308>' },
+  noibat: { shiny: '<:1714:1577664313588580493>' },
+  'wishiwashi solo': { shiny: '<:1746:1577664304386281632>' },
   eevee: { golden: '<:9133:1562183877479375018>' },
   umbreon: { golden: '<:9197:1562183879152898129>' },
   espeon: { golden: '<:9196:1562183880696529027>' },
@@ -2885,7 +2900,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   xerneas: { normal: '<:716:1567608051811356672>' },
   yveltal: { normal: '<:717:1567608049932181717>' },
   zygarde: { normal: '<:718:1567608048195870720>' },
-  diancie: { normal: '<:719:1567608046568607815>' },
+  diancie: { normal: '<:719:1567608046568607815>', shiny: '<:1719:1577664279090569296>' },
   hoopa: { normal: '<:720:1567608044378914976>', shiny: '<:1720:1568037686998999090>' },
   volcanion: { normal: '<:721:1567608042214654152>' },
   'tapu koko': { normal: '<:785:1567608040872480849>' },
@@ -3753,7 +3768,7 @@ function getRandomLegendaryFromGenerations(generations, userId = null, boostedSp
     : 'NULL';
   const candidates = db.prepare(`
     SELECT * FROM pokemon_forms
-    WHERE is_default = 1
+    WHERE (is_default = 1 OR slug = 'shadow-mewtwo')
       AND (is_legendary = 1 OR lower(species_name) IN (${researchPlaceholders}))
       AND (lower(rarity) = 'legendary' OR lower(species_name) IN (${researchPlaceholders}))
       AND generation IN (${placeholders})
@@ -3946,6 +3961,7 @@ function rollSpawn(
     guildId = null,
   } = {}
 ) {
+  const naturalCustomSpawnFormIds = [20021, 20117];
   if (poolName !== 'land' && poolName !== 'water') {
     throw new TypeError(`Unknown spawn pool: ${poolName}`);
   }
@@ -4061,7 +4077,7 @@ function rollSpawn(
           false,
           true,
           true,
-          eventTicketActive ? eventSpawnFormIds : [],
+          eventTicketActive ? [...naturalCustomSpawnFormIds, ...eventSpawnFormIds] : naturalCustomSpawnFormIds,
           SPECIAL_SPAWN_RESERVED_SPECIES,
           null,
           chamberSpecies
@@ -4114,7 +4130,9 @@ function rollSpawn(
         poolName === 'water',
         true,
         true,
-        eventTicketActive ? (poolName === 'water' ? [...EVENT_FISH_SPAWN_FORM_IDS] : eventSpawnFormIds) : [],
+        poolName === 'water'
+          ? (eventTicketActive ? [...EVENT_FISH_SPAWN_FORM_IDS] : [])
+          : (eventTicketActive ? [...naturalCustomSpawnFormIds, ...eventSpawnFormIds] : naturalCustomSpawnFormIds),
         poolName === 'water'
           ? [...SPECIAL_SPAWN_RESERVED_SPECIES, ...EVENT_NON_FISH_SPECIES]
           : SPECIAL_SPAWN_RESERVED_SPECIES,
@@ -4206,6 +4224,7 @@ function rollSpawn(
       && eventTicketActive
       && isEventShinyTarget(pokemon)
     );
+    if (pokemon.isShiny && pokemon.slug === 'pink-rhyhorn') continue;
     if (isPokemonVariantRemoved(pokemon.id, Boolean(pokemon.isShiny), Boolean(pokemon.isGolden))) continue;
     if (isForcedEventSpawn || !eventTicketActive || !getEventPokemonKey(pokemon, false)) {
       if (pokemon.researchShard) consumeLegendaryResearchShard(pokemon, userId);

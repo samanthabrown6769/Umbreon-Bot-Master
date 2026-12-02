@@ -17,10 +17,12 @@ const GOLDEN_DEX_START = 9001;
 const NO_SHINY_SLUGS = new Set([
   'topaz-teddiursa', 'topaz-ursaring',
   'turquoise-rookidee', 'turquoise-corvisquire', 'turquoise-corviknight',
+  'pink-rhyhorn',
 ]);
 const FIXED_FORM_DEX_SLUGS = new Set([
   'deerling-summer', 'sawsbuck-summer', 'deerling-winter', 'sawsbuck-winter',
   'turquoise-rookidee', 'turquoise-corvisquire', 'turquoise-corviknight',
+  'pink-rhyhorn',
 ]);
 const SHINY_BASE_SPECIES_END = 999;
 const GOLDEN_SCREENSHOT_DEX_END = 9999;
@@ -291,8 +293,10 @@ const SHINY_DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
   ...[...SCREENSHOT_MEGA_DEX_NUMBERS, ...SCREENSHOT_GMAX_DEX_NUMBERS]
     .map(([slug, dexNumber]) => [slug, dexNumber + 1]),
   ...LATE_SPECIES_DEX_NUMBERS.map(([slug, dexNumber]) => [slug, dexNumber + 1]),
+  ['archaludon', 8171],
 ]);
 const DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
+  ['pink-rhyhorn', 8301],
   ['turquoise-rookidee', 10821],
   ['turquoise-corvisquire', 10822],
   ['turquoise-corviknight', 10823],

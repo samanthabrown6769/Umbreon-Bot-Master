@@ -99,6 +99,18 @@ test('dex updates persist by variant across reload and dex regeneration', () => 
       const entries = JSON.parse(fs.readFileSync(path.join(directory, 'pokemon-database', file), 'utf8'));
       assert.equal(entries.find((entry) => entry.slug === 'gholdengo').dex_number, number);
     }
+    const newForms = JSON.parse(fs.readFileSync(path.join(directory, 'pokemon-database', 'formes.json'), 'utf8'));
+    const shadow = newForms.find((entry) => entry.slug === 'shadow-mewtwo');
+    const pink = newForms.find((entry) => entry.slug === 'pink-rhyhorn');
+    assert.equal(shadow.dex_number, 7982);
+    assert.equal(shadow.shiny_dex_number, 7983);
+    assert.equal(shadow.animated_sprite, 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7982.gif');
+    assert.equal(shadow.shiny_animated_sprite, 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7983.gif');
+    assert.equal(pink.dex_number, 8301);
+    assert.equal(pink.shiny_dex_number, undefined);
+    assert.equal(pink.animated_sprite, 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/8301.gif');
+    const rebuiltShinies = JSON.parse(fs.readFileSync(path.join(directory, 'pokemon-database', 'shiny-dex.json'), 'utf8'));
+    assert.equal(rebuiltShinies.find((entry) => entry.slug === 'archaludon').dex_number, 8171);
 
     const regional = catalog.find((entry) => entry.slug === 'vulpix-alola');
     const originalGolden = dex.getGoldenDexNumber(regional.species_id, regional.slug);

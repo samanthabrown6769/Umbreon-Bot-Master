@@ -47,6 +47,18 @@ function appendCustomPokemonForms(catalog) {
       is_mythical: customForm.is_mythical ?? baseForm.is_mythical,
       rarity: customForm.rarity ?? baseForm.rarity,
     };
+    if (customForm.base_stats !== undefined) {
+      const fields = ['base_hp', 'base_atk', 'base_def', 'base_spa', 'base_spdef', 'base_spd'];
+      if (!customForm.base_stats || typeof customForm.base_stats !== 'object'
+          || Array.isArray(customForm.base_stats)
+          || Object.keys(customForm.base_stats).length !== fields.length
+          || fields.some((field) => !Number.isSafeInteger(customForm.base_stats[field])
+            || customForm.base_stats[field] <= 0)) {
+        throw new Error(`Invalid custom Pokémon base stats: ${customForm.slug}`);
+      }
+      for (const field of fields) form[field] = customForm.base_stats[field];
+      form.base_stat_total = fields.reduce((total, field) => total + form[field], 0);
+    }
     if (![0, 1].includes(form.is_default)
         || ![0, 1].includes(form.is_legendary)
         || ![0, 1].includes(form.is_mythical)

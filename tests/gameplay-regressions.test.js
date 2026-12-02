@@ -5126,6 +5126,35 @@ test('Grimer, Muk, and Walking Wake use their supplied sprite emojis', () => {
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake', isShiny: true }), '<:7974:1568037630292140142>');
 });
 
+test('new shiny and golden sprite emojis are used for their Pokémon variants', () => {
+  const spriteMap = extract(indexSource, 'const POKEMON_SPRITE_EMOJIS = Object.freeze(', '\nconst EXACT_ONLY_SPRITE_KEYS');
+  const exactOnly = extract(indexSource, 'const EXACT_ONLY_SPRITE_KEYS =', '\nfunction getPokemonSpriteEmoji(');
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    `${spriteMap}\n${exactOnly}\n${extract(indexSource, 'function getPokemonSpriteEmoji(', '\nfunction formatFactionFavorites(')}`,
+    ctx
+  );
+  for (const [name, emoji] of [
+    ['Noibat', '<:1714:1577664313588580493>'],
+    ['Sandshrew', '<:1027:1577664311638102026>'],
+    ['Machop', '<:1066:1577664309201473546>'],
+    ['Horsea', '<:1116:1577664306638618766>'],
+    ['Wishiwashi Solo', '<:1746:1577664304386281632>'],
+    ['Wailmer', '<:1320:1577664302125686946>'],
+    ['Venonat', '<:1048:1577664296962494586>'],
+    ['Shroomish', '<:1285:1577664294546444398>'],
+    ['Electrike', '<:1309:1577664291522478203>'],
+    ['Vibrava', '<:1329:1577664288250667140>'],
+    ['Grotle', '<:1388:1577664286199644170>'],
+    ['Carnivine', '<:1455:1577664283381342308>'],
+    ['Togepi', '<:1175:1577664281200173127>'],
+    ['Diancie', '<:1719:1577664279090569296>'],
+  ]) {
+    assert.equal(ctx.getPokemonSpriteEmoji({ name, isShiny: true }), emoji, name);
+  }
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Wailmer', isGolden: true }), '<:9320:1577664300112158720>');
+});
+
 test('requested item, currency, ball, rarity and mega stone emojis are used', () => {
   const emojiContext = vm.createContext({});
   vm.runInContext(
@@ -5582,6 +5611,50 @@ test('wild and fishing rolls ignore saved pity guarantees', () => {
   ctx.consumeLegendaryResearchShard = (pokemon) => consumed.push(pokemon.id);
   assert.equal(ctx.rollSpawn('water', 'trainer', { enablesLegendary: true, enablesShiny: true }).id, 2);
   assert.deepEqual(consumed, [2]);
+});
+
+test('Pink Rhyhorn can spawn normally without creating an unsupported shiny variant', () => {
+  const math = Object.create(Math);
+  let shinyRoll = false;
+  math.random = () => shinyRoll ? 0 : 0.9;
+  let calls = [];
+  const ctx = vm.createContext({
+    Math: math, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
+    isPokemonVariantRemoved: () => false, isEventOpen: () => false, halloweenEvent: {},
+    eventSpawnEntries: [], eventSpawnFormIds: [], EVENT_FISH_SPAWN_FORM_IDS: [],
+    getUser: () => ({ has_patreon: 0 }), getClanPerkMultipliers: () => ({ erBonus: 0 }),
+    getTotalEffectiveShinyBonus: () => 0, consumeEncounterModifier: () => 'normal',
+    getChamberSpawnSpecies: () => [], rollSpecialLegendarySpawn: () => null,
+    getActiveHuntTarget: () => null, chooseEncounterRarity: () => 'Super Rare',
+    getEncounterRarityRate: () => 1, getPatreonPerks: () => ({ shinyRatePct: 0 }),
+    getRandomPokemon: (...args) => {
+      calls.push(args);
+      const pink = calls.length === 1;
+      return {
+        id: pink ? 20117 : 111, speciesId: 111, speciesName: 'Rhyhorn',
+        slug: pink ? 'pink-rhyhorn' : 'rhyhorn', name: pink ? 'Pink Rhyhorn' : 'Rhyhorn',
+        rarity: 'Super Rare', types: [],
+      };
+    },
+    getChanceFromFlooredOdds: (chance) => chance,
+    getEventPokemonKey: () => null, isEventShinyTarget: () => false,
+    isEventChecklistSpawn: () => false, isPlayerBonusActive: () => false,
+    SPECIAL_SPAWN_RESERVED_SPECIES: [], EXPLORE_EXCLUSIVE_SHINY_IDS: new Set(),
+    EGG_ONLY_SHINY_SPECIES_KEYS: new Set(), FISH_ONLY_SHINY_KEYS: new Set(),
+    FISH_PATREON_ONLY_SHINY_KEYS: new Set(),
+    DAILY_HUNT_SPAWN_BOOST_CHANCE: 0, BASE_SHINY_RATE: 1 / 3000,
+    EVENT_TICKET_SHINY_RATES: { standard: { event: 0 }, patreon: { event: 0 } },
+  });
+  vm.runInContext(extract(indexSource, 'function rollSpawn(', '\nfunction isEventChecklistSpawn('), ctx);
+  assert.equal(ctx.rollSpawn('land', 'trainer').slug, 'pink-rhyhorn');
+  assert.deepEqual(Array.from(calls[0][4]), [20021, 20117]);
+
+  calls = [];
+  shinyRoll = true;
+  const result = ctx.rollSpawn('land', 'trainer');
+  assert.equal(result.slug, 'rhyhorn');
+  assert.equal(result.isShiny, true);
+  assert.equal(calls.length, 2);
 });
 
 test('fishing and CatchBot apply the Legendary base rate and CatchBot modifier', () => {

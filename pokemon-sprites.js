@@ -117,6 +117,8 @@ const DIRECT_SHOWDOWN_SLUGS = new Set([
 ]);
 
 const CUSTOM_SPRITES = {
+  'shadow-mewtwo': 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7982.gif',
+  'pink-rhyhorn': 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/8301.gif',
   'turquoise-rookidee': 'https://res.cloudinary.com/apffqia5/image/upload/v1795184766/Rookidee_Animated.gif',
   'turquoise-corvisquire': 'https://res.cloudinary.com/apffqia5/image/upload/v1795184766/Corvisquire_Animated.gif',
   'turquoise-corviknight': 'https://res.cloudinary.com/apffqia5/image/upload/v1795184766/Corviknight_Animated.gif',
@@ -170,6 +172,7 @@ const CUSTOM_SPRITES = {
   'raging-bolt': 'https://assets.pokestats.gg/pokeapi/orig/pokemon/versions/generation-ix/scarlet-violet/1021.webp',
 };
 const CUSTOM_SHINY_SPRITES = {
+  'shadow-mewtwo': 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7983.gif',
   'tapu-fini': 'https://play.pokemonshowdown.com/sprites/ani-shiny/tapufini.gif',
   'venusaur-gmax': 'https://assets.pokestats.gg/pokeapi/orig/pokemon/versions/generation-viii/sword-shield/shiny/10195.webp',
   'iron-valiant': 'https://res.cloudinary.com/apffqia5/image/upload/v1792084062/shiny_iron_valiant.gif',
