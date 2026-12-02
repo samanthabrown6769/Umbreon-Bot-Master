@@ -95,7 +95,7 @@ test('damage contributions survive raid replacement and roll back with failed at
   try {
     db.exec("INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 100, 100, 1, 0, NULL)");
     const ctx = vm.createContext({ db, assertUserId: () => {} });
-    vm.runInContext(extract(dbSource, 'function recordWorldBossFight(', '\nconst ETERNATUS_WORLD_BOSS_DROP_EXCLUDED_USER_IDS'), ctx);
+    vm.runInContext(extract(dbSource, 'function recordWorldBossFight(', '\nconst WORLD_BOSS_BONUS_POKEMON'), ctx);
     vm.runInContext(extract(dbSource, 'function getWorldBossStats(', '\n// XS, S and M only'), ctx);
     ctx.recordWorldBossFight('bob', 1);
     ctx.recordWorldBossFight('bob', 1);
@@ -146,7 +146,7 @@ test('reward stats store actual boosted coins including the spawner bonus exactl
   } finally { db.close(); }
 });
 
-test('specified users cannot receive either Eternamax boss drop but still receive other rewards', () => {
+test('all participants can receive normal and shiny Eternamax boss drops', () => {
   const excluded = [
     '983343425225105408', '865912695621681152', '1382212053778960414', '130226338769403904',
   ];
@@ -181,7 +181,7 @@ test('specified users cannot receive either Eternamax boss drop but still receiv
       });
       vm.runInContext(extract(dbSource, 'function getBossLeaderboard(', '\nfunction getUnclaimedWorldBossReward('), ctx);
       const result = ctx.distributeWorldBossRewards(1);
-      const expectedDrops = isEternamax ? ['eligible'] : players;
+      const expectedDrops = players;
       assert.deepEqual(Array.from(result.drops), expectedDrops);
       assert.deepEqual(saved.map(({ id }) => id), expectedDrops);
       assert.ok(saved.every((entry) => entry.shiny === isShiny));

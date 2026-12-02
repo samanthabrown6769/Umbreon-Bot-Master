@@ -66,7 +66,7 @@ test('confiscation selects only eligible box, market and incoming gift Pokémon 
   assert.equal(db.prepare('SELECT pokemon_ids FROM saved_teams').get().pokemon_ids, '[4]');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM market').get().n, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pokemon_gifts').get().n, 0);
-  assert.equal(auctions.list('alice', 'golden').count, 1);
+  assert.equal(auctions.list('alice', 'golden').count, 2);
   db.close();
 });
 
@@ -120,7 +120,8 @@ test('auction queue lists pending auctions in FIFO order without active auctions
   const { rows, count } = auctions.queued(2);
   assert.equal(count, 3);
   assert.deepEqual(rows.map(({ pokemon }) => pokemon.name), ['First', 'Second']);
-  assert.deepEqual(rows.map(({ minimum_bid }) => minimum_bid), [50, 50]);
+  assert.deepEqual(rows.map(({ minimum_bid }) => minimum_bid), [10, 10]);
+  assert.deepEqual(auctions.queued(2, 2).rows.map(({ pokemon }) => pokemon.name), ['Third']);
   assert.throws(() => auctions.queued(0), /Invalid auction queue limit/);
   db.close();
 });
@@ -156,7 +157,7 @@ test('ineligible auctions are removed, with bids refunded and event Super Rares 
   db.close();
 });
 
-test('auction starts are capped at 10 active Pokémon', () => {
+test('auction starts are capped at 15 active Pokémon', () => {
   const { db, auctions } = setup();
   const insert = db.prepare(`
     INSERT INTO catches (id, user_id, pokemon_id, name, rarity)
@@ -168,17 +169,17 @@ test('auction starts are capped at 10 active Pokémon', () => {
   assert.equal(db.transaction(() => auctions.confiscate('source', 1000, auctions.getEligibility(), {
     queued: true,
   }))(), 55);
-  assert.equal(auctions.startQueued(2000, 100), 10);
-  assert.equal(auctions.list('alice').count, 10);
+  assert.equal(auctions.startQueued(2000, 100), 15);
+  assert.equal(auctions.list('alice').count, 15);
   assert.equal(auctions.startQueued(3000), 0);
-  assert.equal(auctions.list('alice').count, 10);
-  assert.equal(auctions.settle(2000 + AUCTION_DURATION_MS), 10);
-  assert.equal(auctions.startQueued(2001 + AUCTION_DURATION_MS), 10);
-  assert.equal(auctions.list('alice').count, 10);
+  assert.equal(auctions.list('alice').count, 15);
+  assert.equal(auctions.settle(2000 + AUCTION_DURATION_MS), 15);
+  assert.equal(auctions.startQueued(2001 + AUCTION_DURATION_MS), 15);
+  assert.equal(auctions.list('alice').count, 15);
   db.close();
 });
 
-test('active auctions contain only one copy of each form and variant', () => {
+test('active auctions may contain several copies of the same form and variant', () => {
   const { db, auctions } = setup();
   db.exec(`
     INSERT INTO pokemon_auctions (pokemon_json, source_user_id, starts_at, ends_at, is_started)
@@ -189,33 +190,28 @@ test('active auctions contain only one copy of each form and variant', () => {
       ('{"pokemon_id":4931,"name":"Arceus Ghost","rarity":"Legendary","is_shiny":0,"is_golden":1}', 'source', 1, 100, 0);
   `);
 
-  assert.equal(auctions.startQueued(10), 3);
-  assert.equal(auctions.list('alice').count, 3);
+  assert.equal(auctions.startQueued(10), 4);
+  assert.equal(auctions.list('alice').count, 4);
   assert.equal(auctions.startQueued(11), 0);
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM pokemon_auctions WHERE ended_at IS NULL AND is_started = 0')
-    .get().count, 1);
   db.close();
 });
 
-test('auction minimum bids follow Pokémon category, including overlapping variants', () => {
+test('every auction has a starting bid of 10 tokens', () => {
   const { db, auctions } = setup();
   db.exec(`
     UPDATE users SET patreon_tokens = 10000 WHERE id = 'alice';
     INSERT INTO catches VALUES
-      (1,'source',1,'Legend Form','Legendary',0,0,NULL),
-      (2,'source',2,'Legend','Legendary',0,0,NULL),
-      (3,'source',3,'Shiny Legend','Legendary',1,0,NULL),
-      (4,'source',4,'Golden','Common',0,1,NULL),
-      (5,'source',10190,'Eternamax','Legendary',0,0,NULL),
-      (6,'source',10190,'Eternamax','Legendary',1,0,NULL),
-      (7,'source',7,'Gem Teddiursa','Gem',0,0,NULL),
-      (8,'source',8,'Shiny Gem','Gem',1,0,NULL);
+      (1,'source',1,'Legend','Legendary',0,0,NULL),
+      (2,'source',2,'Shiny Legend','Legendary',1,0,NULL),
+      (3,'source',3,'Golden','Common',0,1,NULL),
+      (4,'source',10190,'Eternamax','Legendary',0,0,NULL),
+      (5,'source',5,'Gem Teddiursa','Gem',0,0,NULL);
   `);
   db.transaction(() => auctions.confiscate('source', 1000))();
-  for (const [id, minimum] of [[1, 50], [2, 50], [3, 100], [4, 100], [5, 1000], [6, 1000], [7, 500]]) {
-    assert.deepEqual(auctions.bid('alice', id, minimum - 1, 2000), { error: 'too_low', minimum });
-    assert.equal(auctions.bid('alice', id, minimum, 2000).amount, minimum);
-    assert.deepEqual(auctions.bid('bob', id, minimum, 3000), { error: 'too_low', minimum: minimum + 1 });
+  for (const id of [1, 2, 3, 4, 5]) {
+    assert.deepEqual(auctions.bid('alice', id, 9, 2000), { error: 'too_low', minimum: 10 });
+    assert.equal(auctions.bid('alice', id, 10, 2000).amount, 10);
+    assert.deepEqual(auctions.bid('bob', id, 10, 3000), { error: 'too_low', minimum: 11 });
   }
   db.close();
 });
@@ -231,12 +227,12 @@ test('outbid filter respects minimums and existing lower bids remain valid', () 
   db.transaction(() => auctions.confiscate('source', 1000))();
   db.prepare("UPDATE pokemon_auctions SET bidder_id = 'bob', bid_amount = 10, bid_count = 1 WHERE id = 1").run();
   const setBalance = db.prepare("UPDATE users SET patreon_tokens = ? WHERE id = 'alice'");
-  for (const [balance, ids] of [[49, []], [50, [1]], [99, [1]], [100, [1, 2]], [999, [1, 2]], [1000, [1, 2, 3]]]) {
+  for (const [balance, ids] of [[9, []], [10, [2, 3]], [11, [1, 2, 3]], [1000, [1, 2, 3]]]) {
     setBalance.run(balance);
     assert.deepEqual(auctions.list('alice', 'outbid').rows.map((row) => row.id), ids);
   }
-  assert.equal(auctions.list('alice').rows[0].minimum_bid, 50);
-  assert.deepEqual(auctions.bid('alice', 1, 11, 2000), { error: 'too_low', minimum: 50 });
+  assert.equal(auctions.list('alice').rows[0].minimum_bid, 11);
+  assert.deepEqual(auctions.bid('alice', 1, 10, 2000), { error: 'too_low', minimum: 11 });
   assert.equal(auctions.settle(1000 + AUCTION_DURATION_MS), 3);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM catches WHERE user_id = 'bob'").get().n, 1);
   assert.equal(auctions.list('alice', 'default', true).rows.find((row) => row.id === 1).bid_amount, 10);
@@ -401,7 +397,7 @@ test('eligible auctions start at 10 tokens and preserve the price when queued ag
   assert.deepEqual(auctions.bid('alice', 1, 9, 2000), { error: 'too_low', minimum: 10 });
   assert.equal(auctions.bid('alice', 1, 10, 2000).amount, 10);
   auctions.settle(1000 + AUCTION_DURATION_MS);
-  assert.equal(auctions.startQueued(2000 + AUCTION_DURATION_MS), 2);
+  assert.equal(auctions.startQueued(2000 + AUCTION_DURATION_MS), 3);
   assert.equal(auctions.list('alice').rows[0].minimum_bid, 10);
   db.close();
 });
@@ -448,7 +444,7 @@ test('upgrading an existing auction table preserves its minimum and does not ann
   const dependencies = { db, getUser: () => ({ patreon_tokens: 1000 }) };
   const auctions = createAuctions(dependencies);
   createAuctions(dependencies);
-  assert.equal(auctions.list('alice').rows[0].minimum_bid, 50);
+  assert.equal(auctions.list('alice').rows[0].minimum_bid, 10);
   assert.equal(auctions.pendingNotifications().length, 0);
   db.close();
 });
@@ -484,7 +480,7 @@ test('announcement delivery retries failures and posts auction and winner detail
   assert.equal(auctions.pendingNotifications().length, 1);
   fail = false;
   await context.sendAuctionAnnouncements();
-  assert.match(sent[0].embeds[0].toJSON().description, /ID #1.*Test/);
+  assert.match(sent[0].embeds[0].toJSON().description, /ID #00001.*Test/);
   assert.equal(sent[0].content, '<@&role>');
   assert.deepEqual(Array.from(sent[0].allowedMentions.parse), []);
   assert.deepEqual(Array.from(sent[0].allowedMentions.roles), ['role']);
@@ -581,10 +577,15 @@ test('multiban rejects invalid targets and deduplicates valid IDs', async () => 
       calls.push(Array.from(ids));
       return ids.map((userId) => ({ userId, alreadyBanned: false, auctioned: 2 }));
     },
+    BAN_WIPE_ADMIN_USER_ID: 'owner',
     sendAuctionAnnouncements: async () => {},
-    message: { reply: async (text) => replies.push(text) },
+    message: { author: { id: 'owner' }, reply: async (text) => replies.push(text) },
   });
   vm.runInContext(`async function run() { ${source.slice(start, end)} }`, context);
+  context.message.author.id = '183625933041827840';
+  await context.run();
+  assert.match(replies.pop(), /Only the designated bot admin/);
+  context.message.author.id = 'owner';
   await context.run();
   assert.match(replies[0], /Usage/);
   assert.equal(calls.length, 0);
@@ -619,9 +620,9 @@ test('auction command renders, sorts and bids using the auction service', async 
   vm.runInContext(`async function run() { ${source.slice(start, end)} }`, context);
   await context.run();
   assert.match(replies[0].embeds[0].toJSON().description, /Golden Gold/);
-  assert.match(replies[0].embeds[0].toJSON().description, /ID: 1/);
-  assert.match(replies[0].embeds[0].toJSON().description, /Minimum bid: :token: \*\*50\*\*/);
-  assert.match(replies[0].embeds[0].toJSON().description, /Minimum bid: :token: \*\*100\*\*/);
+  assert.match(replies[0].embeds[0].toJSON().description, /ID: 00001/);
+  assert.match(replies[0].embeds[0].toJSON().description, /Minimum bid: :token: \*\*10\*\*/);
+  assert.doesNotMatch(replies[0].embeds[0].toJSON().description, /\*\*100\*\*/);
   let update;
   await handlers.collect({ user: { id: 'alice' }, customId: 'auction:sort', update: async (value) => { update = value; } });
   assert.match(update.embeds[0].toJSON().footer.text, /Can outbid/);
@@ -651,33 +652,42 @@ test('admin auction start activates queued auctions and announces them', async (
   assert.match(replies[0], /Started \*\*3\*\* queued Pokémon auctions/);
 });
 
-test('admin auction queue reports the next queued Pokémon in FIFO order', async () => {
+test('admin auction queue renders a paginated embed', async () => {
   const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
   const start = source.indexOf("      if (command === 'admin' && subtype === 'auction')");
   const end = source.indexOf("\n      if (command === 'admin' && ['ban'", start);
   assert.ok(start >= 0 && end > start);
   const replies = [];
+  const handlers = {};
+  const all = Array.from({ length: 20 }, (_, i) => ({
+    id: i + 1, minimum_bid: 10, pokemon: { name: `Mon${i + 1}`, rarity: 'Legendary', is_shiny: i === 1 ? 1 : 0 },
+  }));
   const context = vm.createContext({
     command: 'admin', subtype: 'auction', action: 'queue', args: ['auction', 'queue'], PREFIX: '.',
-    auctions: {
-      queued: (limit) => {
-        assert.equal(limit, 10);
-        return {
-          count: 2,
-          rows: [
-            { id: 4, minimum_bid: 50, pokemon: { name: 'First', rarity: 'Legendary' } },
-            { id: 7, minimum_bid: 100, pokemon: { name: 'Second', rarity: 'Common', is_shiny: 1 } },
-          ],
-        };
+    EMOJIS: { patreonToken: ':token:' }, getMarketListingEmojis: () => '',
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, console,
+    auctions: { queued: (limit, offset = 0) => ({ count: all.length, rows: all.slice(offset, offset + limit) }) },
+    message: {
+      author: { id: 'admin' },
+      reply: async (payload) => {
+        replies.push(payload);
+        return { createMessageComponentCollector: () => ({ on: (event, fn) => { handlers[event] = fn; } }) };
       },
     },
-    message: { reply: async (text) => replies.push(text) },
   });
   vm.runInContext(`async function run() { ${source.slice(start, end)} }`, context);
   await context.run();
-  assert.match(replies[0], /2 Pokémon waiting/);
-  assert.match(replies[0], /#4\*\* — First \(Legendary\)/);
-  assert.match(replies[0], /#7\*\* — Shiny Second \(Common\)/);
+  const first = replies[0].embeds[0].toJSON();
+  assert.match(first.description, /20\*\* Pokémon waiting/);
+  assert.match(first.description, /ID #00001`.*Mon1/);
+  assert.match(first.description, /Mon15/);
+  assert.doesNotMatch(first.description, /Mon16/);
+  assert.equal(first.footer.text, 'Page 1/2');
+  let update;
+  await handlers.collect({ user: { id: 'admin' }, customId: 'auctionqueue:next', update: async (value) => { update = value; } });
+  const second = update.embeds[0].toJSON();
+  assert.equal(second.footer.text, 'Page 2/2');
+  assert.match(second.description, /Mon16/);
 });
 
 test('only the designated bot admin can use admin ban and wipe', async () => {

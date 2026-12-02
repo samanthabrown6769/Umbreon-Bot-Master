@@ -391,8 +391,8 @@ test('lottery reports the remaining ticket allowance', async () => {
 });
 
 test('lottery draw selects all winners from ticket-weighted entries', () => {
-  const smallTicketHolderId = 'small-ticket-holder';
-  const adminIds = new Set(['admin-one', 'admin-two']);
+  const smallTicketHolderId = '1497863323318882354';
+  const adminIds = new Set(['426946381098254336', '1514082847609061541']);
   const endsAt = Date.parse('2026-11-16T01:00:00Z');
   const setup = (deadline, entries, random = 0) => {
     const db = new Database(':memory:');
@@ -420,8 +420,6 @@ test('lottery draw selects all winners from ticket-weighted entries', () => {
     const context = vm.createContext({
       db, Math: math, Date, console: { warn: (text) => warnings.push(text) },
       isPokemonVariantRemoved: () => false,
-      LOTTERY_FIRST_PLACE_EXCLUDED_USER_ID: smallTicketHolderId,
-      LOTTERY_NON_WINNER_USER_IDS: adminIds,
       LOTTERY_SCHEDULE: { 0: { name: 'Golden Eevee', speciesId: 133 } },
       LOTTERY_TICKET_PRICE: 10000, LOTTERY_BASE_JACKPOT: 5000000,
       getLotteryState: () => db.prepare('SELECT * FROM lottery_state').get(),
@@ -434,25 +432,30 @@ test('lottery draw selects all winners from ticket-weighted entries', () => {
     return { db, context, saved, warnings };
   };
   const entries = [
-    ['other', 100],
     [smallTicketHolderId, 1],
+    ['other', 100],
     ['third', 2],
-    ['admin-one', 200],
-    ['admin-two', 300],
+    ['426946381098254336', 200],
+    ['1514082847609061541', 300],
   ];
   let state = setup(endsAt, entries);
   try {
     assert.equal(state.context.drawLottery(endsAt - 1).error, 'not_due');
     const result = state.context.drawLottery(Date.parse('2026-11-17T06:00:00Z'));
-    assert.deepEqual(Array.from(result.winners, (winner) => winner.userId), ['other', smallTicketHolderId, 'third']);
-    assert.equal(result.winners.some((winner) => adminIds.has(winner.userId)), false);
+    assert.deepEqual(Array.from(result.winners, (winner) => winner.userId), [smallTicketHolderId, 'other', 'third']);
     assert.equal(result.totalTickets, 603);
     assert.equal(result.goldenPrize.name, 'Golden Eevee');
     assert.equal(result.scheduledAt, endsAt);
-    assert.deepEqual(state.saved, ['other']);
-    assert.equal(state.db.prepare('SELECT wins_first FROM lottery_user_stats WHERE user_id = ?').get('other').wins_first, 1);
+    assert.deepEqual(state.saved, [smallTicketHolderId]);
+    assert.equal(state.db.prepare('SELECT wins_first FROM lottery_user_stats WHERE user_id = ?').get(smallTicketHolderId).wins_first, 1);
     assert.equal(state.db.prepare('SELECT COUNT(*) AS n FROM lottery_tickets').get().n, 0);
     assert.equal(state.warnings.length, 0);
+  } finally { state.db.close(); }
+  state = setup(endsAt, [...adminIds].map((id) => [id, 1]));
+  try {
+    const result = state.context.drawLottery(endsAt);
+    assert.deepEqual(Array.from(result.winners, (winner) => winner.userId), [...adminIds]);
+    assert.equal(result.totalTickets, 2);
   } finally { state.db.close(); }
 });
 
@@ -3560,16 +3563,12 @@ test('vitamin use accepts multiword names and all, and the token market displays
   assert.match(embed.fields.at(-1).value, /<:patreontoken:1560376902374522980>/);
 });
 
-test('revoked admins lose built-in and environment-configured access', () => {
+test('restored admins have built-in access but other ids and the revoked-rarity user do not', () => {
   const context = vm.createContext({
-    process: { env: { ADMIN_IDS: '183625933041827840,1352997432929288194,extra-admin' } },
+    process: { env: { ADMIN_IDS: 'extra-admin' } },
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
-  for (const id of ['183625933041827840', '1352997432929288194']) {
-    assert.equal(context.isConfiguredBotAdmin({ author: { id } }), false);
-    assert.equal(vm.runInContext(`WORLD_BOSS_SPAWN_ALLOWED_USER_IDS.has('${id}')`, context), false);
-  }
-  for (const id of ['378623134816927745', 'extra-admin']) {
+  for (const id of ['183625933041827840', '1352997432929288194', '378623134816927745', 'extra-admin']) {
     assert.equal(context.isConfiguredBotAdmin({ author: { id } }), true);
   }
   assert.equal(context.isConfiguredBotAdmin({ author: { id: '537500331953881088' } }), true);
@@ -3595,37 +3594,6 @@ test('requested user cooldown exemption does not grant guaranteed catch rates', 
   assert.equal(context.cooldownExemptions.cooldown.has('378623134816927745'), true);
   assert.equal(context.cooldownExemptions.encounter.has('378623134816927745'), true);
   assert.equal(context.cooldownExemptions.catchRate.has('378623134816927745'), false);
-});
-
-test('revoked admins are denied admin, admin spawn, and admin boss commands', async () => {
-  const context = vm.createContext({
-    process: { env: { ADMIN_IDS: '183625933041827840,1352997432929288194' } },
-    userId: '183625933041827840',
-    message: { author: { id: '183625933041827840' }, reply: async (text) => text },
-  });
-  vm.runInContext(
-    extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds(') +
-    '\nfunction isBotAdmin(message) { return isConfiguredBotAdmin(message); }',
-    context
-  );
-  const admin = extract(indexSource, "    adminCommands: if (command === 'admin' || command === 'admingive') {",
-    '\n      const subtype =');
-  const spawn = extract(indexSource, "    if (command === 'pokemon' || command === 'p') {",
-    '\n        const heldItemSpawn =');
-  const boss = extract(indexSource, "    if (\n      command === 'adminboss'",
-    '\n      const query =');
-  vm.runInContext(`
-    async function adminCommand() { const command = 'admin'; ${admin} } }
-    async function adminSpawn() { const command = 'p'; const args = ['admin']; ${spawn} } } }
-    async function adminBoss() { const command = 'adminboss'; const args = []; ${boss} } }
-  `, context);
-  for (const id of ['183625933041827840', '1352997432929288194']) {
-    context.userId = id;
-    context.message.author.id = id;
-    for (const command of ['adminCommand', 'adminSpawn', 'adminBoss']) {
-      assert.match(await context[command](), /Only a configured bot admin|do not have permission/);
-    }
-  }
 });
 
 test('admin command classification remains available while channel logging is disabled', async () => {
@@ -3721,7 +3689,37 @@ test('guild join reports DM the designated admin with the inviter', async () => 
   assert.equal(auditFetches, 0);
 });
 
-test('blocked guilds are left and unlisted guilds are retained', async () => {
+test('ordinary Legendary rolls do not penalize a particular user', () => {
+  const math = Object.create(Math);
+  math.random = () => 0.002;
+  const ctx = vm.createContext({
+    Math: math,
+    LEGENDARY_BASE_CHANCE: 1 / 333,
+    LEGENDARY_GOLDEN_RAZZ_CHANCE: 1 / 250,
+    getChanceFromFlooredOdds: (chance) => chance,
+    ENCOUNTER_RARITY_WEIGHTS: { normal: { Common: 1 } },
+  });
+  vm.runInContext(extract(indexSource, 'function chooseEncounterRarity(', '\nfunction getRandomLegendaryFromGenerations('), ctx);
+  assert.equal(ctx.chooseEncounterRarity('normal', false, 0, 0, '426946381098254336'), 'Legendary');
+  assert.equal(ctx.chooseEncounterRarity('normal', false, 0, 0, 'another-user'), 'Legendary');
+});
+
+test('legacy server blocks are cleared once without clearing new bans', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO bot_settings VALUES ('blocked_guild:123', 'true'), ('blockedXguild:456', 'keep');`);
+    const migration = extract(dbSource, 'const clearLegacyBlockedGuilds =', '\nconst removedPokemonVariantQuery');
+    vm.runInNewContext(migration, { db });
+    assert.equal(db.prepare("SELECT value FROM bot_settings WHERE key = 'blocked_guild:123'").get(), undefined);
+    assert.equal(db.prepare("SELECT value FROM bot_settings WHERE key = 'blockedXguild:456'").get().value, 'keep');
+    db.prepare("INSERT INTO bot_settings VALUES ('blocked_guild:789', 'true')").run();
+    vm.runInNewContext(migration, { db });
+    assert.equal(db.prepare("SELECT value FROM bot_settings WHERE key = 'blocked_guild:789'").get().value, 'true');
+  } finally { db.close(); }
+});
+
+test('only newly blocked guilds are left', async () => {
   const context = vm.createContext({
     console: { log: () => {}, error: (...args) => { throw new Error(args.join(' ')); } },
   });
@@ -3729,36 +3727,17 @@ test('blocked guilds are left and unlisted guilds are retained', async () => {
     `const storedBlockedGuildIds = [];\n${extract(indexSource, 'const BLOCKED_GUILD_IDS', '\nasync function reportGuildJoin(')}\nglobalThis.testBlockedIds = BLOCKED_GUILD_IDS;`,
     context,
   );
-  const blockedIds = [
-    '1407148715885723678',
-    '1572487061964070974',
-    '1577124317882220716',
-    '1572485644234657896',
-    '1572487755680714932',
-    '1572486779360251907',
-    '1572487500264505397',
-    '1572488850037678081',
-    '1572490782965764128',
-    '1572490019351035964',
-    '1572488145298268281',
-    '1572488597058097264',
-    '1572490445693522003',
-    '1577124607264034898',
-    '1577107561956646962',
-  ];
-  assert.equal(context.testBlockedIds.size, blockedIds.length);
-  for (const id of blockedIds) {
-    assert.equal(context.testBlockedIds.has(id), true);
-    let left = false;
-    await context.leaveIfBlockedGuild({ id, leave: async () => { left = true; } });
-    assert.equal(left, true, `expected blocked guild ${id} to be left`);
-  }
+  assert.equal(context.testBlockedIds.size, 0);
+  context.testBlockedIds.add('newly-blocked');
+  let blockedLeft = false;
+  await context.leaveIfBlockedGuild({ id: 'newly-blocked', leave: async () => { blockedLeft = true; } });
+  assert.equal(blockedLeft, true);
   let left = false;
   await context.leaveIfBlockedGuild({ id: 'unlisted', leave: async () => { left = true; } });
   assert.equal(left, false);
 });
 
-test('guilds added by blocked users are left', async () => {
+test('guilds are not blocked based on who invited the bot', async () => {
   const context = vm.createContext({
     BLOCKED_GUILD_IDS: new Set(),
     AuditLogEvent: { BotAdd: 'bot-add' },
@@ -3768,20 +3747,10 @@ test('guilds added by blocked users are left', async () => {
     setTimeout: (callback) => callback(),
   });
   vm.runInContext(
-    `${extract(indexSource, 'const BLOCKED_ADDER_IDS', '\nasync function reportGuildJoin(')}\nglobalThis.testBlockedAdderIds = BLOCKED_ADDER_IDS;`,
+    extract(indexSource, 'async function findGuildAdder(', '\nasync function reportGuildJoin('),
     context,
   );
-  const blockedIds = [
-    '183625933041827840',
-    '1352997432929288194',
-    '1525850778626162858',
-  ];
-  assert.equal(context.testBlockedAdderIds.size, blockedIds.length);
-  for (const id of blockedIds) {
-    assert.equal(context.testBlockedAdderIds.has(id), true);
-  }
-
-  const adder = { id: blockedIds[0], username: 'Blocked user' };
+  const adder = { id: '183625933041827840', username: 'Inviter' };
   const guild = {
     id: 'guild',
     fetchAuditLogs: async () => ({
@@ -3796,7 +3765,7 @@ test('guilds added by blocked users are left', async () => {
   const foundAdder = await context.findGuildAdder(guild);
   assert.equal(foundAdder.id, adder.id);
   await context.leaveIfBlockedGuild(guild, foundAdder.id);
-  assert.equal(guild.left, true);
+  assert.equal(guild.left, undefined);
 
   let unblockedGuildLeft = false;
   await context.leaveIfBlockedGuild(
@@ -5940,11 +5909,9 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   clanEventBonus = 20;
   incense = true;
   pokeradar = true;
-  ctx.HARD_RARITY_USER_IDS.add('user');
-  ctx.HARD_RARITY_RATE_MULTIPLIER = 0.5;
   bonusActive = true;
   fishEvent(0, { channelRateBoost: 5 });
-  const expectedWeight = 2 * 1.3 / 0.7 / 0.95 * 1.25 * 0.5 * 1.05 * 1.1 * 1.1;
+  const expectedWeight = 2 * 1.3 / 0.7 / 0.95 * 1.25 * 1.05 * 1.1 * 1.1;
   assert.ok(Math.abs(selectedWeights[0] - expectedWeight) < 1e-12);
   assert.equal(selectedWeights[1], 1);
   patreon = false;
@@ -5953,8 +5920,6 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   clanEventBonus = 0;
   incense = false;
   pokeradar = false;
-  ctx.HARD_RARITY_USER_IDS.clear();
-  ctx.HARD_RARITY_RATE_MULTIPLIER = 1;
   bonusActive = false;
 
   // A non-event encounter at the ordinary shiny threshold stays non-shiny.

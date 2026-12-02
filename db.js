@@ -56,6 +56,14 @@ db.exec(`
     PRIMARY KEY (slug, variant)
   );
 `);
+const clearLegacyBlockedGuilds = db.transaction(() => {
+  const migrationKey = 'migration:clear-blocked-guilds-20261202';
+  if (db.prepare('SELECT 1 FROM bot_settings WHERE key = ?').get(migrationKey)) return;
+  db.prepare("DELETE FROM bot_settings WHERE key GLOB 'blocked_guild:*'").run();
+  db.prepare('INSERT INTO bot_settings (key, value) VALUES (?, ?)').run(migrationKey, 'done');
+});
+clearLegacyBlockedGuilds();
+
 const removedPokemonVariantQuery = db.prepare(
   'SELECT 1 FROM removed_pokemon_variants WHERE pokemon_id = ? AND variant = ?'
 );
@@ -7656,24 +7664,6 @@ function applyWorldBossDamage(userId, bossId, damage, timestamp = Date.now()) {
   }).immediate();
 }
 
-const ETERNATUS_WORLD_BOSS_DROP_EXCLUDED_USER_IDS = new Set([
-  '412568898177728512',
-  '983827397491179551',
-  '681156125395124360',
-  '492362849566457877',
-  '434593153341980672',
-  '1258056251967930409',
-  '793793055495946251',
-  '1476645992680915081',
-  '1395705912668327956',
-  '426946381098254336',
-  '1020738345791410276',
-  '983343425225105408',
-  '865912695621681152',
-  '1382212053778960414',
-  '130226338769403904',
-]);
-
 const WORLD_BOSS_BONUS_POKEMON = [
   { id: 95, golden: true },
   ...[131, 187, 216, 241, 335, 336, 357, 415, 433, 599].map((id) => ({ id, golden: false })),
@@ -7734,9 +7724,7 @@ function distributeWorldBossRewards(bossId) {
       const worldBossBonus = isPlayerBonusActive('wb') ? 1.25 : 1;
       let gotPokemon = false;
       const rolledPokemonDrop = Math.random() < Math.min(1, dropChance * 0.8 * (isSpawner && isMvp ? 1.25 : 1) * worldBossBonus);
-      const isExcludedEternatusDrop = ETERNATUS_WORLD_BOSS_DROP_EXCLUDED_USER_IDS.has(entry.user_id)
-        && /eternatus/i.test(template.catchName);
-      if (rolledPokemonDrop && !isExcludedEternatusDrop
+      if (rolledPokemonDrop
           && !isPokemonVariantRemoved(template.formId, Boolean(template.isShiny), false)) {
         gotPokemon = true;
         saveCatch(entry.user_id, {
@@ -10300,11 +10288,6 @@ function getAllAutoSpawnChannels() {
 const LOTTERY_TICKET_PRICE = 10000;
 const LOTTERY_MAX_TICKETS_PER_USER = 10000;
 const LOTTERY_BASE_JACKPOT = 5000000;
-const LOTTERY_FIRST_PLACE_EXCLUDED_USER_ID = '1497863323318882354';
-const LOTTERY_NON_WINNER_USER_IDS = new Set([
-  '426946381098254336',
-  '1514082847609061541',
-]);
 // 1st place golden prize per draw day (EST). null = coins only.
 const LOTTERY_SCHEDULE = {
   0: { name: 'Golden Eevee', speciesId: 133 }, // Sunday
@@ -10397,7 +10380,7 @@ function drawLottery(now = Date.now()) {
       db.prepare('UPDATE lottery_state SET ends_at = ? WHERE id = 1').run(getNextLotteryDrawTime(now));
       return { error: 'no_participants' };
     }
-    const eligibleEntries = tickets.filter((entry) => !LOTTERY_NON_WINNER_USER_IDS.has(entry.user_id));
+    const eligibleEntries = [...tickets];
     const winners = [];
     const pickWinner = (entries) => {
       const totalEligibleTickets = entries.reduce((total, entry) => total + entry.ticket_count, 0);
@@ -10411,17 +10394,7 @@ function drawLottery(now = Date.now()) {
       }
       return entries.splice(winnerIndex, 1)[0].user_id;
     };
-    const firstPlaceEntries = eligibleEntries.filter(
-      (entry) => entry.user_id !== LOTTERY_FIRST_PLACE_EXCLUDED_USER_ID
-    );
-    if (firstPlaceEntries.length) {
-      winners.push(pickWinner(firstPlaceEntries));
-      eligibleEntries.splice(
-        eligibleEntries.findIndex((entry) => entry.user_id === winners[0]),
-        1
-      );
-    }
-    while (winners.length > 0 && eligibleEntries.length && winners.length < 3) {
+    while (eligibleEntries.length && winners.length < 3) {
       winners.push(pickWinner(eligibleEntries));
     }
     const jackpot = state.jackpot;

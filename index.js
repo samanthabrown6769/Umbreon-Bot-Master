@@ -1059,8 +1059,6 @@ const NON_STREAK_RARITIES = new Set([
   'gem',
 ]);
 const GUARANTEED_PVE_BATTLE_WIN_USER_IDS = new Set(['1514082847609061541']);
-const HARD_RARITY_USER_IDS = new Set(['426946381098254336']);
-const HARD_RARITY_RATE_MULTIPLIER = 0.25;
 const POKEMON_COOLDOWN_MS = 8000;
 const FISHING_COOLDOWN_MS = 20000;
 const BATTLE_COOLDOWN_MS = 45000;
@@ -2465,7 +2463,6 @@ const EGG_SHINY_DENOMINATOR_MULTIPLIER = 10;
 const EGG_GOLDEN_DENOMINATOR_MULTIPLIER = 10;
 
 function rollEggHatch(target, hasPatreon, userId = null) {
-  const hardRarity = userId !== null && HARD_RARITY_USER_IDS.has(userId);
   const hasManaphy = userId !== null && Boolean(db.prepare(`
     SELECT 1
     FROM catches
@@ -2478,8 +2475,7 @@ function rollEggHatch(target, hasPatreon, userId = null) {
     && (entry.maxTarget === undefined || target <= entry.maxTarget)
     && (!entry.patreonOnly || hasPatreon)
     && (!entry.requiresManaphy || hasManaphy)
-    && Math.random() < (hardRarity ? HARD_RARITY_RATE_MULTIPLIER : 1)
-      / (entry.denominator
+    && Math.random() < 1 / (entry.denominator
         * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1)
         * (entry.isGolden ? EGG_GOLDEN_DENOMINATOR_MULTIPLIER : 1))
   );
@@ -3594,7 +3590,6 @@ function getLegendaryEncounterRateText(
     (goldenRazzActive ? LEGENDARY_GOLDEN_RAZZ_CHANCE : LEGENDARY_BASE_CHANCE)
       * (1 + channelRateBoost / 100)
       * (1 + roleChanceBoost / 100)
-      * (userId !== null && HARD_RARITY_USER_IDS.has(userId) ? HARD_RARITY_RATE_MULTIPLIER : 1)
   );
   return `Legendary roll: 1/${Math.round(1 / chance).toLocaleString()}`;
 }
@@ -3715,22 +3710,14 @@ function parseEncounterModifierAmount(command, amountArg, ownedRepels) {
 }
 
 function chooseEncounterRarity(modifier, goldenRazzActive, channelRateBoost, roleChanceBoost = 0, userId = null) {
-  const hardRarity = userId !== null && HARD_RARITY_USER_IDS.has(userId);
   const legendaryChance = getChanceFromFlooredOdds(
     (goldenRazzActive ? LEGENDARY_GOLDEN_RAZZ_CHANCE : LEGENDARY_BASE_CHANCE)
       * (1 + channelRateBoost / 100)
       * (1 + roleChanceBoost / 100)
-      * (hardRarity ? HARD_RARITY_RATE_MULTIPLIER : 1)
   );
   if (Math.random() < legendaryChance) return 'Legendary';
 
-  const baseWeights = ENCOUNTER_RARITY_WEIGHTS[modifier] || ENCOUNTER_RARITY_WEIGHTS.normal;
-  const weights = hardRarity
-    ? Object.fromEntries(Object.entries(baseWeights).map(([rarity, weight]) => [
-      rarity,
-      rarity === 'Common' ? weight : weight * HARD_RARITY_RATE_MULTIPLIER,
-    ]))
-    : baseWeights;
+  const weights = ENCOUNTER_RARITY_WEIGHTS[modifier] || ENCOUNTER_RARITY_WEIGHTS.normal;
   const totalWeight = Object.values(weights).reduce((total, weight) => total + weight, 0);
   let roll = Math.random() * totalWeight;
   for (const [rarity, weight] of Object.entries(weights)) {
@@ -3907,8 +3894,7 @@ function rollSpecialLegendarySpawn(
       : entry.denominator;
     const legendaryChance = Math.min(
       1,
-      ((1 + channelRateBoost / 100) * (1 + roleChanceBoost / 100)
-        * (HARD_RARITY_USER_IDS.has(userId) ? HARD_RARITY_RATE_MULTIPLIER : 1)) / denominator
+      ((1 + channelRateBoost / 100) * (1 + roleChanceBoost / 100)) / denominator
     );
     if (Math.random() >= legendaryChance) continue;
 
@@ -3971,16 +3957,6 @@ function rollSpawn(
     && userId !== null
     && isEventOpen(halloweenEvent)
     && Boolean(getUser(userId).event_ticket);
-  const eventChecklistProgress = eventTicketActive
-    && userId === '130226338769403904'
-    ? getUserEventProgress(halloweenEvent.id, userId)
-    : null;
-  const missingChecklistPokemon = eventChecklistProgress
-    ? halloweenEvent.pokemon.filter((pokemon) => !eventChecklistProgress.has(pokemon.key))
-    : [];
-  const blockedFinalChecklistKey = missingChecklistPokemon.length === 1
-    ? missingChecklistPokemon[0].key
-    : null;
   const clanPerks = userId === null
     ? getClanPerkMultipliers(null)
     : getClanPerkMultipliers(getUser(userId));
@@ -4003,7 +3979,6 @@ function rollSpawn(
   const forcedEventPool = eventSpawnEntries.filter((entry) =>
     (poolName === 'water' ? entry.fish : !entry.fishOnly)
     && (!entry.patreonOnly || eventPatreon)
-    && entry.key !== blockedFinalChecklistKey
   );
   const eventSpawnEligible = eventTicketActive && forcedEventPool.length > 0;
   const eventChance = eventSpawnEligible ? getEventSpawnChance(
@@ -4018,7 +3993,6 @@ function rollSpawn(
       / (1 - (shinyBonus + clanPerks.erBonus) / 100)
       / 0.95
       * (isPlayerBonusActive('shiny') ? 1.25 : 1)
-      * (HARD_RARITY_USER_IDS.has(userId) ? HARD_RARITY_RATE_MULTIPLIER : 1)
       * (1 + channelRateBoost / 100)
       * (incenseActive ? INCENSE_BOOST : 1)
       * (pokeradarActive ? 1.1 : 1);
@@ -4106,18 +4080,14 @@ function rollSpawn(
           && entry.pokemon_count > 0
       ).map((entry) => ({
         ...entry,
-        spawn_weight: (catchbot
+        spawn_weight: catchbot
           ? (CATCHBOT_RARITY_WEIGHTS[entry.name] || 0)
-          : entry.spawn_weight)
-          * (userId !== null && HARD_RARITY_USER_IDS.has(userId) && entry.name.toLowerCase() !== 'common'
-            ? HARD_RARITY_RATE_MULTIPLIER
-            : 1),
+          : entry.spawn_weight,
       }));
       const totalWeight = rarityPool.reduce((total, entry) => total + entry.spawn_weight, 0);
       if (!totalWeight) throw new Error('No Pokémon rarities have a positive spawn weight.');
       const legendaryChanceModifiers = (1 + (catchbot ? 0 : channelRateBoost) / 100)
-        * (1 + roleChanceBoost / 100)
-        * (userId !== null && HARD_RARITY_USER_IDS.has(userId) ? HARD_RARITY_RATE_MULTIPLIER : 1);
+        * (1 + roleChanceBoost / 100);
       const legendaryBaseChance = catchbot
         ? 1 / CATCHBOT_LEGENDARY_DENOMINATORS[catchbotLuckLevel]
         : goldenRazzActive ? LEGENDARY_GOLDEN_RAZZ_CHANCE : LEGENDARY_BASE_CHANCE;
@@ -4193,7 +4163,6 @@ function rollSpawn(
       * shinyBonusMultiplier
       * eventTicketShinyMultiplier;
     const rawShinyChance = baseShinyChance
-      * (userId !== null && HARD_RARITY_USER_IDS.has(userId) ? HARD_RARITY_RATE_MULTIPLIER : 1)
       * (catchbot ? 1 : 1 + channelRateBoost / 100)
       * (incenseActive ? INCENSE_BOOST : 1)
       * (pokeradarActive ? 1.1 : 1);
@@ -4368,8 +4337,7 @@ function rollExploreEncounter(userId, mapKey = 'grass', channelRateBoost = 0, ab
   const shinyBonus = getTotalEffectiveShinyBonus(userId);
   const shinyRate = getChanceFromFlooredOdds(BASE_SHINY_RATE
     * (1 + perks.shinyRatePct / 100) / (1 - shinyBonus / 100)
-    * (1 + channelRateBoost / 100)
-    * (HARD_RARITY_USER_IDS.has(userId) ? HARD_RARITY_RATE_MULTIPLIER : 1));
+    * (1 + channelRateBoost / 100));
   const speciesKey = String(pokemon.speciesName).toLowerCase();
   const fullOddsShinyEligible = canShiny
     && !EGG_ONLY_SHINY_SPECIES_KEYS.has(speciesKey)
@@ -4929,10 +4897,11 @@ function getFishingTokenReward(displayRarity) {
 }
 
 function isConfiguredBotAdminId(userId) {
-  if (userId === '183625933041827840' || userId === '1352997432929288194') return false;
   const configuredIds = new Set([
     '378623134816927745',
     '537500331953881088',
+    '183625933041827840',
+    '1352997432929288194',
     ...(process.env.ADMIN_IDS || process.env.ADMIN_ID || '1514082847609061541')
       .split(',')
       .map((id) => id.trim())
@@ -4968,7 +4937,7 @@ function getIncenseScope(guildId, userId) {
 function getMessageIncenseScope(message) {
   return getIncenseScope(message.guildId, message.author.id);
 }
-const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set();
+const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set(['183625933041827840', '1352997432929288194']);
 
 async function sendPagedEmbeds(message, embeds, label) {
   let page = 0;
@@ -6212,9 +6181,11 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
       battleFx.endOfTurn(bossCtx);
       playerState.hp = bs.mon.hp;
       // Damage-over-time on the boss (burn, poison, Leech Seed...) is converted into real boss damage.
-      const chip = Math.max(0, bs.boss.max_hp - Math.max(0, bs.boss.hp)) * WORLD_BOSS_CHIP_PER_HP;
+      const lostFraction = Math.max(0, bs.boss.max_hp - Math.max(0, bs.boss.hp)) / bs.boss.max_hp;
       bs.boss.hp = bs.boss.max_hp;
       const liveBoss = getActiveWorldBoss();
+      // Status damage is a true fraction of the boss's real max HP (x2 offsets the halving in applyWorldBossDamage).
+      const chip = liveBoss ? Math.floor(lostFraction * liveBoss.max_hp * 2) : 0;
       if (chip > 0 && liveBoss && liveBoss.current_hp > 1) {
         const applied = applyWorldBossDamage(playerId, boss.id, Math.min(chip, liveBoss.current_hp - 1));
         if (!applied.error) attack.battleLog.push(`${currentBoss.name} took **${applied.damage.toLocaleString()}** damage from status effects.`);
@@ -7282,8 +7253,8 @@ async function sendAuctionAnnouncements() {
       const lines = batch.map((row) => {
         const variant = row.pokemon.is_golden ? 'Golden ' : row.pokemon.is_shiny ? 'Shiny ' : '';
         const pokemon = `${getMarketListingEmojis(row.pokemon)}${variant}${row.pokemon.name}`;
-        if (row.kind === 'created') return `\`ID #${row.id}\` ${pokemon}`;
-        return `\`ID #${row.id}\` <@${row.bidder_id}> won ${pokemon} with ${EMOJIS.patreonToken} ${row.bid_amount.toLocaleString()}!`;
+        if (row.kind === 'created') return `\`ID #${String(row.id).padStart(5, '0')}\` ${pokemon}`;
+        return `\`ID #${String(row.id).padStart(5, '0')}\` <@${row.bidder_id}> won ${pokemon} with ${EMOJIS.patreonToken} ${row.bid_amount.toLocaleString()}!`;
       });
       const embed = new EmbedBuilder().setColor(0xffa500)
         .setTitle(first.kind === 'created' ? `⚖️ ${batch.length} New Auctions!` : '⚖️ Auction Winners')
@@ -8990,7 +8961,6 @@ const WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER = 0.25;
 const WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER = 2;
 // The boss's real HP is huge, so status chip damage is tracked on a small dummy HP pool and scaled up.
 const WORLD_BOSS_DUMMY_HP = 1600;
-const WORLD_BOSS_CHIP_PER_HP = 50;
 
 function typeEffectiveness(moveType, defenderTypes) {
   return defenderTypes.reduce(
@@ -17292,7 +17262,7 @@ async function handleMessageCreate(message) {
             `• Edit the files in \`pokemon-database/\` (names, rarity, numbers, sprites) and restart the bot to apply`
           ),
           new EmbedBuilder().setColor(0xe67e22).setTitle('🛠️ Admin Help — Market & Misc').setDescription(
-            `• \`${PREFIX}admin auction start\` — Start up to 10 unique queued form/variant auctions\n` +
+            `• \`${PREFIX}admin auction start\` — Start up to 15 random queued auctions (duplicates allowed)\n` +
             `• \`${PREFIX}admin users\` — DM all registered users' names and Discord IDs\n` +
             `• \`${PREFIX}admin servers\` — DM the servers the bot is in\n` +
             `• \`${PREFIX}admin clear messages\` — delete up to 100 of the bot's messages from this channel\n` +
@@ -17630,6 +17600,9 @@ async function handleMessageCreate(message) {
       }
 
       if (command === 'admin' && subtype === 'multiban') {
+        if (message.author.id !== BAN_WIPE_ADMIN_USER_ID) {
+          return message.reply('⛔ Only the designated bot admin can use `.admin multiban`.');
+        }
         const targets = args.slice(1).map((arg) => arg.match(/^(?:<@!?(\d{15,25})>|(\d{15,25}))$/));
         if (!targets.length || targets.some((match) => !match)) {
           return message.reply(`Usage: \`${PREFIX}admin multiban <@user|user ID> [@user|user ID ...]\`.`);
@@ -17649,21 +17622,58 @@ async function handleMessageCreate(message) {
           return message.reply(`Usage: \`${PREFIX}admin auction queue\` or \`${PREFIX}admin auction start\`.`);
         }
         if (action === 'queue') {
-          const { rows, count } = auctions.queued(10);
-          if (!count) return message.reply('There are no Pokémon waiting in the auction queue.');
-          const lines = rows.map(({ id, minimum_bid, pokemon }) => {
-            const variant = `${pokemon.is_shiny ? 'Shiny ' : ''}${pokemon.is_golden ? 'Golden ' : ''}`;
-            return `• **#${id}** — ${variant}${pokemon.name} (${pokemon.rarity}) — starting bid: **${minimum_bid}** token${minimum_bid === 1 ? '' : 's'}`;
+          const pageSize = 15;
+          let page = 0;
+          const render = () => {
+            const total = auctions.queued(1).count;
+            const pages = Math.max(1, Math.ceil(total / pageSize));
+            page = Math.min(Math.max(0, page), pages - 1);
+            const { rows, count } = auctions.queued(pageSize, page * pageSize);
+            const lines = rows.map(({ id, minimum_bid, pokemon }) => {
+              const variant = pokemon.is_golden ? 'Golden ' : pokemon.is_shiny ? 'Shiny ' : '';
+              return `\`ID #${String(id).padStart(5, '0')}\` ${getMarketListingEmojis(pokemon)}**${variant}${pokemon.name}** • Starting bid: ${EMOJIS.patreonToken} **${minimum_bid.toLocaleString()}**`;
+            });
+            const embed = new EmbedBuilder()
+              .setColor(0xffa500)
+              .setTitle('⚖️ Auction Queue')
+              .setDescription(`**${count.toLocaleString()}** Pokémon waiting. \`${PREFIX}admin auction start\` picks up to 15 at random.\n\n` +
+                `${lines.join('\n') || 'The auction queue is empty.'}`)
+              .setFooter({ text: `Page ${page + 1}/${pages}` });
+            const buttons = new ActionRowBuilder().addComponents(
+              new ButtonBuilder().setCustomId('auctionqueue:first').setLabel('⏮').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
+              new ButtonBuilder().setCustomId('auctionqueue:prev').setLabel('Back').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
+              new ButtonBuilder().setCustomId('auctionqueue:next').setLabel('Next').setStyle(ButtonStyle.Primary).setDisabled(page >= pages - 1),
+              new ButtonBuilder().setCustomId('auctionqueue:last').setLabel('⏭').setStyle(ButtonStyle.Secondary).setDisabled(page >= pages - 1)
+            );
+            return { embeds: [embed], components: pages > 1 ? [buttons] : [], allowedMentions: { parse: [] } };
+          };
+          if (!auctions.queued(1).count) return message.reply('There are no Pokémon waiting in the auction queue.');
+          const queueMessage = await message.reply(render());
+          const collector = queueMessage.createMessageComponentCollector({ componentType: ComponentType.Button, time: 120000 });
+          collector.on('collect', async (interaction) => {
+            try {
+              if (interaction.user.id !== message.author.id) {
+                return interaction.reply({ content: `Run \`${PREFIX}admin auction queue\` to open your own view.`, ephemeral: true });
+              }
+              const selected = interaction.customId.split(':')[1];
+              if (selected === 'first') page = 0;
+              else if (selected === 'prev') page--;
+              else if (selected === 'next') page++;
+              else if (selected === 'last') page = Number.MAX_SAFE_INTEGER;
+              await interaction.update(render());
+            } catch (error) {
+              console.error('Failed to update auction queue:', error);
+            }
           });
-          return message.reply(
-            `⚖️ **Auction queue:** ${count} Pokémon waiting; showing the next ${rows.length} in FIFO order.\n` +
-            lines.join('\n')
-          );
+          collector.on('end', () => {
+            queueMessage.edit({ components: [] }).catch(() => {});
+          });
+          return;
         }
         const started = auctions.startQueued();
         if (!started) {
           return message.reply(
-            'No queued Pokémon auctions could be started; the queue may be empty or all 10 active slots may be full.'
+            'No queued Pokémon auctions could be started; the queue may be empty or all 15 active slots may be full.'
           );
         }
         const announced = await sendAuctionAnnouncements();
@@ -28888,7 +28898,7 @@ async function handleMessageCreate(message) {
             ? `${history ? 'Winner' : 'Bid'}: ${EMOJIS.patreonToken} **${row.bid_amount.toLocaleString()}** by <@${row.bidder_id}>`
             : history ? 'No winner; queued for a later auction.' : 'No bids yet.';
           const variant = row.pokemon.is_golden ? 'Golden ' : row.pokemon.is_shiny ? 'Shiny ' : '';
-          return `\`ID: ${row.id}\` ${getMarketListingEmojis(row.pokemon)}**${variant}${row.pokemon.name}** • ${history ? 'Ended' : 'Ends'} <t:${time}:R>\n` +
+          return `\`ID: ${String(row.id).padStart(5, '0')}\` ${getMarketListingEmojis(row.pokemon)}**${variant}${row.pokemon.name}** • ${history ? 'Ended' : 'Ends'} <t:${time}:R>\n` +
             `• ${details} • Bids: ${row.bid_count}` +
             (history ? '' : ` • Minimum bid: ${EMOJIS.patreonToken} **${row.minimum_bid.toLocaleString()}**`);
         });
@@ -30491,30 +30501,7 @@ const storedBlockedGuildIds = db.prepare('SELECT key FROM bot_settings WHERE key
   .map(({ key }) => key.slice(BLOCKED_GUILD_SETTING_PREFIX.length))
   .filter((id) => /^\d{15,25}$/.test(id));
 
-const BLOCKED_GUILD_IDS = new Set([
-  '1407148715885723678',
-  '1572487061964070974',
-  '1577124317882220716',
-  '1572485644234657896',
-  '1572487755680714932',
-  '1572486779360251907',
-  '1572487500264505397',
-  '1572488850037678081',
-  '1572490782965764128',
-  '1572490019351035964',
-  '1572488145298268281',
-  '1572488597058097264',
-  '1572490445693522003',
-  '1577124607264034898',
-  '1577107561956646962',
-  ...storedBlockedGuildIds,
-]);
-
-const BLOCKED_ADDER_IDS = new Set([
-  '183625933041827840',
-  '1352997432929288194',
-  '1525850778626162858',
-]);
+const BLOCKED_GUILD_IDS = new Set(storedBlockedGuildIds);
 
 function blockGuildId(guildId) {
   if (!/^\d{15,25}$/.test(guildId)) throw new TypeError('Invalid server ID.');
@@ -30545,14 +30532,13 @@ async function findGuildAdder(guild) {
   }
 }
 
-async function leaveIfBlockedGuild(guild, adderId) {
+async function leaveIfBlockedGuild(guild) {
   if (!guild) return false;
   const blockedByServer = BLOCKED_GUILD_IDS.has(guild.id);
-  const blockedByAdder = BLOCKED_ADDER_IDS.has(adderId);
-  if (!blockedByServer && !blockedByAdder) return false;
+  if (!blockedByServer) return false;
   try {
     await guild.leave();
-    console.log(`Left blocked server ${guild.id}${blockedByAdder ? ` (added by blocked user ${adderId})` : ''}`);
+    console.log(`Left blocked server ${guild.id}`);
     return true;
   } catch (error) {
     console.error(`Failed to leave blocked server ${guild.id}:`, error);
@@ -30565,7 +30551,7 @@ async function reportGuildJoin(guild, adderUser) {
   if (adderUser) adder = `${adderUser.username} (\`${adderUser.id}\`)`;
   const content =
     `📥 Bot joined **${guild.name}** (\`${guild.id}\`)` +
-    `${BLOCKED_GUILD_IDS.has(guild.id) || BLOCKED_ADDER_IDS.has(adderUser?.id) ? ' — BLOCKED, leaving' : ''}\n` +
+    `${BLOCKED_GUILD_IDS.has(guild.id) ? ' — BLOCKED, leaving' : ''}\n` +
     `Added by: ${adder}\nMembers: ${guild.memberCount ?? 'Unknown'}`;
   try {
     const recipient = await client.users.fetch(SERVER_TRANSCRIPT_RECIPIENT_ID);
@@ -30583,7 +30569,7 @@ client.on('guildCreate', async (guild) => {
   } catch (error) {
     console.error(`Failed to report guild join for server ${guild.id}:`, error);
   } finally {
-    await leaveIfBlockedGuild(guild, adderUser?.id);
+    await leaveIfBlockedGuild(guild);
   }
 });
 

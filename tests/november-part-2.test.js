@@ -220,7 +220,7 @@ test('only Patreon ticket holders spawn Shiny Oricorio and Walking Wake spawns o
   }
 });
 
-test('the designated user cannot spawn the final missing event checklist Pokémon', () => {
+test('the final missing event checklist Pokémon remains eligible for all users', () => {
   const blockedUserId = '130226338769403904';
   const event = {
     id: 'test-event',
@@ -280,8 +280,8 @@ test('the designated user cannot spawn the final missing event checklist Pokémo
     ctx
   );
 
-  assert.equal(ctx.rollSpawn('land', blockedUserId).id, 1);
-  assert.deepEqual(selectedPools[0], ['caught']);
+  assert.equal(ctx.rollSpawn('land', blockedUserId).id, 2);
+  assert.deepEqual(selectedPools[0], ['caught', 'last']);
   progress = new Set();
   assert.equal(ctx.rollSpawn('land', blockedUserId).id, 2);
   assert.deepEqual(selectedPools[1], ['caught', 'last']);

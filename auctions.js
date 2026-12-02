@@ -2,13 +2,9 @@ const AUCTION_DURATION_MS = 48 * 60 * 60 * 1000;
 const AUCTION_SNIPE_WINDOW_MS = 2 * 60 * 1000;
 const AUCTION_EXTENSION_MS = 2 * 60 * 1000;
 const AUCTION_MAX_EXTENSION_MS = 5 * 60 * 1000;
-const AUCTION_STARTING_BID_SQL = `COALESCE(a.starting_bid, CASE
-  WHEN json_extract(a.pokemon_json, '$.pokemon_id') = 10190 THEN 1000
-  WHEN lower(json_extract(a.pokemon_json, '$.rarity')) = 'gem' THEN 500
-  WHEN json_extract(a.pokemon_json, '$.is_shiny') = 1
-    OR json_extract(a.pokemon_json, '$.is_golden') = 1 THEN 100
-  ELSE 50
-END)`;
+const AUCTION_STARTING_BID = 10;
+const AUCTION_MAX_ACTIVE = 15;
+const AUCTION_STARTING_BID_SQL = String(AUCTION_STARTING_BID);
 const AUCTION_NEXT_BID_SQL = `MAX(${AUCTION_STARTING_BID_SQL}, a.bid_amount + 1)`;
 
 function createAuctions({ db, getUser, incrementUser, addUserItem, saveCatch, rebaseTransferredPokemon, syncNewCatchState }) {
@@ -94,15 +90,10 @@ function createAuctions({ db, getUser, incrementUser, addUserItem, saveCatch, re
     const activeAuctions = db.prepare(`
       SELECT pokemon_json FROM pokemon_auctions WHERE ended_at IS NULL AND is_started = 1
     `).all();
-    const activeIdentities = new Set(activeAuctions.map(({ pokemon_json }) => getIdentity(JSON.parse(pokemon_json))));
     let activeCount = activeAuctions.length;
     const enqueueConfiscated = (mon) => {
-      const identity = getIdentity(mon);
-      const queued = Boolean(options.queued) || activeCount >= 10 || activeIdentities.has(identity);
-      if (!queued) {
-        activeCount++;
-        activeIdentities.add(identity);
-      }
+      const queued = Boolean(options.queued) || activeCount >= AUCTION_MAX_ACTIVE;
+      if (!queued) activeCount++;
       enqueue(mon, userId, now, options.startingBid, queued);
     };
     let count = 0;
@@ -172,66 +163,22 @@ function createAuctions({ db, getUser, incrementUser, addUserItem, saveCatch, re
     ]);
   }
 
-  function removeDuplicateAuctions() {
-    return db.transaction(() => {
-      const active = db.prepare(`
-        SELECT id, pokemon_json, bidder_id, bid_amount
-        FROM pokemon_auctions
-        WHERE ended_at IS NULL AND is_started = 1
-        ORDER BY ends_at, id
-      `).all();
-      const seen = new Set();
-      const remove = db.prepare('DELETE FROM pokemon_auctions WHERE id = ?');
-      const removeBids = db.prepare('DELETE FROM pokemon_auction_bids WHERE auction_id = ?');
-      const removeNotifications = db.prepare('DELETE FROM pokemon_auction_notifications WHERE auction_id = ?');
-      let count = 0;
-      for (const auction of active) {
-        const identity = getIdentity(JSON.parse(auction.pokemon_json));
-        if (!seen.has(identity)) {
-          seen.add(identity);
-          continue;
-        }
-        if (auction.bidder_id) {
-          incrementUser(auction.bidder_id, { patreon_tokens: auction.bid_amount });
-        }
-        removeBids.run(auction.id);
-        removeNotifications.run(auction.id);
-        remove.run(auction.id);
-        count++;
-      }
-      return count;
-    }).immediate();
-  }
-
-  function startQueued(now = Date.now(), limit = 10) {
+  function startQueued(now = Date.now(), limit = AUCTION_MAX_ACTIVE) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('Invalid auction start limit.');
-    const startLimit = Math.min(limit, 10);
+    const startLimit = Math.min(limit, AUCTION_MAX_ACTIVE);
     removeIneligibleAuctions();
-    removeDuplicateAuctions();
     settle(now);
     return db.transaction(() => {
-      const activeIdentities = new Set(db.prepare(`
-        SELECT pokemon_json FROM pokemon_auctions
-        WHERE ended_at IS NULL AND is_started = 1
-      `).all().map(({ pokemon_json }) => getIdentity(JSON.parse(pokemon_json))));
       const activeCount = db.prepare(`
         SELECT COUNT(*) AS count FROM pokemon_auctions
         WHERE ended_at IS NULL AND is_started = 1
       `).get().count;
-      const availableSlots = Math.min(startLimit, Math.max(0, 10 - activeCount));
+      const availableSlots = Math.min(startLimit, Math.max(0, AUCTION_MAX_ACTIVE - activeCount));
       if (availableSlots === 0) return 0;
-      const queued = db.prepare(`
-        SELECT id, pokemon_json FROM pokemon_auctions
-        WHERE ended_at IS NULL AND is_started = 0 ORDER BY id
-      `).all();
-      const selected = [];
-      for (const auction of queued) {
-        const identity = getIdentity(JSON.parse(auction.pokemon_json));
-        if (activeIdentities.has(identity)) continue;
-        activeIdentities.add(identity);
-        selected.push(auction.id);
-        if (selected.length >= availableSlots) break;
-      }
+      const selected = db.prepare(`
+        SELECT id FROM pokemon_auctions
+        WHERE ended_at IS NULL AND is_started = 0 ORDER BY RANDOM() LIMIT ?
+      `).all(availableSlots).map(({ id }) => id);
       const start = db.prepare(`
         UPDATE pokemon_auctions SET starts_at = ?, ends_at = ?, is_started = 1
         WHERE id = ? AND ended_at IS NULL AND is_started = 0
@@ -396,7 +343,8 @@ function createAuctions({ db, getUser, incrementUser, addUserItem, saveCatch, re
     `).all(limit).map((row) => ({ ...row, pokemon: JSON.parse(row.pokemon_json) }));
   }
 
-  function queued(limit = 10) {
+  function queued(limit = 10, offset = 0) {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new TypeError('Invalid auction queue offset.');
     if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('Invalid auction queue limit.');
     const count = db.prepare(`
       SELECT COUNT(*) AS count FROM pokemon_auctions
@@ -407,8 +355,8 @@ function createAuctions({ db, getUser, incrementUser, addUserItem, saveCatch, re
       FROM pokemon_auctions a
       WHERE a.ended_at IS NULL AND a.is_started = 0
       ORDER BY a.id
-      LIMIT ?
-    `).all(limit).map((row) => ({ ...row, pokemon: JSON.parse(row.pokemon_json) }));
+      LIMIT ? OFFSET ?
+    `).all(limit, offset).map((row) => ({ ...row, pokemon: JSON.parse(row.pokemon_json) }));
     return { rows, count };
   }
 

@@ -66,7 +66,7 @@ Bot admins can use `.admin server info <server ID>` to receive a paginated membe
 
 `.admin clear messages` deletes up to 100 of the bot's own messages in the channel where it is used. It scans channel history and requires Read Message History access.
 
-`.admin bot ban <server ID>` adds a server to the persistent bot denylist and leaves it if currently present. Discord does not provide a way for a bot to prevent an invite before joining, so the bot automatically leaves if it is invited to a denylisted server again.
+Existing bot server bans are cleared once on startup; previously removed servers must invite the bot again. `.admin bot ban <server ID>` can still add a new server to the persistent denylist and leave it if currently present. Discord does not provide a way for a bot to prevent an invite before joining, so the bot automatically leaves if it is invited to a newly denylisted server again.
 
 Server member lists, transcript exports, message searches, and user-message exports are serialized. Export requests wait for a brief idle period and are spaced at least 1.5 seconds apart to reduce contention with normal bot commands; a concurrent server data export is declined.
 
