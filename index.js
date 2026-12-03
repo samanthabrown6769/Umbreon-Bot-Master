@@ -5481,9 +5481,14 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
         : savedState
           ? Math.max(0, savedState.hp)
           : pokemon.max_hp;
-    const sprite = getPokemonSpriteEmoji(pokemon) || pokemon.name;
-    const itemEmoji = pokemon.held_item ? ` ${getItemEmoji(pokemon.held_item)}` : '';
-    const label = `${sprite} ${hp}/${pokemon.max_hp}${itemEmoji}`;
+    const sprite = getPokemonSpriteEmoji(pokemon);
+    const itemEmoji = pokemon.held_item ? getItemEmoji(pokemon.held_item) : '';
+    const showPokemonName = !sprite || (pokemon.held_item && !itemEmoji);
+    const pokemonLabel = showPokemonName
+      ? `${sprite ? `${sprite} ` : ''}${pokemon.name}`
+      : sprite;
+    const itemLabel = pokemon.held_item ? itemEmoji || pokemon.held_item : '';
+    const label = `${pokemonLabel} ${hp}/${pokemon.max_hp}${itemLabel ? ` ${itemLabel}` : ''}`;
     if (fainted) return `💫 ~~${label}~~`;
     return isActive ? `🟩 **${label}** ⚔️` : `🟩 ${label}`;
   }).join('  ·  ');

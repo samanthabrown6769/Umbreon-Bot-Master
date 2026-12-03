@@ -6865,17 +6865,20 @@ test('World Boss panel compacts team entries to sprite, HP, and held-item emoji'
     WORLD_BOSS_POOL: [{ name: 'Raid Boss', rarity: 'Legendary' }],
     db: { prepare: (query) => ({ get: () => query.includes('COUNT(*)') ? { count: 1 } : { damage: 250 } }) },
     battleFx: battle,
-    getPokemonSpriteEmoji: () => '<:raider:1>',
-    getItemEmoji: () => '<:leftovers:2>',
+    getPokemonSpriteEmoji: (pokemon) => /Missing Sprite|Missing Both/.test(pokemon.name) ? '' : '<:raider:1>',
+    getItemEmoji: (item) => item === 'Missing Item' ? '' : '<:leftovers:2>',
     getRarityEmojis: () => '⭐',
   });
   vm.runInContext(`const worldBossDefenceDrops = new Map();\n${source}`, ctx);
   const pokemon = { id: 1, name: 'Raider Name', max_hp: 100, held_item: 'Leftovers' };
+  const missingSprite = { ...pokemon, id: 2, name: 'Missing Sprite' };
+  const missingItemEmoji = { ...pokemon, id: 3, name: 'Missing Item Emoji', held_item: 'Missing Item' };
+  const missingBoth = { ...pokemon, id: 4, name: 'Missing Both', held_item: 'Missing Item' };
   const embed = ctx.createWorldBossPanelEmbed(
     { id: 42, name: 'Raid Boss', current_hp: 900, max_hp: 1000 },
     {
       state: { pokemon, hp: 80, teamStates: new Map() },
-      team: [pokemon, { ...pokemon, id: 2 }],
+      team: [pokemon, missingSprite, missingItemEmoji, missingBoth],
       faintedIds: new Set(),
       user: { id: 'user', username: 'Trainer' },
     }
@@ -6885,6 +6888,10 @@ test('World Boss panel compacts team entries to sprite, HP, and held-item emoji'
   assert.equal((description.match(/<:leftovers:2>/g) || []).length, 2);
   assert.match(description, /80\/100/);
   assert.doesNotMatch(description, /Raider Name|Leftovers/);
+  assert.match(description, /Missing Sprite/);
+  assert.match(description, /Missing Item Emoji/);
+  assert.match(description, /Missing Both/);
+  assert.match(description, /Missing Item/);
   assert.match(description, /  ·  /);
 });
 
