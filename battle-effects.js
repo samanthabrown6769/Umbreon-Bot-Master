@@ -742,7 +742,8 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
   }
   L(`${m.name} used **${move.name}**.`);
   const targetsWorldBoss = foeTarget || eff.perish || (eff.curse && m.types.includes('ghost'));
-  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss) {
+  const lowersBossStats = Object.values(eff.drop || {}).some((delta) => delta < 0);
+  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && !lowersBossStats && eff.flag !== 'octolock') {
     L(`It doesn't affect ${t.name}...`);
     return;
   }
@@ -752,7 +753,8 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     if (key === 'octolock' && t.types.includes('ghost')) { L(`It doesn't affect ${t.name}...`); return; }
     if (eff.powder && t.types.includes('grass')) { L(`It doesn't affect ${t.name}...`); return; }
     if (eff.groundImmune && t.types.includes('ground')) { L(`It doesn't affect ${t.name}...`); return; }
-    if (!eff.sure && !f.sureHit && move.accuracy && move.accuracy < 101) {
+    if (!eff.sure && !f.sureHit && !(key === 'toxic' && m.types.includes('poison'))
+        && move.accuracy && move.accuracy < 101) {
       const chance = move.accuracy * moveAccuracyMultiplier(m, t, move, ctx.field);
       if (Math.random() * 100 >= chance) { L('But it missed!'); return; }
     }

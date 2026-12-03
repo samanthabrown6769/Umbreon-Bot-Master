@@ -4377,7 +4377,43 @@ test('Corrosion bypasses poison-type immunities but not other protections', () =
   } finally { Math.random = originalRandom; }
 });
 
-test('World Bosses are immune to status moves, but other enemies are not', () => {
+test('Toxic used by a Poison type cannot miss, but still respects protections', () => {
+  const ctx = battleContext();
+  ctx.enemy.types = ['normal'];
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const toxic = { name: 'Toxic', type: 'poison', power: 0, category: 'status', accuracy: 90 };
+  const logs = [];
+  const use = (move = toxic) => battle.performMove(ctx, player, enemy, move, (text) => logs.push(text));
+  const originalRandom = Math.random;
+  Math.random = () => 0.95;
+  try {
+    use();
+    assert.equal(battle.fx(ctx.enemy).status, null);
+    assert.match(logs.at(-1), /missed/);
+
+    ctx.player.types = ['grass', 'poison'];
+    battle.fx(ctx.player).stages.acc = -6;
+    battle.fx(ctx.enemy).stages.eva = 6;
+    use();
+    assert.equal(battle.fx(ctx.enemy).status, 'tox');
+    battle.cureStatus(ctx.enemy);
+
+    ctx.enemy.types = ['steel'];
+    use();
+    assert.equal(battle.fx(ctx.enemy).status, null);
+    ctx.enemy.types = ['normal'];
+    battle.fx(ctx.enemy).protect = 'protect';
+    use();
+    assert.equal(battle.fx(ctx.enemy).status, null);
+    battle.fx(ctx.enemy).protect = false;
+    use({ ...toxic, name: 'Poison Powder', accuracy: 75 });
+    assert.equal(battle.fx(ctx.enemy).status, null);
+    assert.match(logs.at(-1), /missed/);
+  } finally { Math.random = originalRandom; }
+});
+
+test('World Bosses reject status effects but allow stat-decreasing status moves', () => {
   const ctx = battleContext();
   const player = { mon: ctx.player, side: 'player' };
   const enemy = { mon: ctx.enemy, side: 'enemy' };
@@ -4385,7 +4421,7 @@ test('World Bosses are immune to status moves, but other enemies are not', () =>
   Math.random = () => 0.5;
   try {
     ctx.worldBoss = true;
-    for (const name of ['Toxic', 'Thunder Wave', 'Leech Seed', 'Confuse Ray', 'Growl', 'Taunt', 'Perish Song']) {
+    for (const name of ['Toxic', 'Thunder Wave', 'Leech Seed', 'Confuse Ray', 'Taunt', 'Perish Song']) {
       battle.performMove(ctx, player, enemy, { name, power: 0, category: 'status', accuracy: 100 }, () => {});
     }
     assert.equal(battle.fx(ctx.enemy).status, null);
@@ -4394,6 +4430,10 @@ test('World Bosses are immune to status moves, but other enemies are not', () =>
     assert.equal(battle.fx(ctx.enemy).stages.atk, 0);
     assert.equal(battle.fx(ctx.enemy).taunt, undefined);
     assert.equal(battle.fx(ctx.enemy).perish, undefined);
+
+    battle.performMove(ctx, player, enemy,
+      { name: 'Growl', power: 0, category: 'status', accuracy: 100 }, () => {});
+    assert.equal(battle.fx(ctx.enemy).stages.atk, -1);
 
     ctx.player.types = ['ghost'];
     battle.performMove(ctx, player, enemy, { name: 'Curse', power: 0, category: 'status', accuracy: 100 }, () => {});
@@ -4621,6 +4661,87 @@ test('Octolock traps its target and ends with its source while respecting stat-d
     ctx.enemy.types = ['ghost'];
     use();
     assert.equal(battle.fx(ctx.enemy).octolock, null);
+  } finally { Math.random = originalRandom; }
+});
+
+test('World Boss Memento persists both attack drops after its user faints', () => {
+  const math = Object.create(Math);
+  math.random = () => 0.1;
+  const boss = { id: 42, name: 'Boss' };
+  const move = { name: 'Tackle', type: 'normal', power: 40, category: 'physical', accuracy: 100 };
+  const ctx = vm.createContext({
+    Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }],
+    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER: 1,
+    db: { prepare: () => ({ get: () => ({ types: '["normal"]', species_id: 1 }) }) },
+    createBattleField: battle.createField, combatStats: () => ({ atk: 100, def: 50, spd: 50 }),
+    makeBattleCtx: (field, log, player, enemy) => ({ ...battleContext(), worldBoss: true, player, enemy, field, log }),
+    chooseEnemyMove: () => move, typeEffectiveness: () => 1,
+    calculateMoveDamage: (_move, atk, def) => Math.floor(100 * atk / def),
+    getActiveWorldBoss: () => null,
+  });
+  vm.runInContext(extract(indexSource, 'function getWorldBossBattle(', '\nconst WORLD_BOSS_PROGRESS_INTERVAL_MS'), ctx);
+  const teamStates = new Map();
+  const first = { pokemon: { ...mon('First', ['normal']), id: 1 }, hp: 100, types: ['normal'], moves: [], teamStates };
+  const bs = ctx.getWorldBossBattle(first, boss);
+  const fight = ctx.worldBossCtx(bs, []);
+  battle.performMove(fight, { mon: bs.mon, side: 'player' }, { mon: bs.boss, side: 'enemy' },
+    { name: 'Memento', power: 0, category: 'status', accuracy: 100 }, () => {});
+  assert.equal(bs.mon.hp, 0);
+  assert.equal(battle.fx(bs.boss).stages.atk, -2);
+  assert.equal(battle.fx(bs.boss).stages.spa, -2);
+
+  const second = { pokemon: { ...mon('Second', ['normal']), id: 2, max_hp: 1000 }, hp: 1000, types: ['normal'], moves: [], teamStates };
+  const nextBattle = ctx.getWorldBossBattle(second, boss);
+  assert.equal(battle.fx(nextBattle.boss).stages.atk, -2);
+  assert.equal(battle.fx(nextBattle.boss).stages.spa, -2);
+  nextBattle.boss.moves = [move];
+  ctx.runWorldBossCounterattack(nextBattle, second, boss, { defeated: false, battleLog: [] }, 'user', boss);
+  assert.equal(second.hp, 900);
+});
+
+test('Octolock lowers World Boss defenses each turn until its source switches out', () => {
+  const ctx = battleContext();
+  ctx.worldBoss = true;
+  ctx.enemy.types = ['normal'];
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const move = { name: 'Octolock', power: 0, category: 'status', accuracy: 100 };
+  const attack = { name: 'Tackle', type: 'normal', power: 40, category: 'physical' };
+  const math = Object.create(Math);
+  math.random = () => 0.5;
+  const raid = vm.createContext({
+    Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss' }],
+    WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, EMOJIS: {},
+    db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
+    getWorldBossTeamMoves: (team) => team.map((pokemon) => ({ pokemon, teamIndex: 0, types: ['normal'], moves: [attack] })),
+    getHeldItemMoveType: (_name, type) => type, isPlateItem: () => false,
+    getHeldItemDamageMultiplier: () => 1, typeEffectiveness: () => 1,
+    CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(),
+    applyWorldBossDamage: (_userId, _bossId, damage) => ({ damage, defeated: false, boss: { name: 'Boss' } }),
+    bs: { mon: ctx.player, boss: ctx.enemy, field: ctx.field }, chosenMove: attack,
+  });
+  vm.runInContext(extract(indexSource, 'function getWorldBossBattle(', '\nconst WORLD_BOSS_PROGRESS_INTERVAL_MS'), raid);
+  const damageMultiplier = extract(indexSource, '        const attackFx = battleFx.fx(bs.mon);',
+    '\n        if (chosenMove) { attackFx.protectStreak');
+  const dealDamage = () => {
+    const multiplier = vm.runInContext(`(() => { ${damageMultiplier}\n return damageMult; })()`, raid);
+    return raid.runWorldBossMove('user', [ctx.player], { id: 42, name: 'Boss' }, 0, 0, multiplier).damage;
+  };
+  const originalRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    const initialDamage = dealDamage();
+    battle.performMove(ctx, player, enemy, move, () => {});
+    assert.equal(battle.isOctolocked(ctx.enemy, ctx.player), true);
+    battle.endOfTurn(ctx);
+    battle.endOfTurn(ctx);
+    assert.equal(battle.fx(ctx.enemy).stages.def, -2);
+    assert.equal(battle.fx(ctx.enemy).stages.spdef, -2);
+    assert.equal(dealDamage(), initialDamage * 2);
+    battle.onSwitchOut(ctx, ctx.player, 'player');
+    battle.endOfTurn(ctx);
+    assert.equal(battle.fx(ctx.enemy).stages.def, -2);
+    assert.equal(battle.fx(ctx.enemy).stages.spdef, -2);
   } finally { Math.random = originalRandom; }
 });
 
