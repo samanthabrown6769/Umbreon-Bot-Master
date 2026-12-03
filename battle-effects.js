@@ -743,7 +743,8 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
   L(`${m.name} used **${move.name}**.`);
   const targetsWorldBoss = foeTarget || eff.perish || (eff.curse && m.types.includes('ghost'));
   const lowersBossStats = Object.values(eff.drop || {}).some((delta) => delta < 0);
-  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && !lowersBossStats && eff.flag !== 'octolock') {
+  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && !lowersBossStats
+      && eff.flag !== 'octolock' && eff.flag !== 'miracleEye') {
     L(`It doesn't affect ${t.name}...`);
     return;
   }

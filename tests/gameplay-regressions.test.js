@@ -4435,6 +4435,13 @@ test('World Bosses reject status effects but allow stat-decreasing status moves'
       { name: 'Growl', power: 0, category: 'status', accuracy: 100 }, () => {});
     assert.equal(battle.fx(ctx.enemy).stages.atk, -1);
 
+    ctx.enemy.types = ['dark', 'poison'];
+    battle.performMove(ctx, player, enemy,
+      { name: 'Miracle Eye', type: 'psychic', power: 0, category: 'status', accuracy: 100 }, () => {});
+    assert.equal(battle.fx(ctx.enemy).miracleEye, true);
+    assert.deepEqual(battle.miracleEyeTypes('psychic', ctx.enemy.types, ctx.enemy), ['poison']);
+    ctx.enemy.types = ['normal'];
+
     ctx.player.types = ['ghost'];
     battle.performMove(ctx, player, enemy, { name: 'Curse', power: 0, category: 'status', accuracy: 100 }, () => {});
     assert.equal(battle.fx(ctx.enemy).cursed, undefined);
