@@ -5470,6 +5470,7 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
   const template = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
   const players = db.prepare('SELECT COUNT(*) AS count FROM boss_damage').get().count;
   const userDamage = db.prepare('SELECT damage FROM boss_damage WHERE user_id = ?').get(user.id)?.damage ?? 0;
+  const showBossImage = getUser(user.id).world_boss_show_image !== 0;
   const teamLines = team.map((pokemon) => {
     const isActive = state?.pokemon.id === pokemon.id;
     const savedState = state?.teamStates?.get(pokemon.id);
@@ -5481,17 +5482,10 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
         : savedState
           ? Math.max(0, savedState.hp)
           : pokemon.max_hp;
-    const sprite = getPokemonSpriteEmoji(pokemon);
-    const itemEmoji = pokemon.held_item ? getItemEmoji(pokemon.held_item) : '';
-    const showPokemonName = !sprite || (pokemon.held_item && !itemEmoji);
-    const pokemonLabel = showPokemonName
-      ? `${sprite ? `${sprite} ` : ''}${pokemon.name}`
-      : sprite;
-    const itemLabel = pokemon.held_item ? itemEmoji || pokemon.held_item : '';
-    const label = `${pokemonLabel} ${hp}/${pokemon.max_hp}${itemLabel ? ` ${itemLabel}` : ''}`;
-    if (fainted) return `💫 ~~${label}~~`;
+    const label = `${getPokemonSpriteEmoji(pokemon)} ${pokemon.name} ${hp} / ${pokemon.max_hp}`.trim();
+    if (fainted) return `💫 ~~${label}~~ **FNT**`;
     return isActive ? `🟩 **${label}** ⚔️` : `🟩 ${label}`;
-  }).join('  ·  ');
+  }).join('\n');
   const battleState = state?.battle;
   const playerSummary = battleState?.mon ? battleFx.summarize(battleState.mon) : '';
   const bossBattleSummary = battleState?.boss ? battleFx.summarize(battleState.boss) : '';
@@ -5508,13 +5502,16 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
     : '';
   const embed = new EmbedBuilder()
     .setColor(0xf47fb4)
-    .setAuthor({ name: `${boss.name} Challenge`, iconURL: boss.image_url || undefined })
+    .setAuthor({
+      name: `${boss.name} Challenge`,
+      iconURL: showBossImage ? boss.image_url || undefined : undefined,
+    })
     .setDescription(
       `⚔️ ${getRarityEmojis(template?.rarity || 'Legendary', boss.name)} ` +
       `${boss.name}: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} HP\n\n` +
       (log.length ? `${log.join('\n')}\n\n` : '') +
       stageLines +
-      `⚔️ **Team**\n${teamLines}\n\n` +
+      `⚔️ **${user.username}'s Team**\n${teamLines}\n\n` +
       (state && state.hp > 0
         ? 'Choose a move or switch Pokémon. The boss counterattacks after each move.'
         : 'Choose a Pokémon to continue.')
@@ -5523,8 +5520,14 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
       text: `Players in battle: ${players} • Your total DMG dealt: ${userDamage.toLocaleString()}\n` +
         `${boss.name} health: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} HP`,
     });
-  if (boss.image_url) embed.setImage(boss.image_url).setThumbnail(template?.icon || boss.image_url);
+  if (showBossImage && boss.image_url) embed.setImage(boss.image_url).setThumbnail(template?.icon || boss.image_url);
   return embed;
+}
+
+function toggleWorldBossImage(userId) {
+  const showImage = !Boolean(getUser(userId).world_boss_show_image);
+  updateUser(userId, { world_boss_show_image: showImage ? 1 : 0 });
+  return showImage;
 }
 
 function isWorldBossTeamFainted(team, faintedIds, teamStates = new Map()) {
@@ -5726,11 +5729,17 @@ function refreshWorldBossMoves(playerState, playerTeam) {
   return true;
 }
 
+function getWorldBossPokemonButtonEmoji(pokemon) {
+  return getPokemonSpriteEmoji(pokemon)
+    || (pokemon.held_item ? getItemEmoji(pokemon.held_item) : '')
+    || '❔';
+}
+
 function createWorldBossSelectRows(bossId, team) {
   return [new ActionRowBuilder().addComponents(
     ...team.map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
-      .setLabel(pokemon.name.slice(0, 80))
+      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
       .setStyle(ButtonStyle.Primary))
   )];
 }
@@ -5747,9 +5756,9 @@ function createWorldBossPlayerSelectRows(bossId, team, faintedIds = new Set(), t
       );
     })
     .map((pokemon) => new ButtonBuilder()
-    .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
-    .setLabel(pokemon.name.slice(0, 80))
-    .setStyle(ButtonStyle.Primary));
+      .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
+      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
+      .setStyle(ButtonStyle.Primary));
   if (!buttons.length) {
     buttons.push(new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:0`)
@@ -5765,7 +5774,7 @@ function createWorldBossSwitchRows(bossId, team, activePokemonId, faintedIds = n
     .filter((pokemon) => pokemon.id !== activePokemonId && !faintedIds.has(pokemon.id))
     .map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
-      .setLabel(`Switch to ${pokemon.name}`.slice(0, 80))
+      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
       .setStyle(ButtonStyle.Secondary));
   return switches.length ? [new ActionRowBuilder().addComponents(switches)] : [];
 }
@@ -30155,6 +30164,10 @@ async function handleMessageCreate(message) {
     }
 
     if (command === 'profile' || command === 'pr' || command === 'pro') {
+      if (args.length === 3 && args.join(' ').toLowerCase() === 'toggle worldboss image') {
+        const showImage = toggleWorldBossImage(userId);
+        return message.reply(`World Boss images are now **${showImage ? 'shown' : 'hidden'}** on your battle profile.`);
+      }
       if (args.length === 3 && args.slice(0, 3).join(' ').toLowerCase() === 'change ball order') {
         const ballLabel = (key) => `${BALL_CONFIG[key].emoji} ${BALL_CONFIG[key].name}`;
         let picked = [];
@@ -30234,7 +30247,7 @@ async function handleMessageCreate(message) {
       }
       const resolved = await resolveCommandUser(message, args);
       if (resolved.error === 'usage') {
-        return message.reply(`Usage: \`${PREFIX}profile [@user|user ID]\`.`);
+        return message.reply(`Usage: \`${PREFIX}profile [@user|user ID]\` or \`${PREFIX}profile toggle worldboss image\`.`);
       }
       if (resolved.error === 'not_found') return message.reply('User not found.');
       const profileTarget = resolved.user;

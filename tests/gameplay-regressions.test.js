@@ -6858,41 +6858,88 @@ test('World Boss team types respect Ghost Arceus and held plates', () => {
   assert.equal(ctx.getBattleTypes({ held_item: 'Spooky Plate' }, { species_id: 493, types: '["normal"]' })[0], 'ghost');
 });
 
-test('World Boss panel compacts team entries to sprite, HP, and held-item emoji', () => {
+test('World Boss Pokémon buttons use sprite or held-item emojis without names', () => {
+  const source = extract(
+    indexSource,
+    'function getWorldBossPokemonButtonEmoji(',
+    '\nfunction createWorldBossPlayerMoveRows('
+  );
+  const ctx = vm.createContext({
+    ActionRowBuilder, ButtonBuilder, ButtonStyle,
+    getPokemonSpriteEmoji: (pokemon) => pokemon.noSprite ? '' : '<:pokemon:100>',
+    getItemEmoji: (name) => (name === 'Known Item' ? '<:item:200>' : ''),
+    isWorldBossTeamFainted: () => false,
+  });
+  vm.runInContext(source, ctx);
+  const team = [
+    { id: 1, team_slot: 1, name: 'Sprite Mon' },
+    { id: 2, team_slot: 2, name: 'Item Mon', noSprite: true, held_item: 'Known Item' },
+    { id: 3, team_slot: 3, name: 'Unknown Mon', noSprite: true },
+  ];
+  const getButtons = (rows) => rows.flatMap((row) => row.toJSON().components);
+  const selectButtons = getButtons(ctx.createWorldBossSelectRows(42, team));
+  assert.equal(selectButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
+  assert.ok(selectButtons.every((button) => button.label === undefined));
+
+  const playerButtons = getButtons(ctx.createWorldBossPlayerSelectRows(42, team));
+  assert.equal(playerButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
+  const switchButtons = getButtons(ctx.createWorldBossSwitchRows(42, team, 1));
+  assert.equal(switchButtons.map((button) => button.emoji.name).join(','), 'item,❔');
+  assert.ok(switchButtons.every((button) => button.label === undefined));
+});
+
+test('World Boss panel keeps Pokémon names and sprites and respects image preference', () => {
   const source = extract(indexSource, 'function createWorldBossPanelEmbed(', '\nfunction isWorldBossTeamFainted(');
+  let showBossImage = 1;
   const ctx = vm.createContext({
     EmbedBuilder,
     WORLD_BOSS_POOL: [{ name: 'Raid Boss', rarity: 'Legendary' }],
     db: { prepare: (query) => ({ get: () => query.includes('COUNT(*)') ? { count: 1 } : { damage: 250 } }) },
     battleFx: battle,
-    getPokemonSpriteEmoji: (pokemon) => /Missing Sprite|Missing Both/.test(pokemon.name) ? '' : '<:raider:1>',
-    getItemEmoji: (item) => item === 'Missing Item' ? '' : '<:leftovers:2>',
+    getUser: () => ({ world_boss_show_image: showBossImage }),
+    getPokemonSpriteEmoji: () => '<:raider:1>',
     getRarityEmojis: () => '⭐',
   });
   vm.runInContext(`const worldBossDefenceDrops = new Map();\n${source}`, ctx);
   const pokemon = { id: 1, name: 'Raider Name', max_hp: 100, held_item: 'Leftovers' };
-  const missingSprite = { ...pokemon, id: 2, name: 'Missing Sprite' };
-  const missingItemEmoji = { ...pokemon, id: 3, name: 'Missing Item Emoji', held_item: 'Missing Item' };
-  const missingBoth = { ...pokemon, id: 4, name: 'Missing Both', held_item: 'Missing Item' };
-  const embed = ctx.createWorldBossPanelEmbed(
-    { id: 42, name: 'Raid Boss', current_hp: 900, max_hp: 1000 },
-    {
-      state: { pokemon, hp: 80, teamStates: new Map() },
-      team: [pokemon, missingSprite, missingItemEmoji, missingBoth],
-      faintedIds: new Set(),
-      user: { id: 'user', username: 'Trainer' },
-    }
-  );
-  const description = embed.toJSON().description;
-  assert.equal((description.match(/<:raider:1>/g) || []).length, 2);
-  assert.equal((description.match(/<:leftovers:2>/g) || []).length, 2);
-  assert.match(description, /80\/100/);
-  assert.doesNotMatch(description, /Raider Name|Leftovers/);
-  assert.match(description, /Missing Sprite/);
-  assert.match(description, /Missing Item Emoji/);
-  assert.match(description, /Missing Both/);
-  assert.match(description, /Missing Item/);
-  assert.match(description, /  ·  /);
+  const boss = {
+    id: 42, name: 'Raid Boss', current_hp: 900, max_hp: 1000,
+    image_url: 'https://example.com/world-boss.png',
+  };
+  const details = {
+    state: { pokemon, hp: 80, teamStates: new Map() },
+    team: [pokemon],
+    faintedIds: new Set(),
+    user: { id: 'user', username: 'Trainer' },
+  };
+  const shown = ctx.createWorldBossPanelEmbed(boss, details).toJSON();
+  assert.match(shown.description, /<:raider:1> Raider Name 80 \/ 100/);
+  assert.equal(shown.image.url, boss.image_url);
+  assert.equal(shown.thumbnail.url, boss.image_url);
+
+  showBossImage = 0;
+  const hidden = ctx.createWorldBossPanelEmbed(boss, details).toJSON();
+  assert.equal(hidden.image, undefined);
+  assert.equal(hidden.thumbnail, undefined);
+  assert.equal(hidden.author.icon_url, undefined);
+});
+
+test('World Boss image profile preference toggles and persists', () => {
+  const source = extract(indexSource, 'function toggleWorldBossImage(', '\nfunction getWorldBossPokemonButtonEmoji(');
+  const preference = { show: 1, userId: null };
+  const ctx = vm.createContext({
+    getUser: () => ({ world_boss_show_image: preference.show }),
+    updateUser: (userId, updates) => {
+      preference.userId = userId;
+      preference.show = updates.world_boss_show_image;
+    },
+  });
+  vm.runInContext(source, ctx);
+  assert.equal(ctx.toggleWorldBossImage('trainer-1'), false);
+  assert.equal(preference.userId, 'trainer-1');
+  assert.equal(preference.show, 0);
+  assert.equal(ctx.toggleWorldBossImage('trainer-1'), true);
+  assert.equal(preference.show, 1);
 });
 
 test('forfeit confirmation and cancellation preserve the other World Boss controls', async () => {

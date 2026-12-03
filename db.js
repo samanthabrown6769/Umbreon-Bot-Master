@@ -864,6 +864,7 @@ const userDefinitions = {
   trainer_icon: "TEXT NOT NULL DEFAULT 'Trainer May'",
   faction: "TEXT NOT NULL DEFAULT 'Recruit'",
   clan: "TEXT NOT NULL DEFAULT 'None'",
+  world_boss_show_image: 'INTEGER NOT NULL DEFAULT 1',
   wild_encounters: 'INTEGER NOT NULL DEFAULT 0',
   pkc_earned: 'INTEGER NOT NULL DEFAULT 0',
   used_pokeballs: 'INTEGER NOT NULL DEFAULT 0',
