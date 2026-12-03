@@ -306,6 +306,7 @@ function inflictStatus(ctx, mon, side, status, L, { quiet = false, sourceSide = 
   const f = fx(mon);
   const fail = (text) => { if (!quiet) L(text); return false; };
   if (f.status) return fail(`${mon.name} is already ${f.status === 'slp' ? 'asleep' : 'afflicted'}!`);
+  if (ctx.worldBoss && side === 'enemy' && status === 'tox') return fail(`It doesn't affect ${mon.name}...`);
   if (f.sub > 0 && sourceSide && sourceSide !== side) return fail('But it failed!');
   if (ctx.field.sides[side].safeguard > 0 && sourceSide && sourceSide !== side) return fail(`${mon.name} is protected by Safeguard!`);
   const sourceMon = sourceSide ? (sourceSide === 'player' ? ctx.player : ctx.enemy) : null;

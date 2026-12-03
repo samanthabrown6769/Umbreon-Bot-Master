@@ -4377,6 +4377,24 @@ test('Corrosion bypasses poison-type immunities but not other protections', () =
   } finally { Math.random = originalRandom; }
 });
 
+test('World Bosses are immune to Toxic, but other enemies are not', () => {
+  const ctx = battleContext();
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const toxic = { name: 'Toxic', type: 'poison', power: 0, category: 'status', accuracy: 100 };
+  const originalRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    ctx.worldBoss = true;
+    battle.performMove(ctx, player, enemy, toxic, () => {});
+    assert.equal(battle.fx(ctx.enemy).status, null);
+
+    ctx.worldBoss = false;
+    battle.performMove(ctx, player, enemy, toxic, () => {});
+    assert.equal(battle.fx(ctx.enemy).status, 'tox');
+  } finally { Math.random = originalRandom; }
+});
+
 test('Focus Energy stacks critical stages, respects abilities, and passes or clears on switching', () => {
   const ctx = battleContext();
   const player = { mon: ctx.player, side: 'player' };
