@@ -158,7 +158,7 @@ test('Shadow Mewtwo and Pink Rhyhorn retain their requested Dex numbers, stats a
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Pink Rhyhorn' }), '<:8301:1577665983617835108>');
 });
 
-test('ordinary Legendary encounters can select Shadow Mewtwo', () => {
+test('ordinary Legendary encounters never select Shadow Mewtwo', () => {
   const db = new Database(':memory:');
   try {
     db.exec(`CREATE TABLE pokemon_forms (
@@ -181,7 +181,7 @@ test('ordinary Legendary encounters can select Shadow Mewtwo', () => {
       pickWeighted: (candidates) => candidates[0],
     });
     vm.runInContext(source.slice(start, end), ctx);
-    assert.equal(ctx.getRandomLegendaryFromGenerations(['generation-i']).slug, 'shadow-mewtwo');
+    assert.throws(() => ctx.getRandomLegendaryFromGenerations(['generation-i']), /No ordinary Legendary/);
   } finally {
     db.close();
   }

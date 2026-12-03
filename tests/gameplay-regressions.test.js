@@ -5771,11 +5771,10 @@ test('wild and fishing rolls ignore saved pity guarantees', () => {
   assert.deepEqual(consumed, [2]);
 });
 
-test('Pink Rhyhorn can spawn normally without creating an unsupported shiny variant', () => {
+test('natural spawns exclude Shadow Mewtwo and Pink Rhyhorn unless an event checklist adds them', () => {
   const math = Object.create(Math);
-  let shinyRoll = false;
-  math.random = () => shinyRoll ? 0 : 0.9;
-  let calls = [];
+  math.random = () => 0.9;
+  const calls = [];
   const ctx = vm.createContext({
     Math: math, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isPokemonVariantRemoved: () => false, isEventOpen: () => false, halloweenEvent: {},
@@ -5787,12 +5786,7 @@ test('Pink Rhyhorn can spawn normally without creating an unsupported shiny vari
     getEncounterRarityRate: () => 1, getPatreonPerks: () => ({ shinyRatePct: 0 }),
     getRandomPokemon: (...args) => {
       calls.push(args);
-      const pink = calls.length === 1;
-      return {
-        id: pink ? 20117 : 111, speciesId: 111, speciesName: 'Rhyhorn',
-        slug: pink ? 'pink-rhyhorn' : 'rhyhorn', name: pink ? 'Pink Rhyhorn' : 'Rhyhorn',
-        rarity: 'Super Rare', types: [],
-      };
+      return { id: 111, speciesId: 111, speciesName: 'Rhyhorn', slug: 'rhyhorn', name: 'Rhyhorn', rarity: 'Super Rare', types: [] };
     },
     getChanceFromFlooredOdds: (chance) => chance,
     getEventPokemonKey: () => null, isEventShinyTarget: () => false,
@@ -5804,15 +5798,8 @@ test('Pink Rhyhorn can spawn normally without creating an unsupported shiny vari
     EVENT_TICKET_SHINY_RATES: { standard: { event: 0 }, patreon: { event: 0 } },
   });
   vm.runInContext(extract(indexSource, 'function rollSpawn(', '\nfunction isEventChecklistSpawn('), ctx);
-  assert.equal(ctx.rollSpawn('land', 'trainer').slug, 'pink-rhyhorn');
-  assert.deepEqual(Array.from(calls[0][4]), [20021, 20117]);
-
-  calls = [];
-  shinyRoll = true;
-  const result = ctx.rollSpawn('land', 'trainer');
-  assert.equal(result.slug, 'rhyhorn');
-  assert.equal(result.isShiny, true);
-  assert.equal(calls.length, 2);
+  ctx.rollSpawn('land', 'trainer');
+  assert.equal(calls[0][4].length, 0);
 });
 
 test('fishing and CatchBot apply the Legendary base rate and CatchBot modifier', () => {
@@ -6045,15 +6032,15 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     rolls = [0, selectionRoll];
     return ctx.rollSpawn('water', 'user', rod, options);
   };
-  rolls = [1 / 300 - 1e-10, 0];
+  rolls = [1 / 600 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).id, 1);
   rolls = [1 / 300 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, true);
   rolls = [1 / 300, 0.5, 1];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, undefined);
-  rolls = [ctx.getEventSpawnChance(5) - 1e-10, 0];
+  rolls = [ctx.getEventSpawnChance(5) / 2 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 1);
-  rolls = [ctx.getEventSpawnChance(5), 0.5, 0.1, 0.001];
+  rolls = [ctx.getEventSpawnChance(5) / 2, 0.5, 0.1, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 4);
   assert.equal(fishEvent(0.52).id, 2);
   assert.deepEqual(selectedWeights, [1 / 0.95, 1]);
@@ -6082,7 +6069,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     assert.equal(tierPerks.eventShinyPct, eventPct, `${tier} event perk`);
     assert.equal(tierPerks.shinyRatePct, ordinaryPct, `${tier} ordinary shiny perk`);
     assert.equal(tierPerks.shinyCharms, charm, `${tier} shiny charms`);
-    const eventChance = ctx.getEventSpawnChance(0, eventPct);
+    const eventChance = ctx.getEventSpawnChance(0, eventPct) / 2;
     rolls = [eventChance - 1e-12, 0];
     assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, true, `${tier} event below threshold`);
     rolls = [eventChance + 1e-12, 0.5, 1];
@@ -6101,7 +6088,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   }
   tierPerks = configuredPerks.tiers.legendary;
   bonusActive = true;
-  const globalBoostEventChance = ctx.getEventSpawnChance(0, tierPerks.eventShinyPct, true);
+  const globalBoostEventChance = ctx.getEventSpawnChance(0, tierPerks.eventShinyPct, true) / 2;
   rolls = [globalBoostEventChance - 1e-12, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, true);
   rolls = [globalBoostEventChance + 1e-12, 0.5, 1];
@@ -6858,7 +6845,7 @@ test('World Boss team types respect Ghost Arceus and held plates', () => {
   assert.equal(ctx.getBattleTypes({ held_item: 'Spooky Plate' }, { species_id: 493, types: '["normal"]' })[0], 'ghost');
 });
 
-test('World Boss Pokémon buttons use sprite or held-item emojis without names', () => {
+test('World Boss Pokémon buttons show names with sprite or held-item emojis', () => {
   const source = extract(
     indexSource,
     'function getWorldBossPokemonButtonEmoji(',
@@ -6879,13 +6866,13 @@ test('World Boss Pokémon buttons use sprite or held-item emojis without names',
   const getButtons = (rows) => rows.flatMap((row) => row.toJSON().components);
   const selectButtons = getButtons(ctx.createWorldBossSelectRows(42, team));
   assert.equal(selectButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
-  assert.ok(selectButtons.every((button) => button.label === undefined));
+  assert.equal(selectButtons.map((button) => button.label).join(','), 'Sprite Mon,Item Mon,Unknown Mon');
 
   const playerButtons = getButtons(ctx.createWorldBossPlayerSelectRows(42, team));
   assert.equal(playerButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
   const switchButtons = getButtons(ctx.createWorldBossSwitchRows(42, team, 1));
   assert.equal(switchButtons.map((button) => button.emoji.name).join(','), 'item,❔');
-  assert.ok(switchButtons.every((button) => button.label === undefined));
+  assert.equal(switchButtons.map((button) => button.label).join(','), 'Item Mon,Unknown Mon');
 });
 
 test('World Boss panel keeps Pokémon names and sprites and respects image preference', () => {

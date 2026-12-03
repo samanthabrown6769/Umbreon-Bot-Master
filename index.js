@@ -3768,7 +3768,7 @@ function getRandomLegendaryFromGenerations(generations, userId = null, boostedSp
     : 'NULL';
   const candidates = db.prepare(`
     SELECT * FROM pokemon_forms
-    WHERE (is_default = 1 OR slug = 'shadow-mewtwo')
+    WHERE is_default = 1
       AND (is_legendary = 1 OR lower(species_name) IN (${researchPlaceholders}))
       AND (lower(rarity) = 'legendary' OR lower(species_name) IN (${researchPlaceholders}))
       AND generation IN (${placeholders})
@@ -3961,7 +3961,8 @@ function rollSpawn(
     guildId = null,
   } = {}
 ) {
-  const naturalCustomSpawnFormIds = [20021, 20117];
+  // Shadow Mewtwo and Pink Rhyhorn spawn only when they are on an event checklist.
+  const naturalCustomSpawnFormIds = [];
   if (poolName !== 'land' && poolName !== 'water') {
     throw new TypeError(`Unknown spawn pool: ${poolName}`);
   }
@@ -3997,9 +3998,10 @@ function rollSpawn(
     && (!entry.patreonOnly || eventPatreon)
   );
   const eventSpawnEligible = eventTicketActive && forcedEventPool.length > 0;
+  // Fishing event encounters are half as likely as land ones.
   const eventChance = eventSpawnEligible ? getEventSpawnChance(
     roleChanceBoost, getPatreonPerks(userId).eventShinyPct, isPlayerBonusActive('shiny')
-  ) : 0;
+  ) * (poolName === 'water' ? 0.5 : 1) : 0;
   const eventSpawned = eventSpawnEligible && Math.random() < eventChance;
   if (eventSpawned) {
     const eventShinyWeight = (eventPatreon
@@ -5739,6 +5741,7 @@ function createWorldBossSelectRows(bossId, team) {
   return [new ActionRowBuilder().addComponents(
     ...team.map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
+      .setLabel(pokemon.name.slice(0, 80))
       .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
       .setStyle(ButtonStyle.Primary))
   )];
@@ -5757,6 +5760,7 @@ function createWorldBossPlayerSelectRows(bossId, team, faintedIds = new Set(), t
     })
     .map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
+      .setLabel(pokemon.name.slice(0, 80))
       .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
       .setStyle(ButtonStyle.Primary));
   if (!buttons.length) {
@@ -5774,6 +5778,7 @@ function createWorldBossSwitchRows(bossId, team, activePokemonId, faintedIds = n
     .filter((pokemon) => pokemon.id !== activePokemonId && !faintedIds.has(pokemon.id))
     .map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
+      .setLabel(pokemon.name.slice(0, 80))
       .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
       .setStyle(ButtonStyle.Secondary));
   return switches.length ? [new ActionRowBuilder().addComponents(switches)] : [];
@@ -5803,24 +5808,20 @@ function createWorldBossForfeitRow(bossId) {
   row.addComponents(
     new ButtonBuilder()
       .setCustomId(`worldboss:restore:${bossId}`)
-      .setLabel('Full Restore')
       .setEmoji(EMOJIS.fullrestore)
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId(`worldboss:maxpotion:${bossId}`)
-      .setLabel('Max Potion')
       .setEmoji('<:maxpotions:1563198663788986458>')
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId(`worldboss:revive:${bossId}`)
-      .setLabel('Max Revive')
       .setEmoji(EMOJIS.maxrevive)
       .setStyle(ButtonStyle.Success)
   );
   const auxRow = new ActionRowBuilder().addComponents(
     Object.entries(WORLD_BOSS_AUX_ITEMS).map(([kind, item]) => new ButtonBuilder()
       .setCustomId(`worldboss:aux:${bossId}:${kind}`)
-      .setLabel(item.name)
       .setEmoji(EMOJIS[item.name.replace(/\s+/g, '').toLowerCase()])
       .setStyle(ButtonStyle.Primary))
   );
@@ -20794,15 +20795,13 @@ async function handleMessageCreate(message) {
         caughtRows.map((row) => [`${row.species_id}:${row.is_golden ? 'g' : row.is_shiny}`, true])
       );
       const seenRows = db.prepare(`
-        SELECT DISTINCT forms.species_id
-        FROM pokemon_user_seen_counts AS seen
-        JOIN pokemon_forms AS forms ON forms.id = seen.pokemon_id
-        WHERE seen.user_id = ? AND seen.seen_count > 0
+        SELECT pokemon_id, is_shiny, is_golden
+        FROM pokemon_user_seen_counts
+        WHERE user_id = ? AND seen_count > 0
       `).all(targetUser.id);
-      const seenBySpecies = new Set([
-        ...caughtRows.map((row) => row.species_id),
-        ...seenRows.map((row) => row.species_id),
-      ]);
+      const seenEntries = new Set(
+        seenRows.map((row) => `${row.pokemon_id}:${row.is_golden ? 'g' : row.is_shiny ? 1 : 0}`)
+      );
       const caughtForms = new Set(db.prepare(`
         SELECT DISTINCT pokemon_id, is_shiny FROM catches WHERE user_id = ?
       `).all(targetUser.id).map((row) => `${row.pokemon_id}:${row.is_shiny ? 1 : 0}`));
@@ -20818,7 +20817,7 @@ async function handleMessageCreate(message) {
             ? caughtForms.has(`${pokemon.id}:${pokemon.is_shiny}`)
             : caughtByEntry.has(variantKey))
             ? '<:caught:1560340176713031711>'
-            : seenBySpecies.has(pokemon.species_id)
+            : seenEntries.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
               ? '<:uncaught:1560340193108566177>'
               : '<:empty:1560342156630167764>';
           const entryEmojis = getPokedexEntryEmojis(pokemon);
