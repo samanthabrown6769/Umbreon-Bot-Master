@@ -20747,13 +20747,16 @@ async function handleMessageCreate(message) {
         SELECT id, species_id, name, slug AS form_slug, rarity
         FROM pokemon_forms
         WHERE is_default = 0
-      `).all().filter((pokemon) => /gmax|gigantamax|eternamax|\bmega\b/i.test(pokemon.name));
+      `).all().filter((pokemon) => /gmax|gigantamax|eternamax|\bmega\b/i.test(pokemon.name)
+        || ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug));
       for (const pokemon of formEntryRows) {
         const numbers = dexNumberByFormId.get(pokemon.id);
         if (!numbers) continue;
         for (const shiny of [false, true]) {
+          if (shiny && numbers.shinyDexNumber === undefined) continue;
           if (!isPokemonVariantRemoved(pokemon.id, shiny, false)) {
-            dexEntries.push({ ...pokemon, is_form: 1, is_shiny: shiny ? 1 : 0,
+            dexEntries.push({ ...pokemon, is_form: 1, is_custom: ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug) ? 1 : 0,
+              is_shiny: shiny ? 1 : 0,
               dex_number: shiny ? numbers.shinyDexNumber : numbers.dexNumber });
           }
         }
@@ -20765,7 +20768,7 @@ async function handleMessageCreate(message) {
       ];
       let dexRarity = 'all';
       const dexMatchesRarity = (pokemon) => {
-        if (dexRarity === 'all') return !pokemon.is_form;
+        if (dexRarity === 'all') return !pokemon.is_form || Boolean(pokemon.is_custom);
         if (dexRarity === 'golden') return Boolean(pokemon.is_golden);
         if (pokemon.is_golden) return false;
         const displayed = getDisplayRarity(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny)).toLowerCase();
