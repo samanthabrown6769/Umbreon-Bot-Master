@@ -4377,20 +4377,32 @@ test('Corrosion bypasses poison-type immunities but not other protections', () =
   } finally { Math.random = originalRandom; }
 });
 
-test('World Bosses are immune to Toxic, but other enemies are not', () => {
+test('World Bosses are immune to status moves, but other enemies are not', () => {
   const ctx = battleContext();
   const player = { mon: ctx.player, side: 'player' };
   const enemy = { mon: ctx.enemy, side: 'enemy' };
-  const toxic = { name: 'Toxic', type: 'poison', power: 0, category: 'status', accuracy: 100 };
   const originalRandom = Math.random;
   Math.random = () => 0.5;
   try {
     ctx.worldBoss = true;
-    battle.performMove(ctx, player, enemy, toxic, () => {});
+    for (const name of ['Toxic', 'Thunder Wave', 'Leech Seed', 'Confuse Ray', 'Growl', 'Taunt', 'Perish Song']) {
+      battle.performMove(ctx, player, enemy, { name, power: 0, category: 'status', accuracy: 100 }, () => {});
+    }
     assert.equal(battle.fx(ctx.enemy).status, null);
+    assert.equal(battle.fx(ctx.enemy).leech, undefined);
+    assert.equal(battle.fx(ctx.enemy).confuse, 0);
+    assert.equal(battle.fx(ctx.enemy).stages.atk, 0);
+    assert.equal(battle.fx(ctx.enemy).taunt, undefined);
+    assert.equal(battle.fx(ctx.enemy).perish, undefined);
+
+    ctx.player.types = ['ghost'];
+    battle.performMove(ctx, player, enemy, { name: 'Curse', power: 0, category: 'status', accuracy: 100 }, () => {});
+    assert.equal(battle.fx(ctx.enemy).cursed, undefined);
+    assert.equal(ctx.player.hp, 100);
 
     ctx.worldBoss = false;
-    battle.performMove(ctx, player, enemy, toxic, () => {});
+    battle.performMove(ctx, player, enemy,
+      { name: 'Toxic', type: 'poison', power: 0, category: 'status', accuracy: 100 }, () => {});
     assert.equal(battle.fx(ctx.enemy).status, 'tox');
   } finally { Math.random = originalRandom; }
 });
@@ -4639,7 +4651,7 @@ test('Baton Pass switches before the slower foe acts and passes effects before e
   } finally { Math.random = originalRandom; }
 });
 
-test('World Boss damage uses accuracy stages and Skill Swap reports an ability-free boss', () => {
+test('World Boss damage uses accuracy stages and blocks status moves', () => {
   const math = Object.create(Math);
   math.random = () => 0.75;
   const move = { name: 'Tackle', type: 'normal', power: 40, category: 'physical', accuracy: 60 };
@@ -4680,7 +4692,7 @@ test('World Boss damage uses accuracy stages and Skill Swap reports an ability-f
   const logs = [];
   battle.performMove(fight, { mon: bs.mon, side: 'player' }, { mon: bs.boss, side: 'enemy' },
     { name: 'Skill Swap', power: 0, category: 'status' }, (text) => logs.push(text));
-  assert.match(logs.at(-1), /World Boss has no ability/);
+  assert.match(logs.at(-1), /doesn't affect Boss/);
   assert.equal(bs.mon.ability, 'Insomnia');
 });
 

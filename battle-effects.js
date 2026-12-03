@@ -306,7 +306,7 @@ function inflictStatus(ctx, mon, side, status, L, { quiet = false, sourceSide = 
   const f = fx(mon);
   const fail = (text) => { if (!quiet) L(text); return false; };
   if (f.status) return fail(`${mon.name} is already ${f.status === 'slp' ? 'asleep' : 'afflicted'}!`);
-  if (ctx.worldBoss && side === 'enemy' && status === 'tox') return fail(`It doesn't affect ${mon.name}...`);
+  if (ctx.worldBoss && side === 'enemy') return fail(`It doesn't affect ${mon.name}...`);
   if (f.sub > 0 && sourceSide && sourceSide !== side) return fail('But it failed!');
   if (ctx.field.sides[side].safeguard > 0 && sourceSide && sourceSide !== side) return fail(`${mon.name} is protected by Safeguard!`);
   const sourceMon = sourceSide ? (sourceSide === 'player' ? ctx.player : ctx.enemy) : null;
@@ -741,6 +741,11 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     return;
   }
   L(`${m.name} used **${move.name}**.`);
+  const targetsWorldBoss = foeTarget || eff.perish || (eff.curse && m.types.includes('ghost'));
+  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss) {
+    L(`It doesn't affect ${t.name}...`);
+    return;
+  }
   if (foeTarget) {
     if (tf.protect && tf.protect !== 'endure' && tf.protect !== 'quick') { L(`${t.name} protected itself!`); return; }
     if (tf.sub > 0 && !SOUND_MOVES.has(key) && ((!eff.sure && !eff.flag) || key === 'octolock')) { L('But it failed!'); return; }
