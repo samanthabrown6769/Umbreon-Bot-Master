@@ -6858,6 +6858,36 @@ test('World Boss team types respect Ghost Arceus and held plates', () => {
   assert.equal(ctx.getBattleTypes({ held_item: 'Spooky Plate' }, { species_id: 493, types: '["normal"]' })[0], 'ghost');
 });
 
+test('World Boss panel compacts team entries to sprite, HP, and held-item emoji', () => {
+  const source = extract(indexSource, 'function createWorldBossPanelEmbed(', '\nfunction isWorldBossTeamFainted(');
+  const ctx = vm.createContext({
+    EmbedBuilder,
+    WORLD_BOSS_POOL: [{ name: 'Raid Boss', rarity: 'Legendary' }],
+    db: { prepare: (query) => ({ get: () => query.includes('COUNT(*)') ? { count: 1 } : { damage: 250 } }) },
+    battleFx: battle,
+    getPokemonSpriteEmoji: () => '<:raider:1>',
+    getItemEmoji: () => '<:leftovers:2>',
+    getRarityEmojis: () => '⭐',
+  });
+  vm.runInContext(`const worldBossDefenceDrops = new Map();\n${source}`, ctx);
+  const pokemon = { id: 1, name: 'Raider Name', max_hp: 100, held_item: 'Leftovers' };
+  const embed = ctx.createWorldBossPanelEmbed(
+    { id: 42, name: 'Raid Boss', current_hp: 900, max_hp: 1000 },
+    {
+      state: { pokemon, hp: 80, teamStates: new Map() },
+      team: [pokemon, { ...pokemon, id: 2 }],
+      faintedIds: new Set(),
+      user: { id: 'user', username: 'Trainer' },
+    }
+  );
+  const description = embed.toJSON().description;
+  assert.equal((description.match(/<:raider:1>/g) || []).length, 2);
+  assert.equal((description.match(/<:leftovers:2>/g) || []).length, 2);
+  assert.match(description, /80\/100/);
+  assert.doesNotMatch(description, /Raider Name|Leftovers/);
+  assert.match(description, /  ·  /);
+});
+
 test('forfeit confirmation and cancellation preserve the other World Boss controls', async () => {
   const source = extract(indexSource, 'async function handleForfeitPrompt(', '\nfunction makeSparButtons(');
   const ctx = vm.createContext({ ActionRowBuilder, ButtonBuilder, ButtonStyle });

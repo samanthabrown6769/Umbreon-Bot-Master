@@ -5481,10 +5481,12 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
         : savedState
           ? Math.max(0, savedState.hp)
           : pokemon.max_hp;
-    const label = `${getPokemonSpriteEmoji(pokemon)} ${pokemon.name} ${hp} / ${pokemon.max_hp}`.trim();
-    if (fainted) return `💫 ~~${label}~~ **FNT**`;
+    const sprite = getPokemonSpriteEmoji(pokemon) || pokemon.name;
+    const itemEmoji = pokemon.held_item ? ` ${getItemEmoji(pokemon.held_item)}` : '';
+    const label = `${sprite} ${hp}/${pokemon.max_hp}${itemEmoji}`;
+    if (fainted) return `💫 ~~${label}~~`;
     return isActive ? `🟩 **${label}** ⚔️` : `🟩 ${label}`;
-  }).join('\n');
+  }).join('  ·  ');
   const battleState = state?.battle;
   const playerSummary = battleState?.mon ? battleFx.summarize(battleState.mon) : '';
   const bossBattleSummary = battleState?.boss ? battleFx.summarize(battleState.boss) : '';
@@ -5507,7 +5509,7 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
       `${boss.name}: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} HP\n\n` +
       (log.length ? `${log.join('\n')}\n\n` : '') +
       stageLines +
-      `⚔️ **${user.username}'s Team**\n${teamLines}\n\n` +
+      `⚔️ **Team**\n${teamLines}\n\n` +
       (state && state.hp > 0
         ? 'Choose a move or switch Pokémon. The boss counterattacks after each move.'
         : 'Choose a Pokémon to continue.')
