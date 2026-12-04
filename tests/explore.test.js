@@ -130,6 +130,40 @@ test('Explore unlock item info reports ownership and how each item works', async
   }
 });
 
+test('Fishing lure item info reports ownership, active charges, usage, and shop prices', async () => {
+  const users = {
+    trainer: { active_poke_lures: 42, active_mistys_lures: 18 },
+  };
+  const userItems = [
+    { item_name: 'Poké Lure', amount: 2 },
+    { item_name: "Misty's Lure", amount: 3 },
+  ];
+  const ctx = vm.createContext({
+    args: [], userId: 'trainer', getUser: (id) => users[id], getUserItems: () => userItems,
+    EMOJIS: { pokeLure: 'poke', mistysLure: 'misty', fishingtoken: 'token' },
+    EmbedBuilder, LURE_CHARGES: 50, PREFIX: '.',
+    message: { reply: async (payload) => payload },
+  });
+  const lureInfo = extract('        const normalizedLureQuery =', '\n        const exploreItem =');
+  vm.runInContext(`async function info() { const query = args.slice(1).join(' ').toLowerCase().trim(); ${lureInfo} }`, ctx);
+
+  for (const [query, expected] of [
+    ['pokelure', { itemName: 'Poké Lure', owned: '2x', active: '42', price: '50', shopId: '20', alias: 'pl' }],
+    ['misty lure', { itemName: "Misty's Lure", owned: '3x', active: '18', price: '150', shopId: '21', alias: 'ml' }],
+  ]) {
+    ctx.args = ['info', query];
+    const embed = (await ctx.info()).embeds[0].toJSON();
+    assert.match(embed.author.name, new RegExp(expected.itemName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(embed.description, /50 successful fishing catches/);
+    assert.match(embed.description, /Fishing quests that require this lure/);
+    assert.match(embed.description, new RegExp(`\\*\\*${expected.owned} ${expected.itemName}`));
+    assert.match(embed.description, new RegExp(`\\*\\*Active charges:\\*\\* ${expected.active}`));
+    assert.match(embed.description, new RegExp(`\\*\\*${expected.price} token`));
+    assert.match(embed.description, new RegExp(`shop buy ${expected.shopId}`));
+    assert.match(embed.description, new RegExp(`use ${expected.alias}`));
+  }
+});
+
 test('Explore unlocks and their ownership are shown in the utility bag', () => {
   const bagUser = { exp_share_owned: 0, rare_candies: 0, double_xp_charges: 0,
     shiny_charms: 0, quest_reset_scrolls: 0, explore_scanner: 1, explore_item_ring: 0,

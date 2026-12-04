@@ -25415,6 +25415,49 @@ async function handleMessageCreate(message) {
     if ((command === 'item' || command === 'i') && args[0]?.toLowerCase() === 'info') {
       const query = args.slice(1).join(' ').toLowerCase().trim();
       if (query) {
+        const normalizedLureQuery = query.replace(/[^a-z0-9]/g, '');
+        const isPokeLure = ['pokelure', 'poklure', 'pokelures', 'poklures', 'pl'].includes(normalizedLureQuery);
+        const isMistysLure = ['mistyslure', 'mistylure', 'mistyslures', 'mistylures', 'ml'].includes(normalizedLureQuery);
+        const lureInfo = isPokeLure
+          ? {
+            name: 'Poké Lure',
+            emoji: EMOJIS.pokeLure,
+            itemName: 'Poké Lure',
+            activeField: 'active_poke_lures',
+            useAlias: 'pl',
+            shopId: 20,
+            price: 50,
+          }
+          : isMistysLure
+            ? {
+              name: "Misty's Lure",
+              emoji: EMOJIS.mistysLure,
+              itemName: "Misty's Lure",
+              activeField: 'active_mistys_lures',
+              useAlias: 'ml',
+              shopId: 21,
+              price: 150,
+            }
+            : null;
+        if (lureInfo) {
+          const user = getUser(userId);
+          const owned = getUserItems(userId).find((item) => item.item_name === lureInfo.itemName)?.amount || 0;
+          return message.reply({
+            embeds: [new EmbedBuilder()
+              .setColor(0x0099ff)
+              .setAuthor({ name: `${lureInfo.emoji} ${lureInfo.name} — Item Information` })
+              .setDescription(
+                `Provides **${LURE_CHARGES} successful fishing catches** per lure. While active, catches count toward Fishing quests that require this lure.\n\n` +
+                `**You currently own:** ${lureInfo.emoji} **${owned.toLocaleString()}x ${lureInfo.name}**\n` +
+                `**Active charges:** ${user[lureInfo.activeField].toLocaleString()} successful fishing catches\n\n` +
+                `**Usage**\nUse \`${PREFIX}use ${lureInfo.useAlias} [amount]\`. One charge is used for each successful fishing catch.\n\n` +
+                `**Method to obtain**\nPurchase for **${lureInfo.price} ${EMOJIS.fishingtoken} Fishing Tokens** with ` +
+                `\`${PREFIX}shop buy ${lureInfo.shopId} [amount]\`.\n\n` +
+                '**Can be held by Pokémon?** ❌ No'
+              )
+              .setFooter({ text: `Item info: ${PREFIX}item info <item>` })],
+          });
+        }
         const exploreItem = Object.values(EXPLORE_ITEMS).find((item) =>
           item.name.toLowerCase().replace(/[^a-z0-9]/g, '') === query.replace(/[^a-z0-9]/g, '')
         );
