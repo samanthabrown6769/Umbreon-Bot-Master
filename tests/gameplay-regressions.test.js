@@ -6430,6 +6430,34 @@ test('EV and EXP battles do not award faction points', () => {
   assert.equal(factionPointCalls, 1);
 });
 
+test('battle victory summary separates rewards and includes faction and item emojis', () => {
+  const ctx = vm.createContext({
+    challenge: { name: 'Ace Trainer', invited: false, volo: false, factionNpc: false, expBattle: false, evStat: false },
+    challengerCoins: 0, voloCoins: 0, reward: 3000,
+    rematchItem: ['rare_candies', 2, 'Rare Candy'], voloItem: null,
+    npcCandy: { amount: 1, name: 'Exp. Candy S' },
+    factionPointsAwarded: 1250,
+    getUserFaction: () => ({ team: { emoji: '<:faction:123>' } }),
+    npcExperienceResult: { awarded: true }, npcExperience: 600,
+    EMOJIS: { pokecoin: '<:coin:123>' }, getItemEmoji: (name) => `<:${name.replace(/[^a-z]/gi, '').toLowerCase()}:123>`,
+    PREFIX: '.', log: [], userId: 'trainer', evText: '',
+  });
+  const summaryCode = extract(
+    indexSource,
+    'const awardedCoins = challenge.invited ? challengerCoins',
+    '\n          resultSummary += collectScatteredBattleCoins'
+  );
+  vm.runInContext(`function buildSummary() { let resultSummary = ''; ${summaryCode}\nreturn resultSummary; }`, ctx);
+
+  const summary = ctx.buildSummary();
+  assert.match(summary, /^🏆 \*\*Victory!\*\*\n\n\*\*Rewards:\*\*/);
+  assert.match(summary, /<:coin:123> \*\*3,000 PokéCoins\*\*/);
+  assert.match(summary, /<:rarecandy:123> \*\*2x Rare Candy\*\*/);
+  assert.match(summary, /<:expcandys:123> \*\*1x Exp\. Candy S\*\*/);
+  assert.match(summary, /<:faction:123> \*\*1,250 faction points\*\*/);
+  assert.match(summary, /✨ \*\*EXP earned:\*\* 600/);
+});
+
 test('battle cooldown is bypassed only for configured users', async () => {
   const notifications = [];
   let teamReady = true;

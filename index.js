@@ -10611,34 +10611,36 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
               ? `🏆 **Rematch won!** You earned ${EMOJIS.pokecoin} **${reward.toLocaleString()} PokéCoins**` +
                 `${rematchItem ? ` and **${rematchItem[1]}x ${rematchItem[2]}**` : ''}.`
               : `🏆 **Challenge cleared!** You earned ${EMOJIS.pokecoin} **${reward.toLocaleString()} PokéCoins**.`);
-          if (challenge.expBattle) {
-            resultSummary = `🏆 **Victory!**\nYou defeated **${challenge.name}**.`;
-            if (!npcExperienceResult.awarded) {
-              resultSummary += `\n⚠️ No EXP was awarded — set a buddy (\`${PREFIX}buddy\`) or turn on Exp. Share to receive EXP.`;
-            }
-          } else if (challenge.evStat) {
-            resultSummary = `🏆 **Victory!**\nYou defeated **${challenge.name}**.\n💪 ${evText}`;
-          } else if (challenge.factionNpc) {
-            resultSummary =
-              `🏆 **Victory!**\nYou defeated **${challenge.name}**.\n` +
-              `${getUserFaction(userId).team.emoji} Earned **${factionPointsAwarded.toLocaleString()} faction points**.`;
-          } else {
-            const awardedCoins = challenge.invited ? challengerCoins : challenge.volo ? voloCoins : reward;
-            resultSummary =
-              `🏆 **Victory!**\n` +
-              `${EMOJIS.pokecoin} Earned **${awardedCoins.toLocaleString()} PokéCoins**` +
-              `${rematchItem ? ` and **${rematchItem[1]}x ${rematchItem[2]}**` : ''}` +
-              `${voloItem ? ` and **${voloItem[1]}x ${voloItem[2]}**` : ''}` +
-              `${npcCandy ? ` plus **${npcCandy.amount}x ${npcCandy.name}**` : ''}.`;
+          const awardedCoins = challenge.invited ? challengerCoins : challenge.volo ? voloCoins : reward;
+          const rewardLines = [];
+          if (awardedCoins > 0) {
+            rewardLines.push(`${EMOJIS.pokecoin} **${awardedCoins.toLocaleString()} PokéCoins**`);
           }
-          if (factionPointsAwarded && !challenge.factionNpc) {
-            resultSummary += `\nEarned **${factionPointsAwarded.toLocaleString()} faction points**.`;
+          for (const [amount, name] of [
+            ...(rematchItem ? [[rematchItem[1], rematchItem[2]]] : []),
+            ...(voloItem ? [[voloItem[1], voloItem[2]]] : []),
+            ...(npcCandy ? [[npcCandy.amount, npcCandy.name]] : []),
+          ]) {
+            rewardLines.push(`${getItemEmoji(name)} **${amount.toLocaleString()}x ${name}**`);
+          }
+          if (factionPointsAwarded > 0) {
+            const factionEmoji = getUserFaction(userId)?.team?.emoji || '';
+            rewardLines.push(`${factionEmoji ? `${factionEmoji} ` : ''}**${factionPointsAwarded.toLocaleString()} faction points**`);
+          }
+          if (npcExperienceResult.awarded) {
+            rewardLines.push(`✨ **EXP earned:** ${npcExperience.toLocaleString()}`);
+          }
+          resultSummary =
+            `🏆 **Victory!**\n\n` +
+            `**Rewards:**\n${rewardLines.join('\n') || 'No rewards earned.'}`;
+          if (challenge.evStat) resultSummary += `\n\n💪 ${evText}`;
+          if (challenge.expBattle && !npcExperienceResult.awarded) {
+            resultSummary += `\n\n⚠️ No EXP was awarded — set a buddy (\`${PREFIX}buddy\`) or turn on Exp. Share to receive EXP.`;
           }
           if (npcExperienceResult.awarded) {
             log.push(`✨ Your Buddy and Exp. Share team earned **${npcExperience.toLocaleString()} EXP**.`);
-            resultSummary += `\n✨ Buddy and eligible Exp. Share Pokémon earned **${npcExperience.toLocaleString()} EXP**.`;
           }
-          resultSummary += collectScatteredBattleCoins(userId, field, log);
+          resultSummary += collectScatteredBattleCoins(userId, field, log).replace(/^\n/, '\n\n');
           const challengeIconIndex = challenge.special
             ? NPC_CAMPAIGN.length + NPC_SPECIAL_BATTLES.indexOf(challenge)
             : challengeIndex;
