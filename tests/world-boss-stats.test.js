@@ -384,20 +384,29 @@ test('stats pages aggregate rewards, paginate and restrict controls to their own
       shiny: '<:shiny:1558841136905326784>' },
     HELD_ITEM_EMOJI: '<:helditem:1561412843272937472>',
     getPokemonSpriteEmoji: () => '', getItemEmoji: () => '', console,
-    getWorldBossStats: () => ({
-      contributions: [{ boss_name: 'Mon0 Gmax', fights: 2, damage: 40 }, { boss_name: 'Shiny Mon0 Gmax', fights: 1, damage: 5 }],
-      rewards: [
-        { boss_name: 'Shiny Mon0 Gmax', rank: 1, coins: 30000, coins_awarded: 45000, pokemon_drop: 1,
-          bonus_pokemon_json: JSON.stringify(bonusPokemon),
-          items_json: JSON.stringify([...items, { name: 'Metronome', amount: 1 }, { name: 'Faction Points', amount: 100 }]) },
-        { boss_name: 'Mon0 Gmax', rank: 2, coins: 12000, coins_awarded: null, pokemon_drop: 1, items_json: '' },
-      ],
-    }),
+    getWorldBossStats: (userId) => {
+      requestedUserId = userId;
+      return {
+        contributions: [
+          { boss_name: 'Mon0 Gmax', fights: 2, damage: 40 },
+          { boss_name: 'Shiny Mon0 Gmax', fights: 1, damage: 5 },
+        ],
+        rewards: [
+          { boss_name: 'Shiny Mon0 Gmax', rank: 1, coins: 30000, coins_awarded: 45000, pokemon_drop: 1,
+            bonus_pokemon_json: JSON.stringify(bonusPokemon),
+            items_json: JSON.stringify([...items, { name: 'Metronome', amount: 1 }, { name: 'Faction Points', amount: 100 }]) },
+          { boss_name: 'Mon0 Gmax', rank: 2, coins: 12000, coins_awarded: null, pokemon_drop: 1, items_json: '' },
+        ],
+      };
+    },
   });
   vm.runInContext(extract(indexSource, 'function summarizeWorldBossStats(', '\nfunction isBotAdmin('), ctx);
+  let requestedUserId;
   await ctx.handleWorldBossStats({ author: { id: 'alice', username: 'Alice' },
-    reply: async (payload) => { payloads.push(payload); return sent; } }, 'alice');
+    reply: async (payload) => { payloads.push(payload); return sent; } }, 'alice', 'bob', 'Bob');
   const first = payloads[0].embeds[0].toJSON();
+  assert.equal(requestedUserId, 'bob');
+  assert.equal(first.title, "Bob's Personal World Boss stats");
   assert.match(first.description, /World Bosses fought: 3/);
   assert.match(first.description, /Lifetime DMG dealt: 45/);
   assert.match(first.fields[0].value, /Mon0: 2 \/ 1/);
@@ -441,9 +450,23 @@ test('both stats aliases work without an active boss', async () => {
     "    if (command === 'worldboss' || command === 'wb') {",
     "      if (subCommand === 'claim')") + '    }\n';
   const run = vm.runInNewContext(`(async (command, args, message, userId, handleWorldBossStats) => {\n${branch}\n})`);
+  const targetId = '12345678901234567';
+  const message = {
+    author: { id: 'alice', username: 'Alice' },
+    mentions: { users: { get: (id) => (id === targetId ? { username: 'Bob' } : undefined) } },
+  };
+  const rawIdMessage = {
+    author: message.author,
+    mentions: { users: { get: () => undefined } },
+  };
+  const handleStats = (_message, requesterId, userId, name) => `${requesterId}:${userId}:${name}`;
   for (const command of ['wb', 'worldboss']) {
     for (const subcommand of ['stats', 's']) {
-      assert.equal(await run(command, [subcommand], {}, 'alice', (_message, id) => `stats:${id}`), 'stats:alice');
+      assert.equal(await run(command, [subcommand], message, 'alice', handleStats), 'alice:alice:Alice');
+      assert.equal(await run(command, [subcommand, `<@${targetId}>`], message, 'alice', handleStats),
+        `alice:${targetId}:Bob`);
+      assert.equal(await run(command, [subcommand, targetId], rawIdMessage, 'alice', handleStats),
+        `alice:${targetId}:${targetId}`);
     }
   }
 });

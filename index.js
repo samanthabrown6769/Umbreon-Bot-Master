@@ -393,6 +393,7 @@ const {
   getClanLeaderboard,
   getTotalEffectiveShinyBonus,
   getUserStatsSummary,
+  getPlayerHighscores,
   getDailyResetDay,
   claimDailySwapTickets,
   getNextDailyReset,
@@ -2102,6 +2103,10 @@ async function fetchPokemonItemDetails(itemQuery) {
       || !Array.isArray(data.flavor_text_entries)) {
     throw new Error(`PokéAPI returned invalid item data for "${itemQuery}".`);
   }
+  if (data.category.name === 'sandwich-ingredients') {
+    pokemonItemDetails.set(slug, null);
+    return null;
+  }
   const englishEffect = data.effect_entries.find((entry) =>
     entry.language?.name === 'en' && typeof entry.effect === 'string'
   );
@@ -3308,6 +3313,34 @@ function getBallDexProgressDisplay(userId, pokemon) {
   const { icons, count } = formatBallDexRow(getBallDexCaughtMap(userId).get(speciesId));
   const sprite = getPokemonSpriteEmoji(pokemon);
   return `**Ball Dex:** ${sprite ? `${sprite} ` : ''}${icons} \`[${count}/${BALLDEX_BALLS.length}]\``;
+}
+
+async function handleBalldexHighscore(message) {
+  const ballKeys = BALLDEX_BALLS.map((ball) => ball.key);
+  const rows = db.prepare(`
+    SELECT user_id, COUNT(*) AS completed FROM (
+      SELECT user_id, species_id
+      FROM user_balldex
+      WHERE ball IN (${ballKeys.map(() => '?').join(', ')})
+      GROUP BY user_id, species_id
+      HAVING COUNT(DISTINCT ball) = ?
+    )
+    GROUP BY user_id
+    ORDER BY completed DESC, user_id ASC
+    LIMIT 10
+  `).all(...ballKeys, ballKeys.length);
+  const totalSpecies = db.prepare('SELECT COUNT(*) AS c FROM pokemon_forms WHERE is_default = 1').get().c;
+  const lines = await Promise.all(rows.map(async (row, index) => {
+    const user = await client.users.fetch(row.user_id).catch(() => null);
+    return `**${index + 1}.** ${user?.username || row.user_id} — **${row.completed.toLocaleString()}**/${totalSpecies.toLocaleString()}`;
+  }));
+  return message.reply({
+    embeds: [new EmbedBuilder()
+      .setColor(0x0099ff)
+      .setTitle('🏆 Balldex Leaderboard — Top 10')
+      .setDescription(lines.length ? lines.join('\n') : '*Nobody has completed a balldex yet.*')
+      .setFooter({ text: 'Completed balldexes = species caught in every ball type' })],
+  });
 }
 
 const HELD_ITEM_EMOJI = '<:helditem:1561412843272937472>';
@@ -5043,8 +5076,13 @@ function parseWorldBossBonusPokemon(record) {
   return pokemon;
 }
 
-async function handleWorldBossStats(message, userId) {
-  const stats = summarizeWorldBossStats(getWorldBossStats(userId));
+async function handleWorldBossStats(
+  message,
+  requesterId,
+  targetUserId = requesterId,
+  targetName = targetUserId === requesterId ? (message.author?.username || requesterId) : targetUserId
+) {
+  const stats = summarizeWorldBossStats(getWorldBossStats(targetUserId));
   const templates = WORLD_BOSS_POOL.filter((entry) => !entry.isShiny);
   const knownBosses = new Set(WORLD_BOSS_POOL.map((entry) => entry.name));
   const bossLines = templates.map((template) => {
@@ -5108,7 +5146,7 @@ async function handleWorldBossStats(message, userId) {
     const currentLines = pokemonLines.slice(page * 12, (page + 1) * 12);
     const embed = new EmbedBuilder()
       .setColor(0x592770)
-      .setTitle(`${message.author.username}'s Personal World Boss stats`)
+      .setTitle(`${targetName}'s Personal World Boss stats`)
       .setTimestamp();
     if (section === 'basic') {
       embed.setDescription(
@@ -5162,7 +5200,7 @@ async function handleWorldBossStats(message, userId) {
   const sent = await message.reply(buildPayload());
   const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 120000 });
   collector.on('collect', async (interaction) => {
-    if (interaction.user.id !== userId) {
+    if (interaction.user.id !== requesterId) {
       return interaction.reply({ content: 'These buttons are not for you.', ephemeral: true });
     }
     const action = interaction.customId.split(':')[1];
@@ -5250,6 +5288,27 @@ async function handleWorldBossHighscores(message, userId) {
   });
   collector.on('end', () => {
     sent.edit({ components: [] }).catch((error) => console.error('Failed to disable World Boss highscore buttons:', error));
+  });
+}
+
+async function handlePlayerHighscore(message, category) {
+  const categories = {
+    coins: { title: 'PokéCoins', unit: 'coins' },
+    faction_points: { title: 'Faction Points', unit: 'points' },
+    pokemon: { title: 'All-Time Pokémon Caught', unit: 'caught' },
+  };
+  const selected = categories[category];
+  if (!selected) throw new TypeError('Unknown player highscore category.');
+  const rows = getPlayerHighscores(category);
+  const lines = rows.map((row, index) =>
+    `**${index + 1}.** <@${row.user_id}> — **${row.score.toLocaleString()}** ${selected.unit}`
+  );
+  return message.reply({
+    embeds: [new EmbedBuilder()
+      .setColor(0x0099ff)
+      .setTitle(`🏆 ${selected.title} Highscore — Top 10`)
+      .setDescription(lines.length ? lines.join('\n') : '*No scores recorded yet.*')],
+    allowedMentions: { parse: [] },
   });
 }
 
@@ -6021,6 +6080,10 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
   const damage = Math.max(1, Math.floor((isCritical ? Math.floor(baseDamage * 1.8) : baseDamage) * damageMult * defenceMult * abilityMult));
   const result = applyWorldBossDamage(userId, boss.id, damage);
   if (result.error) return result;
+  const fieldEffectLines = [];
+  if (result.damage > 0 && abilityCtx) {
+    battleFx.applyMaxMoveFieldEffect(abilityCtx, move, (text) => fieldEffectLines.push(text));
+  }
   let selfBoostText = '';
   const selfBoost = battleFx.DAMAGE_SELF_BOOSTS[battleFx.slug(move.name)];
   if (selfBoost && stages && Math.random() * 100 < selfBoost[0]) {
@@ -6044,6 +6107,7 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
     `${stab > 1 ? ' Same-type bonus!' : ''}` +
     `${heldItemMultiplier > 1 ? ` ${pokemon.held_item} boosted the move!` : ''}` +
     `${isCritical ? ' 💥 *(CRITICAL HIT!)*' : ''}${dropText}${selfBoostText}`,
+    ...fieldEffectLines,
   ];
   const drainFraction = battleFx.DRAIN_MOVES[battleFx.slug(move.name)];
   if (battleMon && drainFraction && result.damage > 0) {
@@ -15312,7 +15376,8 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}dailycatchers\` / \`${PREFIX}dc\` — View today's top 10 Pokémon catchers\n` +
             `• \`${PREFIX}counters\` / \`${PREFIX}co\` — View successful catches since the last Legendary or Shiny catch for .p and .f\n` +
             `• \`${PREFIX}lb [amount|all]\` / \`${PREFIX}lootbox open [amount|all]\` — Open Lootboxes\n` +
-            `• \`${PREFIX}bd [pokemon name/number]\` — View your Balldex or one Pokémon's; \`${PREFIX}lb bd\` / \`${PREFIX}leaderboard balldex\` — Top completed balldexes\n` +
+            `• \`${PREFIX}bd [pokemon name/number]\` — View your Balldex or one Pokémon's; \`${PREFIX}highscore balldex\` — Top completed balldexes\n` +
+            `• \`${PREFIX}highscore coins|faction points|pokemon\` (alias \`${PREFIX}hs\`) — Top PokéCoin balances, faction points, or all-time catches\n` +
             `• \`${PREFIX}boxes\` — View the boxes you own and their quantities\n` +
             `• \`${PREFIX}open [box name] [amount|all]\` — Open boxes (no argument lists all box types)\n` +
             `• \`${PREFIX}shop buy <number|item> [amount]\` / \`${PREFIX}s b <number|item> [amount]\` — Buy shop items\n` +
@@ -18777,7 +18842,17 @@ async function handleMessageCreate(message) {
     if (command === 'worldboss' || command === 'wb') {
       const subCommand = args[0]?.toLowerCase();
       if (subCommand === 'stats' || subCommand === 's') {
-        return handleWorldBossStats(message, userId);
+        const targetArgument = args[1];
+        const targetMatch = targetArgument?.match(/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/);
+        if (args.length > 2 || (targetArgument && !targetMatch)) {
+          return message.reply(`Usage: \`${PREFIX}wb stats [@user|user ID]\`.`);
+        }
+        const targetUserId = targetMatch?.[1] || targetMatch?.[2] || userId;
+        const mentionedUser = message.mentions?.users?.get?.(targetUserId);
+        const targetName = mentionedUser?.username
+          || (targetUserId === userId ? message.author?.username : targetUserId)
+          || targetUserId;
+        return handleWorldBossStats(message, userId, targetUserId, targetName);
       }
       if (subCommand === 'hs' || subCommand === 'highscore') {
         return handleWorldBossHighscores(message, userId);
@@ -25417,6 +25492,32 @@ async function handleMessageCreate(message) {
     if ((command === 'item' || command === 'i') && args[0]?.toLowerCase() === 'info') {
       const query = args.slice(1).join(' ').toLowerCase().trim();
       if (query) {
+        const normalizedEggQuery = query.replace(/[^a-z0-9]/g, '');
+        if (normalizedEggQuery === 'egg' || normalizedEggQuery === 'eggs') {
+          const owned = getUser(userId).vote_eggs;
+          return message.reply({
+            embeds: [new EmbedBuilder()
+              .setColor(0x0099ff)
+              .setAuthor({ name: `${EMOJIS.pokeEgg} Egg — Item information` })
+              .setDescription(
+                `Eggs can be held by players and hatched by catching Pokémon using \`${PREFIX}pokemon\`, ` +
+                `\`${PREFIX}fish\` or \`${PREFIX}explore\`. All players have 1 free Egg slot that they can use to hatch Eggs. ` +
+                `To hatch multiple Eggs at once, use Incubators or Super Incubators, available from \`${PREFIX}shop\` ` +
+                `and \`${PREFIX}patreon shop\`.\n\n` +
+                `The list of exclusive Pokémon obtainable from hatching Eggs can be viewed using \`${PREFIX}excl egg\`. ` +
+                `Hatching Eggs also provides items, and during a \`${PREFIX}promo\` they have a chance to drop the special promo item.\n\n` +
+                `**You currently own:** ${EMOJIS.pokeEgg} **${owned.toLocaleString()}x Egg**\n\n` +
+                `**Usage**\nTo hold an Egg, type \`${PREFIX}egg hold\`. To hatch multiple Eggs at once, use ` +
+                `\`${PREFIX}egg use-incubator <i|si> <amount|all>\`.\n\n` +
+                `**Method to obtain**\n` +
+                `• Lootboxes and Vote boxes\n` +
+                `• World Boss rewards\n` +
+                `• Patreon monthly rewards\n\n` +
+                `Item info commands: \`${PREFIX}item info <item>\``
+              )
+              .setFooter({ text: `Item info: ${PREFIX}item info <item>` })],
+          });
+        }
         const normalizedLureQuery = query.replace(/[^a-z0-9]/g, '');
         const isPokeLure = ['pokelure', 'poklure', 'pokelures', 'poklures', 'pl'].includes(normalizedLureQuery);
         const isMistysLure = ['mistyslure', 'mistylure', 'mistyslures', 'mistylures', 'ml'].includes(normalizedLureQuery);
@@ -30090,35 +30191,26 @@ async function handleMessageCreate(message) {
       });
     }
 
+    if (command === 'highscore' || command === 'hs') {
+      const requested = args.join(' ').toLowerCase().trim();
+      const category = {
+        coin: 'coins',
+        coins: 'coins',
+        'faction points': 'faction_points',
+        pokemon: 'pokemon',
+      }[requested];
+      if (requested === 'balldex' && args.length === 1) return handleBalldexHighscore(message);
+      if (category && args.length <= 2) return handlePlayerHighscore(message, category);
+      return message.reply(
+        `Usage: \`${PREFIX}highscore coins|faction points|pokemon|balldex\` (alias \`${PREFIX}hs\`).`
+      );
+    }
+
     if (command === 'leaderboard' || (command === 'lb' && ['balldex', 'bd'].includes(args[0]?.toLowerCase()))) {
       if (!['balldex', 'bd'].includes(args[0]?.toLowerCase()) || args.length > 1) {
-        return message.reply(`Usage: \`${PREFIX}leaderboard balldex\` (alias \`${PREFIX}lb bd\`).`);
+        return message.reply(`Usage: \`${PREFIX}highscore balldex\`.`);
       }
-      const ballKeys = BALLDEX_BALLS.map((ball) => ball.key);
-      const rows = db.prepare(`
-        SELECT user_id, COUNT(*) AS completed FROM (
-          SELECT user_id, species_id
-          FROM user_balldex
-          WHERE ball IN (${ballKeys.map(() => '?').join(', ')})
-          GROUP BY user_id, species_id
-          HAVING COUNT(DISTINCT ball) = ?
-        )
-        GROUP BY user_id
-        ORDER BY completed DESC, user_id ASC
-        LIMIT 10
-      `).all(...ballKeys, ballKeys.length);
-      const totalSpecies = db.prepare('SELECT COUNT(*) AS c FROM pokemon_forms WHERE is_default = 1').get().c;
-      const lines = await Promise.all(rows.map(async (row, index) => {
-        const user = await client.users.fetch(row.user_id).catch(() => null);
-        return `**${index + 1}.** ${user?.username || row.user_id} — **${row.completed.toLocaleString()}**/${totalSpecies.toLocaleString()}`;
-      }));
-      return message.reply({
-        embeds: [new EmbedBuilder()
-          .setColor(0x0099ff)
-          .setTitle('🏆 Balldex Leaderboard — Top 10')
-          .setDescription(lines.length ? lines.join('\n') : '*Nobody has completed a balldex yet.*')
-          .setFooter({ text: 'Completed balldexes = species caught in every ball type' })],
-      });
+      return handleBalldexHighscore(message);
     }
 
     if (command === 'lb' || command === 'lootbox') {

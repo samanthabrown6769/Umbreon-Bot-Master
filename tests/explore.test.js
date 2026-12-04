@@ -130,6 +130,60 @@ test('Explore unlock item info reports ownership and how each item works', async
   }
 });
 
+test('Egg item info describes the game Egg and current ownership without claiming it can be held by a Pokémon', async () => {
+  const eggInfo = extract('        const normalizedEggQuery =', '\n        const normalizedLureQuery =');
+  const user = { vote_eggs: 3 };
+  const ctx = vm.createContext({
+    args: [], userId: 'trainer', getUser: () => user,
+    EMOJIS: { pokeEgg: '🥚' }, EmbedBuilder, PREFIX: '.',
+    message: { reply: async (payload) => payload },
+  });
+  vm.runInContext(
+    `async function info() { const query = args.slice(1).join(' ').toLowerCase().trim(); ${eggInfo} }`,
+    ctx
+  );
+
+  for (const query of ['egg', 'eggs']) {
+    ctx.args = ['info', query];
+    const embed = (await ctx.info()).embeds[0].toJSON();
+    assert.equal(embed.author.name, '🥚 Egg — Item information');
+    assert.match(embed.description, /\*\*3x Egg\*\*/);
+    assert.match(embed.description, /egg hold/);
+    assert.match(embed.description, /egg use-incubator <i\|si> <amount\|all>/);
+    assert.match(embed.description, /excl egg/);
+    assert.doesNotMatch(embed.description, /Can be held by Pokémon/);
+  }
+});
+
+test('PokéAPI sandwich-ingredient items are omitted from item information', async () => {
+  const itemInfo = extract(
+    'async function fetchPokemonItemDetails(itemQuery) {',
+    '\nfunction startLeagueChallengeWithCooldown'
+  );
+  const context = vm.createContext({
+    AbortSignal,
+    pokemonItemDetails: new Map(),
+    fetch: async (url) => {
+      assert.match(url, /\/item\/bacon$/);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 700,
+          name: 'bacon',
+          category: { name: 'sandwich-ingredients' },
+          effect_entries: [],
+          flavor_text_entries: [],
+        }),
+      };
+    },
+  });
+  vm.runInContext(`${itemInfo}\nthis.lookup = fetchPokemonItemDetails;`, context);
+
+  assert.equal(await context.lookup('bacon'), null);
+  assert.equal(context.pokemonItemDetails.get('bacon'), null);
+});
+
 test('Fishing lure item info reports ownership, active charges, usage, and shop prices', async () => {
   const users = {
     trainer: { active_poke_lures: 42, active_mistys_lures: 18 },

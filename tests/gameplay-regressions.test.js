@@ -4340,6 +4340,31 @@ function battleContext() {
   };
 }
 
+test('Max Moves set weather and terrain in NPC battles', () => {
+  const ctx = battleContext();
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const fieldMoves = [
+    ['Max Flare (Physical)', 'weather', 'sun'],
+    ['Max Geyser (Special)', 'weather', 'rain'],
+    ['Max Rockfall (Physical)', 'weather', 'sand'],
+    ['Max Hailstorm (Special)', 'weather', 'hail'],
+    ['Max Lightning (Physical)', 'terrain', 'electric'],
+    ['Max Overgrowth (Special)', 'terrain', 'grass'],
+    ['Max Mindstorm (Physical)', 'terrain', 'psychic'],
+    ['Max Starfall (Special)', 'terrain', 'misty'],
+  ];
+
+  for (const [name, field, value] of fieldMoves) {
+    ctx.field.weather = null;
+    ctx.field.terrain = null;
+    battle.performMove(ctx, player, enemy,
+      { name, type: 'fire', power: 100, category: 'special', accuracy: 100 }, () => {});
+    assert.equal(ctx.field[field], value, `${name} sets ${field} to ${value}`);
+    assert.equal(ctx.field[`${field}Turns`], 5);
+  }
+});
+
 test('Corrosion bypasses poison-type immunities but not other protections', () => {
   const ctx = battleContext();
   const player = { mon: ctx.player, side: 'player' };
@@ -5434,6 +5459,62 @@ test('repel all resolves to every owned Repel and is not accepted for other modi
   assert.ok(Number.isNaN(ctx.parseEncounterModifierAmount('super_repel', 'all', 4)));
 });
 
+test('player highscores rank coin balances, faction points, and lifetime catches', () => {
+  const database = new Database(':memory:');
+  try {
+    database.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY, coins INTEGER, total_catches INTEGER);
+      CREATE TABLE catches (id INTEGER PRIMARY KEY, user_id TEXT, counted_as_catch INTEGER);
+      CREATE TABLE user_factions (user_id TEXT PRIMARY KEY, points INTEGER);
+      INSERT INTO users VALUES ('alice', 800, 5), ('bob', 1200, 12), ('cara', 500, 0), ('zero', 0, 0);
+      INSERT INTO user_factions VALUES ('alice', 200), ('bob', 500), ('cara', 0);
+    `);
+    const addCatches = database.prepare('INSERT INTO catches (user_id, counted_as_catch) VALUES (?, 1)');
+    for (let count = 0; count < 7; count += 1) addCatches.run('alice');
+    for (let count = 0; count < 2; count += 1) addCatches.run('bob');
+    for (let count = 0; count < 3; count += 1) addCatches.run('cara');
+
+    const ctx = vm.createContext({ db: database });
+    vm.runInContext(extract(dbSource, 'function getPlayerHighscores(', '\ntry {'), ctx);
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('coins'), ({ user_id, score }) => [user_id, score]),
+      [['bob', 1200], ['alice', 800], ['cara', 500]]
+    );
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('faction_points'), ({ user_id, score }) => [user_id, score]),
+      [['bob', 500], ['alice', 200]]
+    );
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('pokemon'), ({ user_id, score }) => [user_id, score]),
+      [['bob', 12], ['alice', 7], ['cara', 3]]
+    );
+    assert.throws(() => ctx.getPlayerHighscores('unknown'), /Unknown player highscore category/);
+    assert.throws(() => ctx.getPlayerHighscores('coins', 0), /highscore limit/);
+  } finally {
+    database.close();
+  }
+});
+
+test('highscore and hs route all supported categories including Balldex', async () => {
+  const branch = extract(
+    indexSource,
+    "    if (command === 'highscore' || command === 'hs') {",
+    "\n    if (command === 'leaderboard'"
+  );
+  const run = vm.runInNewContext(
+    `(async (command, args, message, handleBalldexHighscore, handlePlayerHighscore, PREFIX) => {\n${branch}\n})`
+  );
+  const message = { reply: async (payload) => payload };
+  const balldex = (payload) => `balldex:${payload}`;
+  const highscore = (payload, category) => `highscore:${category}`;
+  for (const command of ['highscore', 'hs']) {
+    assert.equal(await run(command, ['coins'], message, balldex, highscore, '.'), 'highscore:coins');
+    assert.equal(await run(command, ['faction', 'points'], message, balldex, highscore, '.'), 'highscore:faction_points');
+    assert.equal(await run(command, ['pokemon'], message, balldex, highscore, '.'), 'highscore:pokemon');
+    assert.equal(await run(command, ['balldex'], message, balldex, highscore, '.'), 'balldex:[object Object]');
+  }
+});
+
 test('weekly clan highscores use current Monday reset and include fishing catches', () => {
   const db = new Database(':memory:');
   try {
@@ -6315,6 +6396,16 @@ test('Simple Beam affects world boss stat changes across switches and damaging m
   const untrained = ctx.runWorldBossMove('untrained', [pokemon], boss, 0, 0);
   const trained = ctx.runWorldBossMove('trained', [{ ...pokemon, ev_spa: 40 }], boss, 0, 0);
   assert.ok(trained.damage > untrained.damage);
+
+  const maxFlare = { name: 'Max Flare (Physical)', type: 'fire', power: 100, category: 'physical' };
+  ctx.getWorldBossTeamMoves = (team) => team.map((entry) => ({
+    pokemon: entry, teamIndex: 0, types: ['fire'], moves: [maxFlare],
+  }));
+  moveCtx.field.weather = null;
+  const maxFlareHit = ctx.runWorldBossMove('max-flare', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, moveCtx);
+  assert.ok(maxFlareHit.damage > 0);
+  assert.equal(moveCtx.field.weather, 'sun');
+  assert.equal(moveCtx.field.weatherTurns, 5);
 
   const oblivionWing = { name: 'Oblivion Wing', type: 'flying', power: 80, category: 'special' };
   ctx.getWorldBossTeamMoves = (team) => team.map((entry) => ({

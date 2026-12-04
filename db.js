@@ -10706,6 +10706,45 @@ function getUserStatsSummary(userId) {
   };
 }
 
+function getPlayerHighscores(category, limit = 10) {
+  const queries = {
+    coins: `
+      SELECT id AS user_id, coins AS score
+      FROM users
+      WHERE coins > 0
+      ORDER BY coins DESC, id ASC
+      LIMIT ?
+    `,
+    faction_points: `
+      SELECT user_id, points AS score
+      FROM user_factions
+      WHERE points > 0
+      ORDER BY points DESC, user_id ASC
+      LIMIT ?
+    `,
+    pokemon: `
+      SELECT user_id, score
+      FROM (
+        SELECT users.id AS user_id,
+          MAX(users.total_catches, (
+            SELECT COUNT(*) FROM catches
+            WHERE catches.user_id = users.id AND catches.counted_as_catch = 1
+          )) AS score
+        FROM users
+      )
+      WHERE score > 0
+      ORDER BY score DESC, user_id ASC
+      LIMIT ?
+    `,
+  };
+  const query = queries[category];
+  if (!query) throw new TypeError('Unknown player highscore category.');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError('Player highscore limit must be between 1 and 100.');
+  }
+  return db.prepare(query).all(limit);
+}
+
 try {
   db.exec(`
     CREATE TABLE IF NOT EXISTS gift_settings (
@@ -11673,6 +11712,7 @@ module.exports = {
   registerEvent,
   getPokemonFormBySlug,
   getUserStatsSummary,
+  getPlayerHighscores,
   getUserRegisteredCollections,
   syncDuplicateCatchState,
   syncNewCatchState,

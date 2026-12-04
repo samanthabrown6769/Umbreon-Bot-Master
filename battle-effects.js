@@ -596,6 +596,7 @@ function applyDamageMove(ctx, A, B, move, L, depth = 0) {
     tf.sub -= dmg;
     L(`${m.name} used **${move.name}** — the substitute took **${dmg}** damage${tf.sub <= 0 ? ' and faded!' : '.'}`);
     if (tf.sub <= 0) tf.sub = 0;
+    applyMaxMoveFieldEffect(ctx, move, L);
     if (m.held_item === 'Life Orb' && m.hp > 0 && !AB.ignoresIndirect(m)) {
       const recoil = Math.max(1, Math.floor(m.max_hp / 10));
       m.hp -= recoil;
@@ -704,7 +705,28 @@ const DAMAGE_SELF_BOOSTS = {
   'spin-out': [100, { spe: -2 }],
 };
 
+const MAX_MOVE_FIELD_EFFECTS = Object.freeze({
+  'max-flare': { field: 'weather', value: 'sun', message: 'The sunlight turned harsh!' },
+  'max-geyser': { field: 'weather', value: 'rain', message: 'It started to rain!' },
+  'max-lightning': { field: 'terrain', value: 'electric', message: 'An electric current ran across the battlefield!' },
+  'max-overgrowth': { field: 'terrain', value: 'grass', message: 'Grass grew to cover the battlefield!' },
+  'max-rockfall': { field: 'weather', value: 'sand', message: 'A sandstorm kicked up!' },
+  'max-hailstorm': { field: 'weather', value: 'hail', message: 'It started to hail!' },
+  'max-mindstorm': { field: 'terrain', value: 'psychic', message: 'The battlefield got weird!' },
+  'max-starfall': { field: 'terrain', value: 'misty', message: 'Mist swirled around the battlefield!' },
+});
+
+function applyMaxMoveFieldEffect(ctx, move, L = () => {}) {
+  const effect = MAX_MOVE_FIELD_EFFECTS[slug(move.name)];
+  if (!effect || !ctx?.field) return false;
+  ctx.field[effect.field] = effect.value;
+  ctx.field[`${effect.field}Turns`] = 5;
+  L(effect.message);
+  return true;
+}
+
 function applyDamageSecondaryEffects(ctx, A, B, t, move, dmg, L) {
+  if (dmg > 0) applyMaxMoveFieldEffect(ctx, move, L);
   const selfBoost = DAMAGE_SELF_BOOSTS[slug(move.name)];
   if (selfBoost && dmg > 0 && Math.random() * 100 < selfBoost[0]) {
     for (const [key, delta] of Object.entries(selfBoost[1])) changeStage(ctx, A.mon, A.side, key, delta, L);
@@ -743,7 +765,7 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
   L(`${m.name} used **${move.name}**.`);
   const targetsWorldBoss = foeTarget || eff.perish || (eff.curse && m.types.includes('ghost'));
   const lowersBossStats = Object.values(eff.drop || {}).some((delta) => delta < 0);
-  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && !lowersBossStats
+  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && key !== 'simple-beam' && !lowersBossStats
       && eff.flag !== 'octolock' && eff.flag !== 'miracleEye') {
     L(`It doesn't affect ${t.name}...`);
     return;
@@ -1400,7 +1422,7 @@ module.exports = {
   abilities,
   battleGender,
   EFFECTS, slug, fx, createField, runTurn, runSwitchTurn, resumeBatonTurn, runAction, endOfTurn, onSwitchIn, onSwitchOut, activateGainedAbility, isOctolocked, chooseEnemyMove, buildEnemyMoves, isUseful,
-  applyStatusMove, canAct, performMove, effectivePower, fieldMovePowerMultiplier, fieldMoveAccuracy, fieldDamageMultiplier,
+  applyStatusMove, canAct, performMove, applyMaxMoveFieldEffect, effectivePower, fieldMovePowerMultiplier, fieldMoveAccuracy, fieldDamageMultiplier,
   stageMult, damageStats, evBonus, miracleEyeTypes, moveAccuracyMultiplier, applyFlinchEffect, healMon, STAGE_KEYS, STAGE_NAMES,
   DAMAGE_STAT_DROPS, DAMAGE_SELF_BOOSTS, DRAIN_MOVES, RECHARGE_MOVES, takeBatonState, giveBatonState, cureStatus,
   summarize(mon) {
