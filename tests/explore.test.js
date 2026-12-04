@@ -153,7 +153,8 @@ test('Fishing lure item info reports ownership, active charges, usage, and shop 
   ]) {
     ctx.args = ['info', query];
     const embed = (await ctx.info()).embeds[0].toJSON();
-    assert.match(embed.author.name, new RegExp(expected.itemName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.equal(embed.author.name, `${expected.itemName} — Item Information`);
+    assert.doesNotMatch(embed.author.name, /<:/);
     assert.match(embed.description, /50 successful fishing catches/);
     assert.match(embed.description, /Fishing quests that require this lure/);
     assert.match(embed.description, new RegExp(`\\*\\*${expected.owned} ${expected.itemName}`));

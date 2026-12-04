@@ -25445,7 +25445,7 @@ async function handleMessageCreate(message) {
           return message.reply({
             embeds: [new EmbedBuilder()
               .setColor(0x0099ff)
-              .setAuthor({ name: `${lureInfo.emoji} ${lureInfo.name} — Item Information` })
+              .setAuthor({ name: `${lureInfo.name} — Item Information` })
               .setDescription(
                 `Provides **${LURE_CHARGES} successful fishing catches** per lure. While active, catches count toward Fishing quests that require this lure.\n\n` +
                 `**You currently own:** ${lureInfo.emoji} **${owned.toLocaleString()}x ${lureInfo.name}**\n` +
