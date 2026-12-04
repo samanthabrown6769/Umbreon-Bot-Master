@@ -4940,6 +4940,42 @@ test('World Boss counterattack respects evasion and Miracle Eye', () => {
   assert.equal(playerState.hp, 65);
 });
 
+test('World Boss status damage is capped below 1,000', () => {
+  const math = Object.create(Math);
+  math.random = () => 0.2;
+  const player = mon('Raider', ['normal']);
+  const bossMon = mon('Boss', ['normal']);
+  bossMon.hp = 1600;
+  bossMon.max_hp = 1600;
+  bossMon.moves = [{ name: 'Tackle', type: 'normal', power: 40, category: 'physical', accuracy: 100 }];
+  const bs = { mon: player, boss: bossMon, field: battle.createField(), turn: 1 };
+  const playerState = { hp: 100 };
+  const boss = { id: 42, name: 'Boss' };
+  let requestedDamage;
+  const bossEffects = Object.create(battle);
+  bossEffects.endOfTurn = () => { bossMon.hp -= 200; };
+  const ctx = vm.createContext({
+    Math: math, battleFx: bossEffects, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss' }],
+    WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_MAX_STATUS_DAMAGE: 999,
+    db: { prepare: () => ({ get: () => ({ species_id: 1 }) }) },
+    worldBossCtx: (_bs, log) => ({ ...battleContext(), player, enemy: bossMon, field: bs.field, log }),
+    chooseEnemyMove: () => bossMon.moves[0], typeEffectiveness: () => 1,
+    calculateMoveDamage: () => 10,
+    getActiveWorldBoss: () => ({ max_hp: 5_000_000, current_hp: 3_000_000 }),
+    applyWorldBossDamage: (_userId, _bossId, damage) => {
+      requestedDamage = damage;
+      return { damage: Math.floor(damage * 0.5), error: false };
+    },
+  });
+  vm.runInContext(extract(indexSource, 'function runWorldBossCounterattack(', '\nconst WORLD_BOSS_PROGRESS_INTERVAL_MS'), ctx);
+
+  const attack = { defeated: false, battleLog: [] };
+  ctx.runWorldBossCounterattack(bs, playerState, boss, attack, 'user', boss);
+
+  assert.equal(requestedDamage, 1998);
+  assert.match(attack.battleLog.join(' '), /took \*\*999\*\* damage from status effects/);
+});
+
 test('Oblivion Wing heals three quarters of actual damage without overhealing', () => {
   const ctx = battleContext();
   const attacker = { mon: ctx.player, side: 'player' };

@@ -6220,8 +6220,10 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
       const lostFraction = Math.max(0, bs.boss.max_hp - Math.max(0, bs.boss.hp)) / bs.boss.max_hp;
       bs.boss.hp = bs.boss.max_hp;
       const liveBoss = getActiveWorldBoss();
-      // Status damage is a true fraction of the boss's real max HP (x2 offsets the halving in applyWorldBossDamage).
-      const chip = liveBoss ? Math.floor(lostFraction * liveBoss.max_hp * 2) : 0;
+      // applyWorldBossDamage halves its input, so cap the applied status damage below 1,000.
+      const chip = liveBoss
+        ? Math.min(WORLD_BOSS_MAX_STATUS_DAMAGE * 2, Math.floor(lostFraction * liveBoss.max_hp * 2))
+        : 0;
       if (chip > 0 && liveBoss && liveBoss.current_hp > 1) {
         const applied = applyWorldBossDamage(playerId, boss.id, Math.min(chip, liveBoss.current_hp - 1));
         if (!applied.error) attack.battleLog.push(`${currentBoss.name} took **${applied.damage.toLocaleString()}** damage from status effects.`);
@@ -8995,6 +8997,7 @@ const TYPE_EFFECTIVENESS = {
 const MOVE_DAMAGE_SCALE = 0.45;
 const WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER = 0.25;
 const WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER = 2;
+const WORLD_BOSS_MAX_STATUS_DAMAGE = 999;
 // The boss's real HP is huge, so status chip damage is tracked on a small dummy HP pool and scaled up.
 const WORLD_BOSS_DUMMY_HP = 1600;
 
