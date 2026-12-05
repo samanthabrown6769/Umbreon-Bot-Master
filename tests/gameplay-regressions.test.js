@@ -227,17 +227,7 @@ test('encounter rate text on spawn embeds rounds down fractional rates', () => {
   assert.equal(ctx.getRarityInfo('Common').rateText, '24% encounter rate');
 });
 
-test('land encounters and admin rarity lists round encounter percentages down', async () => {
-  const encounterLine = extract(indexSource, '        pokemon.encounterRateText = `${', '\n      }\n      pokemon.encounterModifier');
-  const encounterContext = vm.createContext({
-    pokemon: {}, getEncounterRarityRate: () => 0.2999, encounterModifier: 'normal', rarity: 'Rare',
-  });
-  vm.runInContext(encounterLine, encounterContext);
-  assert.equal(encounterContext.pokemon.encounterRateText, '29% encounter rate');
-  encounterContext.getEncounterRarityRate = () => 0.001;
-  vm.runInContext(encounterLine, encounterContext);
-  assert.equal(encounterContext.pokemon.encounterRateText, '0% encounter rate');
-
+test('admin rarity lists round encounter percentages normally', async () => {
   const adminHandler = extract(indexSource, "      if (command === 'admin' && subtype === 'rarity') {",
     "\n      if (command === 'admin' && subtype === 'pokemon'");
   const replies = [];
@@ -248,7 +238,7 @@ test('land encounters and admin rarity lists round encounter percentages down', 
   });
   vm.runInContext(`async function run() { ${adminHandler} }`, adminContext);
   await adminContext.run();
-  assert.match(replies[0], /29% encounter rate/);
+  assert.match(replies[0], /30% encounter rate/);
 });
 
 test('perfect IV migration updates existing stats once and preserves fainted HP', () => {
@@ -1051,7 +1041,7 @@ test('slash commands reuse prefix routing, arguments, bans, throttling and inter
 
   const fishShop = makeInteraction('fish', 'shop');
   await ctx.handleSlashCommand(fishShop);
-  assert.equal(fishShop.responses[1].embeds[0].data.author.name, '🎣 Fishing Shop');
+  assert.match(fishShop.responses[1], /Usage: `\.fish`/);
 
   ctx.isBotAdmin = () => false;
   ctx.WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set();
@@ -1511,6 +1501,7 @@ test('failed catches show the Pokémon image at the bottom of one encounter embe
 
 test('failed catch processing reuses the encounter rarity-streak state', async () => {
   const edits = [];
+  const challengerTimers = [];
   const context = vm.createContext({
     activeCatchEncounters: new Map(),
     actionTaken: false,
@@ -1554,6 +1545,8 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
     NON_STREAK_RARITIES: new Set(),
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
     getRemainingBalls: () => 'Pokéballs: 5',
+    maybeSendChallengerInvite: () => {},
+    setTimeout: (callback, delay) => { challengerTimers.push({ callback, delay }); },
     userId: 'trainer',
     ActionRowBuilder, ButtonBuilder, ButtonStyle,
   });
@@ -1567,6 +1560,7 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
   const result = await context.handleCatch('pb', null, true, { id: 'trainer', username: 'Trainer' });
 
   assert.equal(result, false);
+  assert.equal(challengerTimers.length, 0);
   assert.match(edits[0].embeds[0].toJSON().description, /Your Uncommon streak of 9 has been reset!/);
   const interactionEdits = [];
   context.editSpawn = async (payload) => interactionEdits.push(payload);
@@ -1746,8 +1740,9 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.equal(spawnContext.spawnBallDexDisplay, 'Ball Dex display');
   assert.equal(
     spawnContext.spawnMessageContent,
-    'trainer-icon **Trainer** found a wild <:Combee:123> **Combee**!\nBall Dex display'
+    'trainer-icon **Trainer** found a wild <:Combee:123> **Combee**!'
   );
+  assert.match(spawnEmbed.description, /Ball Dex display/);
   spawnContext.getUserBuddy = () => ({ name: 'Espeon', is_golden: 1 });
   spawnContext.buildSpawnEmbed();
   assert.match(spawnContext.spawnMessageContent, /<:9196:1562183880696529027> trainer-icon \*\*Trainer\*\*/);
@@ -1772,9 +1767,10 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.match(spawnSend, /embeds: \[embed\]/);
   assert.match(encounterCode, /spawnBallDexIcons = getBallDexProgressDisplay\(userId, target\)/);
   assert.match(encounterCode, /content: spawnMessageContent, embeds: \[fledEmbed\]/);
-  const catchEdit = extract(indexSource, 'await editEncounter({\n      content: [ballDexIcons', '\n    });');
+  const successCatchSource = indexSource.slice(indexSource.indexOf('const levelUpMessage ='));
+  const catchEdit = extract(successCatchSource, 'await editEncounter({', '\n    });');
   assert.match(encounterCode, /const ballDexIcons = inline \? '' : getBallDexProgressDisplay/);
-  assert.match(catchEdit, /content: \[ballDexIcons, experienceMessage, levelUpMessage\]/);
+  assert.match(catchEdit, /content: \[experienceMessage, levelUpMessage\]/);
   assert.match(catchEdit, /embeds: \[successEmbed\]/);
 });
 
@@ -1787,12 +1783,32 @@ test('successful catch edits show a disabled check-mark button', async () => {
     editEncounter: async (payload) => edits.push(payload),
   });
   vm.runInContext(extract(indexSource, 'function buildCatchOutcomeComponents(', '\nasync function askForBall('), ctx);
-  const catchEdit = extract(indexSource, 'await editEncounter({\n      content: [ballDexIcons', '\n    });');
+  const successCatchSource = indexSource.slice(indexSource.indexOf('const levelUpMessage ='));
+  const catchEdit = extract(successCatchSource, 'await editEncounter({', '\n    });');
   await vm.runInContext(`(async () => { ${catchEdit}\n    }); })()`, ctx);
   const button = edits[0].components[0].toJSON().components[0];
   assert.equal(button.disabled, true);
   assert.equal(button.style, ButtonStyle.Secondary);
   assert.equal(button.emoji.name, '✅');
+});
+
+test('successful catch Balldex progress is rendered as an embed field', () => {
+  const context = vm.createContext({
+    inline: null,
+    getBallDexProgressDisplay: () => '**Ball Dex:** ball icons `[2/5]`',
+    userId: 'trainer',
+    target: { name: 'Pikachu' },
+    successEmbed: new EmbedBuilder().setDescription('Caught Pikachu.'),
+  });
+  const code = extract(
+    indexSource,
+    '    const ballDexIcons = inline ?',
+    '\n    const levelUpMessage ='
+  );
+  vm.runInContext(code, context);
+  const embed = context.successEmbed.toJSON();
+  assert.equal(embed.fields[0].name, 'Ball Dex Progress');
+  assert.match(embed.fields[0].value, /\[2\/5\]/);
 });
 
 test('encounter text shows the actual channel boost and omits it when inactive', () => {
@@ -1929,20 +1945,20 @@ test('Balldex resolves form names and regular, shiny and Golden Dex numbers to s
   const run = async (...args) => { ctx.args = args; await ctx.run(); return replies.at(-1); };
   for (const query of [['7540'], ['7541'], ['Greninja', 'Ash']]) {
     const response = await run(...query);
-    assert.equal(response.embeds, undefined);
-    assert.match(response.content, /\*\*Greninja Ash #7540\*\* unlockedlocked `\[1\/2\]`/);
-    assert.match(response.content, /All forms and variants share species progress/);
+    assert.equal(response.embeds.length, 1);
+    assert.match(response.embeds[0].toJSON().description, /\*\*Greninja Ash #7540\*\* unlockedlocked `\[1\/2\]`/);
+    assert.match(response.embeds[0].toJSON().description, /All forms and variants share species progress/);
   }
   const base = await run('658');
-  assert.match(base.content, /\*\*Greninja #658\*\* unlockedlocked `\[1\/2\]`/);
+  assert.match(base.embeds[0].toJSON().description, /\*\*Greninja #658\*\* unlockedlocked `\[1\/2\]`/);
   const regional = await run('7719');
-  assert.match(regional.content, /\*\*Alolan Vulpix #/);
-  assert.match(regional.content, /lockedunlocked `\[1\/2\]`/);
+  assert.match(regional.embeds[0].toJSON().description, /\*\*Alolan Vulpix #/);
+  assert.match(regional.embeds[0].toJSON().description, /lockedunlocked `\[1\/2\]`/);
   assert.match(await run('999999999'), /No Pokémon found/);
-  assert.match(await run('status'), /Completed balldexes/);
+  assert.match((await run('status')).embeds[0].toJSON().description, /Completed balldexes/);
   const allPokemon = await run();
-  assert.equal(allPokemon.embeds, undefined);
-  assert.equal((allPokemon.content.match(/\*\*[^*]+ #\d+\*\*/g) || []).length, 6);
+  assert.equal(allPokemon.embeds.length, 1);
+  assert.equal((allPokemon.embeds[0].toJSON().description.match(/\*\*[^*]+ #\d+\*\*/g) || []).length, 6);
 });
 
 test('spawn Balldex progress includes the Pokémon sprite and caught ball count', () => {
@@ -5142,7 +5158,7 @@ test('only open Mega Chambers contribute boosted species, without duplicates', (
   assert.deepEqual(Array.from(ctx.getChamberSpawnSpecies()), [150]);
 });
 
-test('ordinary Legendary and event rolls use the requested base thresholds', () => {
+test('ordinary Legendary and event rolls use their fixed base thresholds', () => {
   const legendarySource = extract(indexSource, 'function chooseEncounterRarity(', '\nfunction getRandomLegendaryFromGenerations(');
   const eventSource = extract(indexSource, 'function getChanceFromFlooredOdds(', '\nlet eventSpawnFormIds');
   let roll = 0;
@@ -5162,10 +5178,10 @@ test('ordinary Legendary and event rolls use the requested base thresholds', () 
   assert.equal(ctx.chooseEncounterRarity('normal', true, 0), 'Legendary');
   roll = 1 / 250;
   assert.equal(ctx.chooseEncounterRarity('normal', true, 0), 'Common');
-  assert.equal(ctx.getEventSpawnChance(), 1 / 300);
-  assert.equal(ctx.getEventSpawnChance(50), 1 / 200);
-  assert.equal(ctx.getEventSpawnChance(0, 30, true), 1 / 134);
-  assert.equal(ctx.getEventSpawnChance(50, 30, true), 1 / 90);
+  assert.equal(ctx.getEventSpawnChance(), 1 / 150);
+  assert.equal(ctx.getEventSpawnChance(50), 1 / 150);
+  assert.equal(ctx.getEventSpawnChance(0, 30, true), 1 / 150);
+  assert.equal(ctx.getEventSpawnChance(50, 30, true), 1 / 150);
   const shinyRate = 0.001 * 1.5 * (1 / (1 - 1 / 100));
   assert.equal(ctx.getChanceFromFlooredOdds(shinyRate), 1 / 660);
 });
@@ -5180,6 +5196,36 @@ test('event shiny targets use a 1-in-300 base rate for all users', () => {
   const rates = JSON.parse(JSON.stringify(ctx.rates));
   assert.equal(rates.standard.event, 1 / 300);
   assert.equal(rates.patreon.event, 1 / 300);
+});
+
+test('specific help lookup matches command names, subcommands, and aliases', () => {
+  const context = vm.createContext({});
+  vm.runInContext(
+    extract(indexSource, 'function formatHelpDescription(', '\nasync function sendPagedEmbeds('),
+    context
+  );
+  assert.equal(
+    context.formatHelpDescription('Header\n• First command\n• Second command'),
+    'Header\n\n• First command\n\n• Second command'
+  );
+  const descriptions = [
+    '• `.p` / `.pokemon` — Spawn a wild Pokémon\n\n• `.fish` / `.f` — Fish',
+    '• `.market buy <listing_id>` / `.m b <listing_id>` — Buy Pokémon\n' +
+      '• `.highscore coins|faction points|pokemon|icons` — Player leaderboards',
+  ];
+  assert.deepEqual(
+    Array.from(context.findCommandHelpLines('pokemon', descriptions, '.')),
+    ['• `.p` / `.pokemon` — Spawn a wild Pokémon']
+  );
+  assert.deepEqual(
+    Array.from(context.findCommandHelpLines('market buy', descriptions, '.')),
+    ['• `.market buy <listing_id>` / `.m b <listing_id>` — Buy Pokémon']
+  );
+  assert.deepEqual(
+    Array.from(context.findCommandHelpLines('highscore icons', descriptions, '.')),
+    ['• `.highscore coins|faction points|pokemon|icons` — Player leaderboards']
+  );
+  assert.deepEqual(Array.from(context.findCommandHelpLines('unknown', descriptions, '.')), []);
 });
 
 test('full-odds shiny rolls use each trainer tier and charm without Patreon base doubling', () => {
@@ -5459,6 +5505,54 @@ test('repel all resolves to every owned Repel and is not accepted for other modi
   assert.ok(Number.isNaN(ctx.parseEncounterModifierAmount('super_repel', 'all', 4)));
 });
 
+test('World Boss defense summary combines duplicated stages and clamps them to six levels', () => {
+  const context = vm.createContext({});
+  vm.runInContext(
+    extract(indexSource, 'function formatWorldBossStageSummary(', '\nfunction createWorldBossPanelEmbed('),
+    context
+  );
+  assert.equal(
+    context.formatWorldBossStageSummary('Sp. Def -6 · Attack +1', { spdef: -6 }),
+    'Attack +1 · Sp. Def -6'
+  );
+  assert.equal(
+    context.formatWorldBossStageSummary('Sp. Def -3', { spdef: -4 }),
+    'Sp. Def -6'
+  );
+});
+
+test('rare-spawn channels receive local catches and optionally subscribe globally', async () => {
+  const modes = { 'guild-a': 'server', 'guild-b': 'global' };
+  const context = vm.createContext({
+    getAllRareSpawnAnnouncementChannels: () => [
+      { guild_id: 'guild-a', channel_id: 'channel-a' },
+      { guild_id: 'guild-b', channel_id: 'channel-b' },
+    ],
+    getRareSpawnAnnouncementMode: (guildId) => modes[guildId] || 'global',
+    resolveAnnouncementChannels: async (rows) => rows,
+  });
+  vm.runInContext(
+    extract(indexSource, 'async function resolveRareSpawnAnnouncementChannels(', '\nasync function sendToChannels('),
+    context
+  );
+  assert.deepEqual(
+    await context.resolveRareSpawnAnnouncementChannels('guild-a'),
+    [
+      { guild_id: 'guild-a', channel_id: 'channel-a' },
+      { guild_id: 'guild-b', channel_id: 'channel-b' },
+    ]
+  );
+  modes['guild-b'] = 'server';
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await context.resolveRareSpawnAnnouncementChannels('guild-a'))),
+    [{ guild_id: 'guild-a', channel_id: 'channel-a' }]
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(await context.resolveRareSpawnAnnouncementChannels('guild-b'))),
+    [{ guild_id: 'guild-b', channel_id: 'channel-b' }]
+  );
+});
+
 test('player highscores rank coin balances, faction points, and lifetime catches', () => {
   const database = new Database(':memory:');
   try {
@@ -5466,6 +5560,7 @@ test('player highscores rank coin balances, faction points, and lifetime catches
       CREATE TABLE users (id TEXT PRIMARY KEY, coins INTEGER, total_catches INTEGER);
       CREATE TABLE catches (id INTEGER PRIMARY KEY, user_id TEXT, counted_as_catch INTEGER);
       CREATE TABLE user_factions (user_id TEXT PRIMARY KEY, points INTEGER);
+      CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT);
       INSERT INTO users VALUES ('alice', 800, 5), ('bob', 1200, 12), ('cara', 500, 0), ('zero', 0, 0);
       INSERT INTO user_factions VALUES ('alice', 200), ('bob', 500), ('cara', 0);
     `);
@@ -5474,7 +5569,11 @@ test('player highscores rank coin balances, faction points, and lifetime catches
     for (let count = 0; count < 2; count += 1) addCatches.run('bob');
     for (let count = 0; count < 3; count += 1) addCatches.run('cara');
 
-    const ctx = vm.createContext({ db: database });
+    const ctx = vm.createContext({ db: database, assertUserId: () => {} });
+    vm.runInContext(
+      extract(dbSource, 'const HIGHSCORE_PRIVACY_CATEGORIES =', '\nconst BALL_BUTTON_KEYS'),
+      ctx
+    );
     vm.runInContext(extract(dbSource, 'function getPlayerHighscores(', '\ntry {'), ctx);
     assert.deepEqual(
       Array.from(ctx.getPlayerHighscores('coins'), ({ user_id, score }) => [user_id, score]),
@@ -5490,28 +5589,377 @@ test('player highscores rank coin balances, faction points, and lifetime catches
     );
     assert.throws(() => ctx.getPlayerHighscores('unknown'), /Unknown player highscore category/);
     assert.throws(() => ctx.getPlayerHighscores('coins', 0), /highscore limit/);
+    database.prepare('INSERT INTO bot_settings VALUES (?, ?)').run('hide_global_highscores:alice', 'true');
+    assert.equal(ctx.getHighscoreListHidden('alice', 'coins'), true);
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('coins'), ({ user_id }) => user_id),
+      ['bob', 'cara']
+    );
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('faction_points'), ({ user_id }) => user_id),
+      ['bob']
+    );
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('pokemon'), ({ user_id }) => user_id),
+      ['bob', 'cara']
+    );
+    ctx.setHighscoreListHidden('alice', 'coins', false);
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('coins'), ({ user_id }) => user_id),
+      ['bob', 'alice', 'cara']
+    );
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('faction_points'), ({ user_id }) => user_id),
+      ['bob']
+    );
+    database.prepare('UPDATE bot_settings SET value = ? WHERE key = ?')
+      .run('false', 'hide_global_highscores:alice');
+    ctx.setHighscoreListHidden('alice', 'faction_points', true);
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('faction_points'), ({ user_id }) => user_id),
+      ['bob']
+    );
+    assert.deepEqual(
+      Array.from(ctx.getPlayerHighscores('pokemon'), ({ user_id }) => user_id),
+      ['bob', 'alice', 'cara']
+    );
+    assert.throws(() => ctx.getHighscoreListHidden('alice', 'unknown'), /Unknown highscore privacy category/);
   } finally {
     database.close();
   }
 });
 
-test('highscore and hs route all supported categories including Balldex', async () => {
+test('profile highscore visibility toggles each list independently', async () => {
+  const visibility = {};
+  const changes = [];
+  const replies = [];
+  const context = vm.createContext({
+    args: ['toggle', 'hs', 'coins'],
+    userId: 'alice',
+    PREFIX: '.',
+    getHighscoreListHidden: (_userId, category) => Boolean(visibility[category]),
+    setHighscoreListHidden: (_userId, category, hidden) => {
+      visibility[category] = hidden;
+      changes.push([category, hidden]);
+    },
+    message: { reply: async (text) => { replies.push(text); return text; } },
+  });
+  const block = extract(
+    indexSource,
+    "      if (args[0]?.toLowerCase() === 'toggle' && args[1]?.toLowerCase() === 'hs') {",
+    "\n      if (args.length === 3 && args.join(' ').toLowerCase() === 'toggle worldboss image') {"
+  );
+  vm.runInContext(`async function run() { ${block} }`, context);
+  await context.run();
+  assert.deepEqual(changes, [['coins', true]]);
+  assert.equal(visibility.faction_points, undefined);
+  assert.match(replies[0], /\*\*PokéCoins\*\* highscore visibility is now \*\*hidden\*\*/);
+
+  context.args = ['toggle', 'hs', 'faction points', 'off'];
+  await context.run();
+  assert.deepEqual(changes[1], ['faction_points', true]);
+  context.args = ['toggle', 'hs', 'coins', 'on'];
+  await context.run();
+  assert.deepEqual(changes[2], ['coins', false]);
+
+  context.args = ['toggle', 'hs'];
+  await context.run();
+  assert.match(replies[3], /\*\*PokéCoins:\*\* visible/);
+  assert.match(replies[3], /\*\*Faction Points:\*\* hidden/);
+  assert.match(replies[3], /Battle Icons:/);
+});
+
+test('battle icon highscores omit players who opted out', () => {
+  const database = new Database(':memory:');
+  try {
+    database.exec(`
+      CREATE TABLE battle_icons (user_id TEXT, npc_index INTEGER);
+      CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO battle_icons VALUES ('alice', 1), ('alice', 2), ('bob', 1);
+      INSERT INTO bot_settings VALUES ('hide_highscore:icons:alice', 'true');
+      INSERT INTO bot_settings VALUES ('hide_highscore:coins:bob', 'true');
+    `);
+    const ctx = vm.createContext({ db: database });
+    vm.runInContext(
+      extract(dbSource, 'function getBattleIconHighscores(', '\nfunction setSelectedBattleIcon('),
+      ctx
+    );
+    assert.deepEqual(ctx.getBattleIconHighscores(), [{ user_id: 'bob', score: 1 }]);
+  } finally {
+    database.close();
+  }
+});
+
+test('daily catcher leaderboard omits opted-out trainers', () => {
+  const database = new Database(':memory:');
+  try {
+    database.exec(`
+      CREATE TABLE daily_catch_counts (reset_day TEXT, user_id TEXT, username TEXT, catches INTEGER);
+      CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO daily_catch_counts VALUES ('day', 'alice', 'Alice', 2), ('day', 'bob', 'Bob', 5);
+      INSERT INTO bot_settings VALUES ('hide_highscore:dailycatchers:bob', 'true');
+    `);
+    const context = vm.createContext({ db: database, getDailyResetDay: () => 'day' });
+    vm.runInContext(
+      extract(dbSource, 'function getDailyCatchLeaderboard(', '\nfunction recordWildEncounterCounter('),
+      context
+    );
+    assert.deepEqual(
+      Array.from(context.getDailyCatchLeaderboard(), ({ user_id }) => user_id),
+      ['alice']
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test('active World Boss contributor leaderboard omits opted-out trainers', () => {
+  const database = new Database(':memory:');
+  try {
+    database.exec(`
+      CREATE TABLE boss_damage (user_id TEXT, damage INTEGER, last_hit INTEGER);
+      CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO boss_damage VALUES ('alice', 200, 1), ('bob', 100, 2);
+      INSERT INTO bot_settings VALUES ('hide_highscore:worldboss:alice', 'true');
+    `);
+    const context = vm.createContext({ db: database });
+    vm.runInContext(
+      extract(dbSource, 'function getBossLeaderboard(', '\nfunction recordWorldBossFight('),
+      context
+    );
+    assert.deepEqual(
+      Array.from(context.getBossLeaderboard(5, true), ({ user_id }) => user_id),
+      ['bob']
+    );
+    assert.deepEqual(
+      Array.from(context.getBossLeaderboard(5), ({ user_id }) => user_id),
+      ['alice', 'bob']
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test('rare-spawn announcement modes persist independently per guild', () => {
+  const database = new Database(':memory:');
+  try {
+    database.exec('CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT)');
+    const ctx = vm.createContext({ db: database });
+    vm.runInContext(
+      extract(dbSource, 'function getRareSpawnAnnouncementMode(', '\nfunction setRareSpawnAnnouncementChannel('),
+      ctx
+    );
+    assert.equal(ctx.getRareSpawnAnnouncementMode('guild-a'), 'global');
+    assert.equal(ctx.setRareSpawnAnnouncementMode('guild-a', 'server'), 'server');
+    assert.equal(ctx.getRareSpawnAnnouncementMode('guild-a'), 'server');
+    assert.equal(ctx.getRareSpawnAnnouncementMode('guild-b'), 'global');
+    assert.throws(
+      () => ctx.setRareSpawnAnnouncementMode('guild-a', 'invalid'),
+      /must be "server" or "global"/
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test('admin rarespawns mode changes the current server channel scope', async () => {
+  const replies = [];
+  const changes = [];
+  const context = vm.createContext({
+    command: 'admin',
+    args: ['rarespawns', 'mode', 'server'],
+    PREFIX: '.',
+    isBotAdmin: () => true,
+    getRareSpawnAnnouncementMode: () => 'server',
+    setRareSpawnAnnouncementMode: (guildId, mode) => changes.push([guildId, mode]),
+    message: { guild: { id: 'guild-a' }, reply: async (text) => replies.push(text) },
+  });
+  const branch = extract(
+    indexSource,
+    "    if (command === 'admin' && args[0]?.toLowerCase() === 'rarespawns') {",
+    "\n    if (command === 'admin' && ['learn', 'remove'].includes(args[args.length - 1]?.toLowerCase())"
+  );
+  vm.runInContext(`async function run() { ${branch} }`, context);
+  await context.run();
+  assert.deepEqual(changes, [['guild-a', 'server']]);
+  assert.match(replies[0], /This server's rare-spawn channel now uses \*\*server\*\* mode/);
+});
+
+test('admin rarespawns setup forwards the selected scope to its shared handler', async () => {
+  const replies = [];
+  const changes = [];
+  const context = vm.createContext({
+    command: 'admin',
+    args: ['rarespawns', 'setup', 'server'],
+    PREFIX: '.',
+    isBotAdmin: () => true,
+    setupRareSpawnAnnouncementChannel: async (_message, mode) => {
+      changes.push(mode);
+      return 'setup-complete';
+    },
+    message: {
+      guild: { id: 'guild-a' },
+      reply: async (text) => replies.push(text),
+    },
+  });
+  const branch = extract(
+    indexSource,
+    "    if (command === 'admin' && args[0]?.toLowerCase() === 'rarespawns') {",
+    "\n    if (command === 'admin' && ['learn', 'remove'].includes(args[args.length - 1]?.toLowerCase())"
+  );
+  vm.runInContext(`async function run() { ${branch} }`, context);
+  assert.equal(await context.run(), 'setup-complete');
+  assert.deepEqual(changes, ['server']);
+});
+
+test('rarespawns shortcut lets server managers choose the setup scope', async () => {
+  const changes = [];
+  const context = vm.createContext({
+    command: 'rarespawns',
+    args: ['setup', 'global'],
+    PREFIX: '.',
+    PermissionsBitField: { Flags: { ManageGuild: 1 } },
+    isBotAdmin: () => false,
+    setupRareSpawnAnnouncementChannel: async (_message, mode) => {
+      changes.push(mode);
+      return 'setup-complete';
+    },
+    message: {
+      guild: {},
+      member: { permissions: { has: () => true } },
+      reply: async () => {},
+    },
+  });
+  const branch = extract(
+    indexSource,
+    "    if (command === 'rarespawns') {",
+    "\n    if (command === 'admin' && args[0]?.toLowerCase() === 'rarespawns') {"
+  );
+  vm.runInContext(`async function run() { ${branch} }`, context);
+  assert.equal(await context.run(), 'setup-complete');
+  assert.deepEqual(changes, ['global']);
+});
+
+test('rare-spawn setup persists the chosen channel and per-server scope', async () => {
+  const changes = [];
+  const channel = {
+    id: 'channel-a',
+    name: 'rarespawns',
+    type: 0,
+    permissionsFor: () => ({ has: () => true }),
+  };
+  const context = vm.createContext({
+    ChannelType: { GuildText: 0 },
+    PermissionsBitField: { Flags: { ManageChannels: 1, SendMessages: 2, EmbedLinks: 3 } },
+    getRareSpawnAnnouncementMode: () => 'global',
+    setRareSpawnAnnouncementChannel: (...args) => changes.push(['channel', ...args]),
+    setRareSpawnAnnouncementMode: (...args) => changes.push(['mode', ...args]),
+    message: {
+      guild: {
+        id: 'guild-a',
+        channels: { cache: { find: (predicate) => (predicate(channel) ? channel : null) } },
+        members: { me: {} },
+      },
+      author: { tag: 'admin' },
+      reply: async (text) => text,
+    },
+  });
+  vm.runInContext(
+    extract(indexSource, 'async function setupRareSpawnAnnouncementChannel(', '\nasync function resolveRareSpawnAnnouncementChannels('),
+    context
+  );
+  await context.setupRareSpawnAnnouncementChannel(context.message, 'server');
+  assert.deepEqual(changes, [
+    ['channel', 'guild-a', 'channel-a'],
+    ['mode', 'guild-a', 'server'],
+  ]);
+});
+
+test('highscore and hs route all supported categories including Balldex and battle icons', async () => {
   const branch = extract(
     indexSource,
     "    if (command === 'highscore' || command === 'hs') {",
     "\n    if (command === 'leaderboard'"
   );
   const run = vm.runInNewContext(
-    `(async (command, args, message, handleBalldexHighscore, handlePlayerHighscore, PREFIX) => {\n${branch}\n})`
+    `(async (command, args, message, handleBalldexHighscore, handlePlayerHighscore, handleBattleIconHighscore, PREFIX) => {\n${branch}\n})`
   );
   const message = { reply: async (payload) => payload };
   const balldex = (payload) => `balldex:${payload}`;
   const highscore = (payload, category) => `highscore:${category}`;
+  const iconHighscore = () => 'highscore:icons';
   for (const command of ['highscore', 'hs']) {
-    assert.equal(await run(command, ['coins'], message, balldex, highscore, '.'), 'highscore:coins');
-    assert.equal(await run(command, ['faction', 'points'], message, balldex, highscore, '.'), 'highscore:faction_points');
-    assert.equal(await run(command, ['pokemon'], message, balldex, highscore, '.'), 'highscore:pokemon');
-    assert.equal(await run(command, ['balldex'], message, balldex, highscore, '.'), 'balldex:[object Object]');
+    assert.equal(await run(command, ['coins'], message, balldex, highscore, iconHighscore, '.'), 'highscore:coins');
+    assert.equal(await run(command, ['faction', 'points'], message, balldex, highscore, iconHighscore, '.'), 'highscore:faction_points');
+    assert.equal(await run(command, ['pokemon'], message, balldex, highscore, iconHighscore, '.'), 'highscore:pokemon');
+    assert.equal(await run(command, ['balldex'], message, balldex, highscore, iconHighscore, '.'), 'balldex:[object Object]');
+    assert.equal(await run(command, ['icons'], message, balldex, highscore, iconHighscore, '.'), 'highscore:icons');
+  }
+});
+
+test('Balldex browse replies with an embed containing the current page', async () => {
+  const replies = [];
+  const species = [{ species_id: 25, name: 'Pikachu', dex_number: 25 }];
+  const context = vm.createContext({
+    command: 'bd',
+    args: [],
+    BALLDEX_BALLS: [{ key: 'pb' }],
+    db: { prepare: () => ({ all: () => species }) },
+    getBallDexCaughtMap: () => new Map(),
+    formatBallDexRow: () => ({ icons: '🔴', count: 0 }),
+    getPokemonSpriteEmoji: () => '⚡',
+    message: {
+      author: { id: 'trainer', username: 'Trainer' },
+      mentions: { users: { first: () => null } },
+      reply: async (payload) => { replies.push(payload); return payload; },
+    },
+    EmbedBuilder,
+    PREFIX: '.',
+  });
+  const branch = extract(
+    indexSource,
+    "    if (command === 'balldex' || command === 'bd') {",
+    "\n    if (command === 'dex' || command === 'd') {"
+  );
+  vm.runInContext(`async function run() { ${branch} }`, context);
+  await context.run();
+  assert.equal(replies[0].embeds.length, 1);
+  assert.match(replies[0].embeds[0].toJSON().title, /Trainer's Balldex/);
+  assert.match(replies[0].embeds[0].toJSON().description, /Pikachu #25/);
+});
+
+test('Balldex highscore omits opted-out trainers', async () => {
+  const database = new Database(':memory:');
+  try {
+    database.exec(`
+      CREATE TABLE user_balldex (user_id TEXT, species_id INTEGER, ball TEXT);
+      CREATE TABLE pokemon_forms (id INTEGER, is_default INTEGER);
+      CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO pokemon_forms VALUES (1, 1);
+      INSERT INTO bot_settings VALUES ('hide_highscore:balldex:alice', 'true');
+    `);
+    const insert = database.prepare('INSERT INTO user_balldex VALUES (?, 1, ?)');
+    for (const userId of ['alice', 'bob']) {
+      for (const ball of ['pb', 'gb', 'ub', 'prb', 'mb']) insert.run(userId, ball);
+    }
+    const context = vm.createContext({
+      db: database,
+      BALLDEX_BALLS: ['pb', 'gb', 'ub', 'prb', 'mb'].map((key) => ({ key })),
+      client: { users: { fetch: async (id) => ({ username: id }) } },
+      EmbedBuilder,
+    });
+    vm.runInContext(
+      extract(indexSource, 'async function handleBalldexHighscore(', '\nconst HELD_ITEM_EMOJI'),
+      context
+    );
+    const response = await context.handleBalldexHighscore({
+      reply: async (payload) => payload,
+    });
+    const description = response.embeds[0].toJSON().description;
+    assert.match(description, /bob/);
+    assert.doesNotMatch(description, /alice/);
+  } finally {
+    database.close();
   }
 });
 
@@ -6149,15 +6597,15 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     rolls = [0, selectionRoll];
     return ctx.rollSpawn('water', 'user', rod, options);
   };
-  rolls = [1 / 600 - 1e-10, 0];
+  rolls = [1 / 150 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).id, 1);
-  rolls = [1 / 300 - 1e-10, 0];
+  rolls = [1 / 150 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, true);
-  rolls = [1 / 300, 0.5, 1];
+  rolls = [1 / 150, 0.5, 1];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, undefined);
-  rolls = [ctx.getEventSpawnChance(5) / 2 - 1e-10, 0];
+  rolls = [ctx.getEventSpawnChance(5) - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 1);
-  rolls = [ctx.getEventSpawnChance(5) / 2, 0.5, 0.1, 0.001];
+  rolls = [ctx.getEventSpawnChance(5), 0.5, 0.1, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 4);
   assert.equal(fishEvent(0.52).id, 2);
   assert.deepEqual(selectedWeights, [1 / 0.95, 1]);
@@ -6186,7 +6634,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     assert.equal(tierPerks.eventShinyPct, eventPct, `${tier} event perk`);
     assert.equal(tierPerks.shinyRatePct, ordinaryPct, `${tier} ordinary shiny perk`);
     assert.equal(tierPerks.shinyCharms, charm, `${tier} shiny charms`);
-    const eventChance = ctx.getEventSpawnChance(0, eventPct) / 2;
+    const eventChance = ctx.getEventSpawnChance(0, eventPct);
     rolls = [eventChance - 1e-12, 0];
     assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, true, `${tier} event below threshold`);
     rolls = [eventChance + 1e-12, 0.5, 1];
@@ -6205,7 +6653,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   }
   tierPerks = configuredPerks.tiers.legendary;
   bonusActive = true;
-  const globalBoostEventChance = ctx.getEventSpawnChance(0, tierPerks.eventShinyPct, true) / 2;
+  const globalBoostEventChance = ctx.getEventSpawnChance(0, tierPerks.eventShinyPct, true);
   rolls = [globalBoostEventChance - 1e-12, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, true);
   rolls = [globalBoostEventChance + 1e-12, 0.5, 1];
@@ -6257,8 +6705,8 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   pokeradar = false;
   bonusActive = false;
 
-  // A non-event encounter at the ordinary shiny threshold stays non-shiny.
-  rolls = [1 / 200 + 1e-10, 0.5, 0.001];
+  // A non-event encounter above the fixed event threshold stays non-shiny.
+  rolls = [1 / 150 + 1e-10, 0.5, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false);
   ticket = false;
   rolls = [0.5, 0.001];
@@ -7031,7 +7479,9 @@ test('World Boss Pokémon buttons show names with sprite or held-item emojis', (
 });
 
 test('World Boss panel keeps Pokémon names and sprites and respects image preference', () => {
-  const source = extract(indexSource, 'function createWorldBossPanelEmbed(', '\nfunction isWorldBossTeamFainted(');
+  const source =
+    extract(indexSource, 'function formatWorldBossStageSummary(', '\nfunction createWorldBossPanelEmbed(')
+    + extract(indexSource, 'function createWorldBossPanelEmbed(', '\nfunction isWorldBossTeamFainted(');
   let showBossImage = 1;
   const ctx = vm.createContext({
     EmbedBuilder,

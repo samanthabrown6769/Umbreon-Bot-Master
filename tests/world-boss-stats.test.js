@@ -27,6 +27,7 @@ function setupDatabase() {
       damage INTEGER, rank INTEGER, total_players INTEGER, coins INTEGER, claimed INTEGER DEFAULT 0,
       items_json TEXT DEFAULT '', pokemon_drop INTEGER DEFAULT 0, coins_awarded INTEGER, bonus_pokemon_json TEXT DEFAULT '[]',
       PRIMARY KEY (boss_id, user_id));
+    CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT);
   `);
   return db;
 }
@@ -516,6 +517,7 @@ test('highscores rank independent MVP and damage totals and limit results to 100
       reward.run(1, 'user001', 1);
       reward.run(2, 'user002', 1);
       reward.run(3, 'no-contribution', 1);
+      db.prepare('INSERT INTO bot_settings VALUES (?, ?)').run('hide_highscore:worldboss:user104', 'true');
     })();
     const ctx = vm.createContext({ db });
     vm.runInContext(extract(dbSource, 'function getWorldBossHighscores(', '\n// XS, S and M only'), ctx);
@@ -527,7 +529,8 @@ test('highscores rank independent MVP and damage totals and limit results to 100
       { user_id: 'user001', mvps: 1, victories: 1, damage: 1 },
       { user_id: 'no-contribution', mvps: 1, victories: 1, damage: 0 },
     ]);
-    assert.equal(rows[4].user_id, 'user104');
+    assert.equal(rows[4].user_id, 'user103');
+    assert.equal(rows.some((row) => row.user_id === 'user104'), false);
     assert.equal(rows.some((row) => row.user_id === 'user003'), false);
   } finally { db.close(); }
 });

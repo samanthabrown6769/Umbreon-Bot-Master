@@ -120,6 +120,8 @@ const {
   setCooldownNotificationMode,
   getRareSpawnNameHidden,
   setRareSpawnNameHidden,
+  getHighscoreListHidden,
+  setHighscoreListHidden,
   logRareSpawn,
   getRareSpawnLog,
   getMarketCompletionNotificationsEnabled,
@@ -201,6 +203,7 @@ const {
   grantGuaranteedBattleIconDrop,
   getUnlockedBattleIcons,
   getBattleIconRank,
+  getBattleIconHighscores,
   setSelectedBattleIcon,
   getSelectedBattleIcon,
   recordBattleTrainerFight,
@@ -350,9 +353,11 @@ const {
   getUserEventCatchCounts,
   getEventAnnouncementChannel,
   getRareSpawnAnnouncementChannel,
+  getRareSpawnAnnouncementMode,
   getAllEventAnnouncementChannels,
   getAllRareSpawnAnnouncementChannels,
   setRareSpawnAnnouncementChannel,
+  setRareSpawnAnnouncementMode,
   getMarketAnnouncementChannel,
   getAllMarketAnnouncementChannels,
   setMarketAnnouncementChannel,
@@ -679,13 +684,8 @@ function getChanceFromFlooredOdds(chance) {
 }
 
 const EVENT_SPAWN_ODDS = 150;
-function getEventSpawnChance(roleChanceBoost = 0, eventShinyPct = 0, shinyBonusActive = false) {
-  const tierMultiplier = 1 + (eventShinyPct / 100) * (70 / 27);
-  const chance = (1 / EVENT_SPAWN_ODDS)
-    * (1 + roleChanceBoost / 100)
-    * tierMultiplier
-    * (shinyBonusActive ? 1.25 : 1);
-  return getChanceFromFlooredOdds(chance) / 2;
+function getEventSpawnChance() {
+  return 1 / EVENT_SPAWN_ODDS;
 }
 let eventSpawnFormIds = [];
 let eventSpawnEntries = [];
@@ -3322,6 +3322,13 @@ async function handleBalldexHighscore(message) {
       SELECT user_id, species_id
       FROM user_balldex
       WHERE ball IN (${ballKeys.map(() => '?').join(', ')})
+        AND COALESCE(
+          (SELECT value FROM bot_settings
+            WHERE key = 'hide_highscore:balldex:' || user_balldex.user_id),
+          (SELECT value FROM bot_settings
+            WHERE key = 'hide_global_highscores:' || user_balldex.user_id),
+          'false'
+        ) != 'true'
       GROUP BY user_id, species_id
       HAVING COUNT(DISTINCT ball) = ?
     )
@@ -4031,10 +4038,7 @@ function rollSpawn(
     && (!entry.patreonOnly || eventPatreon)
   );
   const eventSpawnEligible = eventTicketActive && forcedEventPool.length > 0;
-  // Fishing event encounters are half as likely as land ones.
-  const eventChance = eventSpawnEligible ? getEventSpawnChance(
-    roleChanceBoost, getPatreonPerks(userId).eventShinyPct, isPlayerBonusActive('shiny')
-  ) * (poolName === 'water' ? 0.5 : 1) : 0;
+  const eventChance = eventSpawnEligible ? getEventSpawnChance() : 0;
   const eventSpawned = eventSpawnEligible && Math.random() < eventChance;
   if (eventSpawned) {
     const eventShinyWeight = (eventPatreon
@@ -4993,6 +4997,28 @@ function getMessageIncenseScope(message) {
 }
 const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set(['183625933041827840', '1352997432929288194']);
 
+function formatHelpDescription(description) {
+  return description.replace(/\n(?=• )/g, '\n\n');
+}
+
+function findCommandHelpLines(commandQuery, descriptions, prefix) {
+  const normalizedQuery = commandQuery.startsWith(prefix)
+    ? commandQuery.slice(prefix.length).trim().toLowerCase()
+    : commandQuery.trim().toLowerCase();
+  const queryParts = normalizedQuery.split(/\s+/);
+  return Array.from(new Set(descriptions
+    .flatMap((description) => description.split('\n'))
+    .filter((line) => (line.match(/`[^`]+`/g) || []).some((codeSpan) => {
+      const token = codeSpan.slice(1, -1).trim().toLowerCase();
+      if (!token.startsWith(prefix.toLowerCase())) return false;
+      const command = token.slice(prefix.length).trim();
+      if (command === normalizedQuery || command.startsWith(`${normalizedQuery} `)) return true;
+      return queryParts.length > 1
+        && command.startsWith(`${queryParts[0]} `)
+        && command.includes(queryParts.slice(1).join(' '));
+    }))));
+}
+
 async function sendPagedEmbeds(message, embeds, label) {
   let page = 0;
   const total = embeds.length;
@@ -5312,6 +5338,20 @@ async function handlePlayerHighscore(message, category) {
   });
 }
 
+async function handleBattleIconHighscore(message) {
+  const rows = getBattleIconHighscores();
+  const lines = rows.map((row, index) =>
+    `**${index + 1}.** <@${row.user_id}> — **${row.score.toLocaleString()}** battle icons`
+  );
+  return message.reply({
+    embeds: [new EmbedBuilder()
+      .setColor(0x0099ff)
+      .setTitle('🏆 Battle Icons Highscore — Top 10')
+      .setDescription(lines.length ? lines.join('\n') : '*No battle icons unlocked yet.*')],
+    allowedMentions: { parse: [] },
+  });
+}
+
 function isBotAdmin(message) {
   return isConfiguredBotAdmin(message);
 }
@@ -5474,7 +5514,7 @@ async function spawnWorldBossForUser(message, userId, requestedName = '') {
 
 function createWorldBossEmbed(boss, clientUser) {
   const template = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
-  const leaderboard = getBossLeaderboard();
+  const leaderboard = getBossLeaderboard(5, true);
   const registrationCount = getWorldBossRegistrationCount(boss.id);
   const totalDamage = db.prepare('SELECT COALESCE(SUM(damage), 0) AS total FROM boss_damage').get().total;
   const progressSize = 18;
@@ -5527,6 +5567,23 @@ function createWorldBossEmbed(boss, clientUser) {
 }
 
 // Personal battle panel shown to each trainer after they pick a Pokémon or use a move.
+function formatWorldBossStageSummary(battleSummary, raiderDrops) {
+  const stageLabels = { def: 'Defense', spdef: 'Sp. Def' };
+  const stageParts = battleSummary ? battleSummary.split(' · ') : [];
+  const defenseParts = Object.entries(stageLabels).flatMap(([key, label]) => {
+    const stagePart = stageParts.find((part) => part.startsWith(`${label} `));
+    const parsedStage = stagePart ? Number(stagePart.slice(label.length + 1)) : 0;
+    const battleStage = Number.isFinite(parsedStage) ? parsedStage : 0;
+    const combinedStage = Math.max(-6, Math.min(6, battleStage + (raiderDrops?.[key] || 0)));
+    if (!combinedStage) return [];
+    return [`${label} ${combinedStage > 0 ? '+' : ''}${combinedStage}`];
+  });
+  const otherParts = stageParts.filter((part) =>
+    !Object.values(stageLabels).some((label) => part.startsWith(`${label} `))
+  );
+  return [...otherParts, ...defenseParts].join(' · ');
+}
+
 function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], user }) {
   const template = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
   const players = db.prepare('SELECT COUNT(*) AS count FROM boss_damage').get().count;
@@ -5551,12 +5608,7 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
   const playerSummary = battleState?.mon ? battleFx.summarize(battleState.mon) : '';
   const bossBattleSummary = battleState?.boss ? battleFx.summarize(battleState.boss) : '';
   const raiderDrops = worldBossDefenceDrops.get(`${boss.id}:${user.id}`);
-  const dropParts = raiderDrops
-    ? [['def', 'Defense'], ['spdef', 'Sp. Def']]
-      .filter(([key]) => raiderDrops[key])
-      .map(([key, label]) => `${label} ${raiderDrops[key] > 0 ? '+' : ''}${raiderDrops[key]}`)
-    : [];
-  const bossSummary = [bossBattleSummary, ...dropParts].filter(Boolean).join(' · ');
+  const bossSummary = formatWorldBossStageSummary(bossBattleSummary, raiderDrops);
   const stageLines = (playerSummary || bossSummary)
     ? `${playerSummary ? `📈 **${state.pokemon.name}:** ${playerSummary}\n` : ''}` +
       `${bossSummary ? `📉 **${boss.name}:** ${bossSummary}\n` : ''}\n`
@@ -7173,6 +7225,58 @@ async function resolveAnnouncementChannels(rows) {
   return channels;
 }
 
+async function setupRareSpawnAnnouncementChannel(message, requestedMode) {
+  const guildId = message.guild.id;
+  const mode = requestedMode || getRareSpawnAnnouncementMode(guildId);
+  if (!['server', 'global'].includes(mode)) {
+    throw new TypeError('Rare-spawn mode must be "server" or "global".');
+  }
+  let channel = message.guild.channels.cache.find((candidate) =>
+    candidate.name === 'rarespawns' && candidate.type === ChannelType.GuildText
+  );
+  if (!channel) {
+    const botMember = message.guild.members.me;
+    if (!botMember?.permissions.has(PermissionsBitField.Flags.ManageChannels)) {
+      return message.reply(
+        'The bot needs the **Manage Channels** permission to create `#rarespawns`.'
+      );
+    }
+    try {
+      channel = await message.guild.channels.create({
+        name: 'rarespawns',
+        type: ChannelType.GuildText,
+        topic: 'First rare Pokémon catches per trainer: event Pokémon, Legendary, Shiny, and Gmax.',
+        reason: `Rare Pokémon announcement setup by ${message.author.tag}`,
+      });
+    } catch (error) {
+      console.error(`Failed to create rare-spawns channel in guild ${guildId}:`, error);
+      return message.reply('Could not create `#rarespawns`. Check the bot’s channel-management permissions.');
+    }
+  }
+  const permissions = channel.permissionsFor(message.guild.members.me);
+  if (!permissions?.has([
+    PermissionsBitField.Flags.SendMessages,
+    PermissionsBitField.Flags.EmbedLinks,
+  ])) {
+    return message.reply(`The bot needs permission to send messages and embeds in <#${channel.id}>.`);
+  }
+  setRareSpawnAnnouncementChannel(guildId, channel.id);
+  if (requestedMode) setRareSpawnAnnouncementMode(guildId, mode);
+  return message.reply(
+    `✅ Rare Pokémon announcements are set up in <#${channel.id}> using **${mode}** mode. ` +
+    (mode === 'global'
+      ? 'This channel will show rare catches from every configured server.'
+      : 'This channel will show only rare catches from this server.')
+  );
+}
+
+async function resolveRareSpawnAnnouncementChannels(guildId) {
+  const rows = getAllRareSpawnAnnouncementChannels().filter((row) =>
+    row.guild_id === guildId || getRareSpawnAnnouncementMode(row.guild_id) === 'global'
+  );
+  return resolveAnnouncementChannels(rows);
+}
+
 async function sendToChannels(channels, payload) {
   const results = [];
   for (const channel of channels) {
@@ -7685,7 +7789,7 @@ async function announceRareSpawn(guild, user, pokemon, source, { activity = 'fou
   } catch (error) {
     console.error('Failed to log rare spawn:', error);
   }
-  const rareChannels = await resolveAnnouncementChannels(getAllRareSpawnAnnouncementChannels());
+  const rareChannels = await resolveRareSpawnAnnouncementChannels(guild.id);
   if (!rareChannels.length) return;
 
   try {
@@ -7754,7 +7858,7 @@ async function announceBattleIconDrop(guild, user, iconIndex) {
   if (!guild) return;
   try {
     const wins = getBattleIconTrainerWins(user.id, iconIndex);
-    const rareChannels = await resolveAnnouncementChannels(getAllRareSpawnAnnouncementChannels());
+    const rareChannels = await resolveRareSpawnAnnouncementChannels(guild.id);
     if (!rareChannels.length) return;
     const trainerName = getNpcTrainerName(iconIndex);
     const emoji = getNpcIconEmojiOrBlank(iconIndex);
@@ -8476,7 +8580,7 @@ async function askForBall(
   const spawnAnnouncement =
     `${buddySprite ? `${buddySprite} ` : ''}${trainerIcon ? `${trainerIcon} ` : ''}**${message.author.username}** found a wild ` +
     `${pokemonSprite ? `${pokemonSprite} ` : ''}**${target.name}**!`;
-  const spawnMessageContent = [spawnAnnouncement, spawnBallDexIcons].filter(Boolean).join('\n');
+  const spawnMessageContent = spawnAnnouncement;
   const embed = new EmbedBuilder()
     .setColor(isEventOpen(halloweenEvent) && isEventChecklistSpawn(target)
       ? EVENT_EMBED_COLOR
@@ -8503,7 +8607,8 @@ async function askForBall(
           `Pokéballs: ${user.pokeballs} • Greatballs: ${user.greatballs}\n` +
           `Ultraballs: ${user.ultraballs} • Masterballs: ${user.masterballs}\n` +
           `Premierballs: ${user.premierballs}` +
-          `${isFishing ? `\nDiveballs: ${user.diveballs}` : ''}`)
+          `${isFishing ? `\nDiveballs: ${user.diveballs}` : ''}`) +
+      (spawnBallDexIcons ? `\n\n${spawnBallDexIcons}` : '')
     );
   const rareAlert = buildRareEncounterAlert(target, {
     userId, isFishing, guaranteedCatch, catchDisplayRarity, rarityData,
@@ -8970,15 +9075,19 @@ async function askForBall(
     }
     const experienceMessage = experienceLines.join('\n');
     const ballDexIcons = inline ? '' : getBallDexProgressDisplay(userId, target);
+    if (ballDexIcons) {
+      successEmbed.addFields({ name: 'Ball Dex Progress', value: ballDexIcons });
+    }
     const levelUpMessage = experienceResult?.levelUps.map((levelUp) =>
       `<:lvlup:1561369467467071679> • Congratulations, **${catcher.username}**! Your **${levelUp.nickname || levelUp.name}** is now level **${levelUp.to}**.`
     ).join('\n') || '';
     if (inline?.onCatch) inline.onCatch(target, coinsEarned);
     await editEncounter({
-      content: [ballDexIcons, experienceMessage, levelUpMessage].filter(Boolean).join('\n'),
+      content: [experienceMessage, levelUpMessage].filter(Boolean).join('\n'),
       embeds: [successEmbed],
       components: buildCatchOutcomeComponents(true),
     });
+    setTimeout(() => maybeSendChallengerInvite(message, catcher.id), 3000);
     for (const promo of getActivePromos()) {
       if (!rollPromoItemDrop(promo, isFishing ? 'fish' : 'catch', getPromoChanceMultiplier(userId, target.incenseActive))) continue;
       addUserItem(userId, promo.itemName, 1);
@@ -9336,13 +9445,13 @@ function buildChallengerListEmbed(user, userId) {
     .setColor(0x5865f2)
     .setTitle(`📨 ${user.username}'s Battle Invitations`)
     .setDescription(
-      `Each catch, fishing, or battle action has a 1-in-100 chance to trigger a challenger invitation.\n\n` +
+      `Each successful catch has a 1-in-100 chance to trigger a challenger invitation.\n\n` +
       `Type \`${PREFIX}ch <name/id>\` to start the battle.\n\n` +
       `All challenges have a *chance* to drop a special battle-exclusive ${EMOJIS.golden} Pokémon and their trainer battle icon.\n\n` +
       sections.join('\n\n') +
       `\n\n**Currently available Battle-exclusive Golden**\n${EMOJIS.golden} ${GOLDEN_TIMBURR_EMOJI} Golden Timburr`
     )
-    .setFooter({ text: 'Keep catching, fishing and battling to receive new invitations!' });
+    .setFooter({ text: 'Keep catching to receive new invitations!' });
 }
 
 async function sendLeagueHub(message, userId, categoryKey, initialRegion = null) {
@@ -12207,7 +12316,6 @@ async function handleSlashEncounter(interaction) {
     if (Date.now() - (patreonTierSyncedAt.get(user.id) || 0) > 600000) {
       await getPatreonTier(user.id);
     }
-    setTimeout(() => maybeSendChallengerInvite(message, user.id), 3000);
     const sendSpawn = (payload) => interaction.editReply(payload);
     return await (commandName === 'pokemon' || commandName === 'p'
       ? startRegularPokemonEncounter(message, user.id, sendSpawn)
@@ -13950,10 +14058,6 @@ async function handleMessageCreate(message) {
       await getPatreonTier(userId);
     }
 
-    if (['pokemon', 'p', 'fish', 'f', 'battle', 'b'].includes(command)) {
-      setTimeout(() => maybeSendChallengerInvite(message, userId), 3000);
-    }
-
     if (command === 'research') {
       const subcommand = args[0]?.toLowerCase();
       const user = getUser(userId);
@@ -14225,10 +14329,17 @@ async function handleMessageCreate(message) {
             : 'Your rare-spawn announcements will show your username.')
         );
       }
+      if (args[0]?.toLowerCase() === 'highscore') {
+        return message.reply(
+          `Highscore visibility is now per list. Use \`${PREFIX}profile toggle hs\` to see your settings, ` +
+          `or \`${PREFIX}profile toggle hs coins\` to change your PokéCoins list visibility.`
+        );
+      }
       if (args.length !== 1 || args[0]?.toLowerCase() !== 'cooldown') {
         return message.reply(
           `Usage: \`${PREFIX}toggle cooldown\`, \`${PREFIX}toggle market [on|off]\`, ` +
-          `\`${PREFIX}toggle balls [on|off]\`, or \`${PREFIX}toggle rarespawn [on|off]\`.`
+          `\`${PREFIX}toggle balls [on|off]\`, \`${PREFIX}toggle rarespawn [on|off]\`, ` +
+          `or \`${PREFIX}profile toggle hs [list] [on|off]\`.`
         );
       }
       const buildEmbed = () => {
@@ -15244,7 +15355,7 @@ async function handleMessageCreate(message) {
           title: '🎣 Fishing Commands',
           description:
             `• \`${PREFIX}fish\` / \`${PREFIX}f\` — Fish for Pokémon\n` +
-            `• \`${PREFIX}fish shop\` — Buy Diveballs for 50 Fishing Tokens each\n` +
+            `• \`${PREFIX}shop buy 14 [amount]\` — Buy Diveballs for 50 Fishing Tokens each\n` +
             `• \`${PREFIX}item info diveball\` — View Diveball details\n` +
             `• \`${PREFIX}rod\` — View or manage fishing rods\n` +
             `• \`${PREFIX}excl fish\` — View Fishing-exclusive Pokémon\n` +
@@ -15300,7 +15411,7 @@ async function handleMessageCreate(message) {
           embeds: [new EmbedBuilder()
             .setColor(0x0080ff)
             .setTitle(area.title)
-            .setDescription(area.description)
+            .setDescription(formatHelpDescription(area.description))
             .setFooter({ text: `Use ${PREFIX}help for all command categories` })],
         });
       }
@@ -15311,6 +15422,7 @@ async function handleMessageCreate(message) {
           .setTitle('📖 Umbreon Help — General & Catching')
           .setDescription(
             `Default prefix: \`${PREFIX}\`\n\n` +
+            `• \`${PREFIX}help [command]\` — Show details for one command\n` +
             `• \`${PREFIX}p\` / \`${PREFIX}pokemon\` — Spawn a wild Pokémon (8s cooldown)\n` +
             `• \`${PREFIX}fish\` / \`${PREFIX}f\` — Fish for Water-type Pokémon using your rod (20s cooldown)\n` +
             `• \`${PREFIX}repel [amount]\` — Use Repels to change wild land encounter rarity weights for 30 encounters each\n` +
@@ -15377,7 +15489,9 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}counters\` / \`${PREFIX}co\` — View successful catches since the last Legendary or Shiny catch for .p and .f\n` +
             `• \`${PREFIX}lb [amount|all]\` / \`${PREFIX}lootbox open [amount|all]\` — Open Lootboxes\n` +
             `• \`${PREFIX}bd [pokemon name/number]\` — View your Balldex or one Pokémon's; \`${PREFIX}highscore balldex\` — Top completed balldexes\n` +
-            `• \`${PREFIX}highscore coins|faction points|pokemon\` (alias \`${PREFIX}hs\`) — Top PokéCoin balances, faction points, or all-time catches\n` +
+            `• \`${PREFIX}highscore coins|faction points|pokemon|icons\` (alias \`${PREFIX}hs\`) — Top PokéCoin balances, faction points, catches, or battle icons\n` +
+            `• \`${PREFIX}profile toggle hs\` — View your visibility setting for each public highscore list\n` +
+            `• \`${PREFIX}profile toggle hs <list> [on|off]\` — Toggle or set visibility for coins, faction points, Pokémon, Balldex, icons, daily catchers, or World Boss\n` +
             `• \`${PREFIX}boxes\` — View the boxes you own and their quantities\n` +
             `• \`${PREFIX}open [box name] [amount|all]\` — Open boxes (no argument lists all box types)\n` +
             `• \`${PREFIX}shop buy <number|item> [amount]\` / \`${PREFIX}s b <number|item> [amount]\` — Buy shop items\n` +
@@ -15421,7 +15535,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}e cl\` — View event checklist progress\n` +
             `• \`${PREFIX}e cl claim\` — Claim an available checklist reward\n` +
             `• \`${PREFIX}s\` / \`${PREFIX}stats [@user]\` — View trainer statistics\n` +
-            `• \`${PREFIX}profile\` / \`${PREFIX}pr\` — View a trainer profile`
+            `• \`${PREFIX}profile\` / \`${PREFIX}pr\` — View a trainer profile; use \`${PREFIX}profile toggle hs <list>\` to change one highscore's visibility`
           )
           .setFooter({ text: 'Page 4/4 • Select a category below' }),
       };
@@ -15462,6 +15576,32 @@ async function handleMessageCreate(message) {
           `• \`${PREFIX}clan hs [daily|weekly|monthly|yearly|all time]\` — Clan highscores\n` +
           `• \`${PREFIX}market\` — Minimum listing prices: Legendary 40,000 • Shiny 75,000 • Golden 500,000`
         );
+      for (const embed of Object.values(helpPages)) {
+        embed.setDescription(formatHelpDescription(embed.data.description || ''));
+      }
+      if (requestedArea) {
+        const commandQuery = requestedArea.trim();
+        const displayCommand = commandQuery.startsWith(PREFIX)
+          ? commandQuery
+          : `${PREFIX}${commandQuery}`;
+        const matchedLines = findCommandHelpLines(
+          commandQuery,
+          Object.values(helpPages).map((embed) => embed.data.description || ''),
+          PREFIX
+        );
+        if (!matchedLines.length) {
+          return message.reply(
+            `No command help found for \`${displayCommand}\`. Use \`${PREFIX}help\` to browse the command categories.`
+          );
+        }
+        return message.reply({
+          embeds: [new EmbedBuilder()
+            .setColor(0x0080ff)
+            .setTitle(`📖 Command Help — ${displayCommand}`)
+            .setDescription(formatHelpDescription(matchedLines.join('\n')))
+            .setFooter({ text: `Use ${PREFIX}help to browse all command categories` })],
+        });
+      }
       const pageList = Object.values(helpPages);
       return sendPagedEmbeds(message, pageList, '📖 Umbreon Help');
     }
@@ -16224,6 +16364,19 @@ async function handleMessageCreate(message) {
       return message.reply(`✅ Rare-spawn announcements will be posted in <#${rareChannel.id}>.`);
     }
 
+    if (command === 'rarespawns') {
+      if (!message.guild) return message.reply('Rare-spawn channels can only be set inside a server.');
+      const canManage = isBotAdmin(message)
+        || message.member?.permissions.has(PermissionsBitField.Flags.ManageGuild);
+      if (!canManage) return message.reply('⛔ Only server managers can set up rare-spawn announcements.');
+      const mode = args[1]?.toLowerCase();
+      if (args[0]?.toLowerCase() !== 'setup' || args.length > 2
+          || (mode && !['server', 'global'].includes(mode))) {
+        return message.reply(`Usage: \`${PREFIX}rarespawns setup [server/global]\`.`);
+      }
+      return setupRareSpawnAnnouncementChannel(message, mode);
+    }
+
     if (command === 'admin' && args[0]?.toLowerCase() === 'rarespawns') {
       if (!isBotAdmin(message)) {
         return message.reply('⛔ Only a configured bot admin can configure rare-spawn announcements.');
@@ -16232,60 +16385,61 @@ async function handleMessageCreate(message) {
         return message.reply('Rare-spawn channels can only be configured inside a server.');
       }
       const action = args[1]?.toLowerCase();
-      if (action === 'setup' && args.length === 2) {
-        let channel = message.guild.channels.cache.find((candidate) =>
-          candidate.name === 'rarespawns' && candidate.type === ChannelType.GuildText
+      if (action === 'mode') {
+        if (args.length === 2) {
+          const mode = getRareSpawnAnnouncementMode(message.guild.id);
+          return message.reply(
+            `This server's rare-spawn channel is in **${mode}** mode. ` +
+            (mode === 'global'
+              ? 'It receives rare catches from every configured server.'
+              : 'It receives only rare catches from this server.')
+          );
+        }
+        const mode = args[2]?.toLowerCase();
+        if (args.length !== 3 || !['server', 'global'].includes(mode)) {
+          return message.reply(`Usage: \`${PREFIX}admin rarespawns mode server|global\`.`);
+        }
+        setRareSpawnAnnouncementMode(message.guild.id, mode);
+        return message.reply(
+          `✅ This server's rare-spawn channel now uses **${mode}** mode. ` +
+          (mode === 'global'
+            ? 'It will receive rare catches from every configured server.'
+            : 'It will receive only rare catches from this server.')
         );
-        if (!channel) {
-          const botMember = message.guild.members.me;
-          if (!botMember?.permissions.has(PermissionsBitField.Flags.ManageChannels)) {
-            return message.reply(
-              'The bot needs the **Manage Channels** permission to create `#rarespawns`.'
-            );
-          }
-          try {
-            channel = await message.guild.channels.create({
-              name: 'rarespawns',
-              type: ChannelType.GuildText,
-              topic: 'First rare Pokémon catches per trainer: event Pokémon, Legendary, Shiny, and Gmax.',
-              reason: `Rare Pokémon announcement setup by ${message.author.tag}`,
-            });
-          } catch (error) {
-            console.error(`Failed to create rare-spawns channel in guild ${message.guild.id}:`, error);
-            return message.reply('Could not create `#rarespawns`. Check the bot’s channel-management permissions.');
-          }
+      }
+      if (action === 'setup') {
+        if (args.length > 3 || (args[2] && !['server', 'global'].includes(args[2].toLowerCase()))) {
+          return message.reply(`Usage: \`${PREFIX}rarespawns setup [server/global]\`.`);
         }
-        const permissions = channel.permissionsFor(message.guild.members.me);
-        if (!permissions?.has([
-          PermissionsBitField.Flags.SendMessages,
-          PermissionsBitField.Flags.EmbedLinks,
-        ])) {
-          return message.reply(`The bot needs permission to send messages and embeds in <#${channel.id}>.`);
-        }
-        setRareSpawnAnnouncementChannel(message.guild.id, channel.id);
-        return message.reply(`✅ Rare Pokémon announcements are set up in <#${channel.id}>.`);
+        return setupRareSpawnAnnouncementChannel(message, args[2]?.toLowerCase());
       }
 
       if (action === 'channel') {
         if (args.length === 2) {
           const configuredChannelId = getRareSpawnAnnouncementChannel(message.guild.id);
+          const mode = getRareSpawnAnnouncementMode(message.guild.id);
           return message.reply(
             configuredChannelId
-              ? `Rare-spawn announcements are currently sent to <#${configuredChannelId}>.`
-              : `No rare-spawn channel is configured. Use \`${PREFIX}admin rarespawns setup\`.`
+              ? `Rare-spawn announcements are currently sent to <#${configuredChannelId}> in **${mode}** mode.`
+            : `No rare-spawn channel is configured. Use \`${PREFIX}rarespawns setup [server/global]\`.`
           );
         }
-        if (args.length !== 3) {
+        if (args.length !== 3 && args.length !== 4) {
           return message.reply(
-            `Usage: \`${PREFIX}admin rarespawns setup\`, ` +
-            `\`${PREFIX}admin rarespawns channel #channel\`, or ` +
+            `Usage: \`${PREFIX}rarespawns setup [server/global]\`, ` +
+            `\`${PREFIX}admin rarespawns channel #channel [server|global]\`, or ` +
             `\`${PREFIX}admin rarespawns channel off\`.`
           );
         }
         const channelArgument = args[2];
         if (['off', 'clear', 'disable'].includes(channelArgument.toLowerCase())) {
+          if (args.length !== 3) return message.reply(`Usage: \`${PREFIX}admin rarespawns channel off\`.`);
           setRareSpawnAnnouncementChannel(message.guild.id, null);
           return message.reply('Rare-spawn announcements are disabled for this server.');
+        }
+        const mode = args[3]?.toLowerCase();
+        if (mode && !['server', 'global'].includes(mode)) {
+          return message.reply(`Usage: \`${PREFIX}admin rarespawns channel #channel [server|global]\`.`);
         }
         const channelId = channelArgument.match(/^<#(\d+)>$/)?.[1] || channelArgument;
         if (!/^\d{17,20}$/.test(channelId)) {
@@ -16309,7 +16463,11 @@ async function handleMessageCreate(message) {
           return message.reply('The bot needs permission to send messages and embeds in that channel.');
         }
         setRareSpawnAnnouncementChannel(message.guild.id, channel.id);
-        return message.reply(`Rare-spawn announcements will be posted in <#${channel.id}>.`);
+        if (mode) setRareSpawnAnnouncementMode(message.guild.id, mode);
+        const activeMode = mode || getRareSpawnAnnouncementMode(message.guild.id);
+        return message.reply(
+          `Rare-spawn announcements will be posted in <#${channel.id}> using **${activeMode}** mode.`
+        );
       }
 
       if (action === 'log') {
@@ -16332,7 +16490,8 @@ async function handleMessageCreate(message) {
       }
 
       return message.reply(
-        `Use \`${PREFIX}admin rarespawns setup\` to configure the channel, or ` +
+        `Use \`${PREFIX}rarespawns setup [server/global]\` to configure the channel and choose its scope, ` +
+        `or \`${PREFIX}admin rarespawns mode server|global\` to change the scope later, or ` +
         `\`${PREFIX}admin rarespawns log [@user]\` to see who caught what.`
       );
     }
@@ -17328,7 +17487,9 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin worldboss channel #channel|off\` — World Boss announcements (no channel shows the current setting)\n` +
             `• \`${PREFIX}admin event channel #channel|off\` — Event announcements\n` +
             `• \`${PREFIX}admin market setup\` / \`channel #channel|off\` — Market listing announcements\n` +
-            `• \`${PREFIX}admin rarespawns setup\` / \`channel #channel|off\` — Create or set the rare-spawn channel\n` +
+            `• \`${PREFIX}rarespawns setup [server/global]\` — Create the rare-spawn channel and choose whether it shows this server's or global catches\n` +
+            `• \`${PREFIX}admin rarespawns channel #channel [server|global]\` / \`channel off\` — Set or disable the channel and choose its scope\n` +
+            `• \`${PREFIX}admin rarespawns mode server|global\` — Change this server channel's scope\n` +
             `• \`${PREFIX}giveaway set [#channel]\` — Giveaway channel (Manage Server)\n` +
             `• \`${PREFIX}lottery channel [#channel]\` — Lottery results channel (Manage Channels)\n` +
             `• \`${PREFIX}channel add boost\` — eligible Patreon supporters boost a channel for everyone with a +5% rate boost (up to 10 channels)\n` +
@@ -18070,7 +18231,7 @@ async function handleMessageCreate(message) {
           const settings = getRaritySettings();
           const lines = settings.map((rarity) =>
             `• **${rarity.name}** — ${rarity.spawn_weight} weight, ` +
-            `${rarity.catch_chance}% catch chance, ${Math.floor(rarity.encounter_rate)}% encounter rate ` +
+            `${rarity.catch_chance}% catch chance, ${Math.round(rarity.encounter_rate)}% encounter rate ` +
             `(${rarity.pokemon_count} Pokémon)`
           );
           return message.reply(`**Rarity settings**\n${lines.join('\n')}`);
@@ -18329,7 +18490,9 @@ async function handleMessageCreate(message) {
           `• \`${PREFIX}admin market stock <Pokémon|Pokédex number> <quantity> <price> [shiny]\`\n` +
           `• \`${PREFIX}p admin [shiny] <Pokémon name|Pokédex number>\` — bot-admin spawn; anyone can catch the spawned Pokémon\n` +
           `• \`${PREFIX}admin event channel #channel|off\`\n` +
-          `• \`${PREFIX}admin rarespawns setup\` — Create and configure the rare-spawn channel\n` +
+          `• \`${PREFIX}rarespawns setup [server/global]\` — Create the channel and choose whether it shows this server's or global catches\n` +
+          `• \`${PREFIX}admin rarespawns channel #channel [server|global]\` / \`channel off\` — Set or disable the channel and choose its scope\n` +
+          `• \`${PREFIX}admin rarespawns mode server|global\` — Change this server channel's scope\n` +
           `• Clan: \`${PREFIX}clan create|join|leave|disband|info\``
         );
       }
@@ -19300,18 +19463,7 @@ async function handleMessageCreate(message) {
     }
 
     if (command === 'fish' || command === 'f') {
-      if (args[0]?.toLowerCase() === 'shop') {
-        return message.reply({
-          embeds: [new EmbedBuilder()
-            .setColor(0x3498db)
-            .setAuthor({ name: '🎣 Fishing Shop' })
-            .setDescription(
-              `${EMOJIS.diveball} **Diveball** — 50 ${EMOJIS.fishingtoken} Fishing Tokens each\n\n` +
-              `Purchase with \`${PREFIX}shop buy 14 [amount]\`.`
-            )],
-        });
-      }
-      if (args.length) return message.reply(`Usage: \`${PREFIX}fish\` or \`${PREFIX}fish shop\`.`);
+      if (args.length) return message.reply(`Usage: \`${PREFIX}fish\`.`);
       return await startRegularFishingEncounter(message, userId);
     }
 
@@ -21016,10 +21168,14 @@ async function handleMessageCreate(message) {
           const count = species.filter((entry) => caughtBySpecies.get(entry.species_id)?.has(ball.key)).length;
           return `${ball.unlocked} ${count}/${species.length}`;
         });
-        return message.reply(
-          `**${targetUser.username}'s Balldex**\n` +
-          `Completed balldexes: **${totalComplete}/${species.length}**\n\n${ballTotals.join('\n')}`
-        );
+        return message.reply({
+          embeds: [new EmbedBuilder()
+            .setColor(0x3498db)
+            .setTitle(`${targetUser.username}'s Balldex`)
+            .setDescription(
+              `Completed balldexes: **${totalComplete}/${species.length}**\n\n${ballTotals.join('\n')}`
+            )],
+        });
       }
 
       const query = textArgs.join(' ').trim().toLowerCase();
@@ -21060,6 +21216,10 @@ async function handleMessageCreate(message) {
           `View a single Pokémon: ${PREFIX}bd {pokemon name/number}`,
         ].join('\n');
       };
+      const pageEmbed = () => new EmbedBuilder()
+        .setColor(0x3498db)
+        .setTitle(`${targetUser.username}'s Balldex`)
+        .setDescription(pageContent());
       const pageButtons = () => totalPages > 1
         ? [new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId('balldex:first').setEmoji('⏪').setStyle(ButtonStyle.Secondary).setDisabled(currentPage === 1),
@@ -21069,7 +21229,7 @@ async function handleMessageCreate(message) {
         )]
         : [];
 
-      const balldexMessage = await message.reply({ content: pageContent(), components: pageButtons() });
+      const balldexMessage = await message.reply({ embeds: [pageEmbed()], components: pageButtons() });
       if (totalPages === 1) return;
       const collector = balldexMessage.createMessageComponentCollector({
         componentType: ComponentType.Button,
@@ -21085,7 +21245,7 @@ async function handleMessageCreate(message) {
           else if (interaction.customId === 'balldex:prev') currentPage = Math.max(1, currentPage - 1);
           else if (interaction.customId === 'balldex:next') currentPage = Math.min(totalPages, currentPage + 1);
           else if (interaction.customId === 'balldex:last') currentPage = totalPages;
-          await interaction.update({ content: pageContent(), embeds: [], components: pageButtons() });
+          await interaction.update({ embeds: [pageEmbed()], components: pageButtons() });
         } catch (error) {
           console.error('Failed to update Balldex page:', error);
         }
@@ -25883,7 +26043,7 @@ async function handleMessageCreate(message) {
               `**You currently own:** ${EMOJIS.diveball} **${user.diveballs.toLocaleString()}x Diveball**\n\n` +
               `**Usage**\nUse the Diveball button or type \`db\` or \`dv\` during a \`${PREFIX}fish\` encounter.\n\n` +
               `**Method to obtain**\n` +
-              `• Purchase from \`${PREFIX}fish shop\` for 50 ${EMOJIS.fishingtoken} Fishing Tokens each.\n` +
+              `• Purchase from \`${PREFIX}shop buy 14\` for 50 ${EMOJIS.fishingtoken} Fishing Tokens each.\n` +
               `• Fishing quests`
             )
             .setThumbnail('https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/dive-ball.png')
@@ -30200,9 +30360,10 @@ async function handleMessageCreate(message) {
         pokemon: 'pokemon',
       }[requested];
       if (requested === 'balldex' && args.length === 1) return handleBalldexHighscore(message);
+      if (requested === 'icons' && args.length === 1) return handleBattleIconHighscore(message);
       if (category && args.length <= 2) return handlePlayerHighscore(message, category);
       return message.reply(
-        `Usage: \`${PREFIX}highscore coins|faction points|pokemon|balldex\` (alias \`${PREFIX}hs\`).`
+        `Usage: \`${PREFIX}highscore coins|faction points|pokemon|balldex|icons\` (alias \`${PREFIX}hs\`).`
       );
     }
 
@@ -30306,6 +30467,61 @@ async function handleMessageCreate(message) {
     }
 
     if (command === 'profile' || command === 'pr' || command === 'pro') {
+      if (args[0]?.toLowerCase() === 'toggle' && args[1]?.toLowerCase() === 'hs') {
+        const lists = {
+          coins: { category: 'coins', label: 'PokéCoins' },
+          coin: { category: 'coins', label: 'PokéCoins' },
+          faction: { category: 'faction_points', label: 'Faction Points' },
+          'faction points': { category: 'faction_points', label: 'Faction Points' },
+          pokemon: { category: 'pokemon', label: 'Pokémon Caught' },
+          catches: { category: 'pokemon', label: 'Pokémon Caught' },
+          balldex: { category: 'balldex', label: 'Balldex' },
+          icons: { category: 'icons', label: 'Battle Icons' },
+          'battle icons': { category: 'icons', label: 'Battle Icons' },
+          dailycatchers: { category: 'dailycatchers', label: 'Daily Catchers' },
+          'daily catchers': { category: 'dailycatchers', label: 'Daily Catchers' },
+          worldboss: { category: 'worldboss', label: 'World Boss' },
+          'world boss': { category: 'worldboss', label: 'World Boss' },
+        };
+        const listStatus = [
+          ['coins', 'PokéCoins'],
+          ['faction_points', 'Faction Points'],
+          ['pokemon', 'Pokémon Caught'],
+          ['balldex', 'Balldex'],
+          ['icons', 'Battle Icons'],
+          ['dailycatchers', 'Daily Catchers'],
+          ['worldboss', 'World Boss'],
+        ];
+        if (args.length === 2) {
+          const lines = listStatus.map(([category, label]) =>
+            `• **${label}:** ${getHighscoreListHidden(userId, category) ? 'hidden' : 'visible'}`
+          );
+          return message.reply(
+            `**Your highscore visibility**\n${lines.join('\n')}\n\n` +
+            `Use \`${PREFIX}profile toggle hs <list> [on|off]\` to change one list.`
+          );
+        }
+        if (args.length > 5) {
+          return message.reply(
+            `Usage: \`${PREFIX}profile toggle hs [coins|faction points|pokemon|balldex|icons|dailycatchers|worldboss] [on|off]\`.`
+          );
+        }
+        const requestedState = args[args.length - 1]?.toLowerCase();
+        const hasRequestedState = ['on', 'off'].includes(requestedState) && args.length > 3;
+        const listName = args.slice(2, hasRequestedState ? -1 : undefined).join(' ').toLowerCase();
+        const selected = lists[listName];
+        if (!selected) {
+          return message.reply(
+            `Usage: \`${PREFIX}profile toggle hs [coins|faction points|pokemon|balldex|icons|dailycatchers|worldboss] [on|off]\`.`
+          );
+        }
+        const current = getHighscoreListHidden(userId, selected.category);
+        const hidden = hasRequestedState ? requestedState === 'off' : !current;
+        setHighscoreListHidden(userId, selected.category, hidden);
+        return message.reply(
+          `✅ Your **${selected.label}** highscore visibility is now **${hidden ? 'hidden' : 'visible'}**.`
+        );
+      }
       if (args.length === 3 && args.join(' ').toLowerCase() === 'toggle worldboss image') {
         const showImage = toggleWorldBossImage(userId);
         return message.reply(`World Boss images are now **${showImage ? 'shown' : 'hidden'}** on your battle profile.`);

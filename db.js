@@ -334,6 +334,47 @@ function setRareSpawnNameHidden(userId, hidden) {
   return hidden;
 }
 
+const HIGHSCORE_PRIVACY_CATEGORIES = new Set([
+  'coins',
+  'faction_points',
+  'pokemon',
+  'balldex',
+  'icons',
+  'dailycatchers',
+  'worldboss',
+]);
+
+function getHighscoreListHidden(userId, category) {
+  assertUserId(userId);
+  if (!HIGHSCORE_PRIVACY_CATEGORIES.has(category)) {
+    throw new TypeError(`Unknown highscore privacy category "${category}".`);
+  }
+  const listValue = db.prepare(
+    'SELECT value FROM bot_settings WHERE key = ?'
+  ).get(`hide_highscore:${category}:${userId}`)?.value;
+  const value = listValue ?? db.prepare(
+    'SELECT value FROM bot_settings WHERE key = ?'
+  ).get(`hide_global_highscores:${userId}`)?.value ?? 'false';
+  if (!['true', 'false'].includes(value)) {
+    throw new Error(`Invalid ${category} highscore privacy setting "${value}" for user ${userId}.`);
+  }
+  return value === 'true';
+}
+
+function setHighscoreListHidden(userId, category, hidden) {
+  assertUserId(userId);
+  if (!HIGHSCORE_PRIVACY_CATEGORIES.has(category)) {
+    throw new TypeError(`Unknown highscore privacy category "${category}".`);
+  }
+  if (typeof hidden !== 'boolean') throw new TypeError('hidden must be a boolean.');
+  db.prepare(`
+    INSERT INTO bot_settings (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(`hide_highscore:${category}:${userId}`, String(hidden));
+  return hidden;
+}
+
 const BALL_BUTTON_KEYS = ['pb', 'gb', 'ub', 'mb', 'prb', 'dv'];
 
 function getBallButtonOrder(userId) {
@@ -1456,6 +1497,20 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS boss_damage_leaderboard_idx ON boss_damage(damage DESC);
   CREATE INDEX IF NOT EXISTS world_boss_rewards_user_idx ON world_boss_rewards(user_id);
 `);
+
+const legacyRareSpawnMode = db.prepare(
+  "SELECT value FROM bot_settings WHERE key = 'rare_spawn_announcement_mode'"
+).get()?.value;
+if (legacyRareSpawnMode && !['server', 'global'].includes(legacyRareSpawnMode)) {
+  throw new Error(`Invalid legacy rare-spawn announcement mode "${legacyRareSpawnMode}".`);
+}
+if (legacyRareSpawnMode) {
+  db.prepare(`
+    INSERT OR IGNORE INTO bot_settings (key, value)
+    SELECT 'rare_spawn_announcement_mode:' || guild_id, ?
+    FROM rare_spawn_announcement_channels
+  `).run(legacyRareSpawnMode);
+}
 
 db.transaction(() => {
   db.exec(`
@@ -4636,6 +4691,26 @@ function getBattleIconRank(userId) {
   `).get(own).rank;
 }
 
+function getBattleIconHighscores(limit = 10) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError('Battle icon highscore limit must be between 1 and 100.');
+  }
+  return db.prepare(`
+    SELECT battle_icons.user_id, COUNT(*) AS score
+    FROM battle_icons
+    WHERE COALESCE(
+      (SELECT value FROM bot_settings
+        WHERE key = 'hide_highscore:icons:' || battle_icons.user_id),
+      (SELECT value FROM bot_settings
+        WHERE key = 'hide_global_highscores:' || battle_icons.user_id),
+      'false'
+    ) != 'true'
+    GROUP BY battle_icons.user_id
+    ORDER BY score DESC, battle_icons.user_id ASC
+    LIMIT ?
+  `).all(limit);
+}
+
 function setSelectedBattleIcon(userId, npcIndex) {
   db.prepare(`
     INSERT INTO battle_icon_selected (user_id, npc_index) VALUES (?, ?)
@@ -7607,13 +7682,26 @@ function getWorldBossRegistrationCount(bossId) {
   ).get(bossId).count;
 }
 
-function getBossLeaderboard(limit = 10) {
+function getBossLeaderboard(limit = 10, publicOnly = false) {
   if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 1000) {
     throw new TypeError('Leaderboard limit must be between 1 and 1000.');
   }
-  return db.prepare(
-    'SELECT user_id, damage, last_hit FROM boss_damage ORDER BY damage DESC, last_hit ASC LIMIT ?'
-  ).all(limit);
+  if (typeof publicOnly !== 'boolean') throw new TypeError('publicOnly must be a boolean.');
+  const privacyFilter = publicOnly
+    ? `WHERE COALESCE(
+        (SELECT value FROM bot_settings
+          WHERE key = 'hide_highscore:worldboss:' || boss_damage.user_id),
+        (SELECT value FROM bot_settings
+          WHERE key = 'hide_global_highscores:' || boss_damage.user_id),
+        'false'
+      ) != 'true'`
+    : '';
+  return db.prepare(`
+    SELECT user_id, damage, last_hit FROM boss_damage
+    ${privacyFilter}
+    ORDER BY damage DESC, last_hit ASC
+    LIMIT ?
+  `).all(limit);
 }
 
 function recordWorldBossFight(userId, bossId) {
@@ -7834,6 +7922,13 @@ function getWorldBossHighscores() {
     FROM players
     LEFT JOIN damage_totals ON damage_totals.user_id = players.user_id
     LEFT JOIN reward_totals ON reward_totals.user_id = players.user_id
+    WHERE COALESCE(
+      (SELECT value FROM bot_settings
+        WHERE key = 'hide_highscore:worldboss:' || players.user_id),
+      (SELECT value FROM bot_settings
+        WHERE key = 'hide_global_highscores:' || players.user_id),
+      'false'
+    ) != 'true'
     ORDER BY mvps DESC, damage DESC, players.user_id ASC
     LIMIT 100
   `).all();
@@ -8886,6 +8981,13 @@ function getDailyCatchLeaderboard(timestamp = Date.now()) {
     SELECT user_id, username, catches
     FROM daily_catch_counts
     WHERE reset_day = ?
+      AND COALESCE(
+        (SELECT value FROM bot_settings
+          WHERE key = 'hide_highscore:dailycatchers:' || daily_catch_counts.user_id),
+        (SELECT value FROM bot_settings
+          WHERE key = 'hide_global_highscores:' || daily_catch_counts.user_id),
+        'false'
+      ) != 'true'
     ORDER BY catches DESC, username COLLATE NOCASE ASC, user_id ASC
     LIMIT 10
   `).all(getDailyResetDay(timestamp));
@@ -10081,6 +10183,34 @@ function getRareSpawnAnnouncementChannel(guildId) {
   ).get(guildId)?.channel_id || null;
 }
 
+function getRareSpawnAnnouncementMode(guildId) {
+  if (typeof guildId !== 'string' || !guildId) {
+    throw new TypeError('A valid guild ID is required.');
+  }
+  const mode = db.prepare(
+    'SELECT value FROM bot_settings WHERE key = ?'
+  ).get(`rare_spawn_announcement_mode:${guildId}`)?.value || 'global';
+  if (!['server', 'global'].includes(mode)) {
+    throw new Error(`Invalid rare-spawn announcement mode "${mode}" for guild "${guildId}".`);
+  }
+  return mode;
+}
+
+function setRareSpawnAnnouncementMode(guildId, mode) {
+  if (typeof guildId !== 'string' || !guildId) {
+    throw new TypeError('A valid guild ID is required.');
+  }
+  if (!['server', 'global'].includes(mode)) {
+    throw new TypeError('Rare-spawn announcement mode must be "server" or "global".');
+  }
+  db.prepare(`
+    INSERT INTO bot_settings (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(`rare_spawn_announcement_mode:${guildId}`, mode);
+  return mode;
+}
+
 function setRareSpawnAnnouncementChannel(guildId, channelId) {
   if (typeof guildId !== 'string' || !guildId) {
     throw new TypeError('A valid guild ID is required.');
@@ -10712,6 +10842,11 @@ function getPlayerHighscores(category, limit = 10) {
       SELECT id AS user_id, coins AS score
       FROM users
       WHERE coins > 0
+        AND COALESCE(
+          (SELECT value FROM bot_settings WHERE key = 'hide_highscore:coins:' || users.id),
+          (SELECT value FROM bot_settings WHERE key = 'hide_global_highscores:' || users.id),
+          'false'
+        ) != 'true'
       ORDER BY coins DESC, id ASC
       LIMIT ?
     `,
@@ -10719,6 +10854,13 @@ function getPlayerHighscores(category, limit = 10) {
       SELECT user_id, points AS score
       FROM user_factions
       WHERE points > 0
+        AND COALESCE(
+          (SELECT value FROM bot_settings
+            WHERE key = 'hide_highscore:faction_points:' || user_factions.user_id),
+          (SELECT value FROM bot_settings
+            WHERE key = 'hide_global_highscores:' || user_factions.user_id),
+          'false'
+        ) != 'true'
       ORDER BY points DESC, user_id ASC
       LIMIT ?
     `,
@@ -10731,6 +10873,11 @@ function getPlayerHighscores(category, limit = 10) {
             WHERE catches.user_id = users.id AND catches.counted_as_catch = 1
           )) AS score
         FROM users
+        WHERE COALESCE(
+          (SELECT value FROM bot_settings WHERE key = 'hide_highscore:pokemon:' || users.id),
+          (SELECT value FROM bot_settings WHERE key = 'hide_global_highscores:' || users.id),
+          'false'
+        ) != 'true'
       )
       WHERE score > 0
       ORDER BY score DESC, user_id ASC
@@ -11414,6 +11561,8 @@ module.exports = {
   setCooldownNotificationMode,
   getRareSpawnNameHidden,
   setRareSpawnNameHidden,
+  getHighscoreListHidden,
+  setHighscoreListHidden,
   logRareSpawn,
   getRareSpawnLog,
   getMarketCompletionNotificationsEnabled,
@@ -11538,6 +11687,7 @@ module.exports = {
   grantGuaranteedBattleIconDrop,
   getUnlockedBattleIcons,
   getBattleIconRank,
+  getBattleIconHighscores,
   setSelectedBattleIcon,
   getSelectedBattleIcon,
   recordBattleTrainerFight,
@@ -11658,9 +11808,11 @@ module.exports = {
   getUserEventCatchCounts,
   getEventAnnouncementChannel,
   getRareSpawnAnnouncementChannel,
+  getRareSpawnAnnouncementMode,
   getAllEventAnnouncementChannels,
   getAllRareSpawnAnnouncementChannels,
   setRareSpawnAnnouncementChannel,
+  setRareSpawnAnnouncementMode,
   claimRareSpawnAnnouncement,
   releaseRareSpawnAnnouncement,
   getWorldBossAnnouncementChannel,
