@@ -7668,6 +7668,30 @@ test('forfeit confirmation and cancellation preserve the other World Boss contro
     ['worldboss:forfeit:1', 'worldboss:restore:1']);
 });
 
+test('World Boss team updates are blocked during active battles', async () => {
+  const source = extract(
+    indexSource,
+    "      if (subCommand === 'update') {",
+    "\n      if (subCommand === 'fight'"
+  );
+  const replies = [];
+  const ctx = vm.createContext({
+    activeWorldBossPlayers: new Map([[42, new Map([['player', {}]])]]),
+    boss: { id: 42, name: 'Test Boss' },
+    subCommand: 'update',
+    userId: 'player',
+    PREFIX: '.',
+    message: { reply: async (content) => replies.push(content) },
+    getUserTeam: () => { throw new Error('Active battle check should run before reading the team.'); },
+  });
+  vm.runInContext(`async function updateTeam() { ${source} }`, ctx);
+
+  await ctx.updateTeam();
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /cannot update your World Boss team during an active battle/);
+  assert.match(replies[0], /Forfeit the battle/);
+});
+
 test('evolution keeps held items on original forms and preserves target-form items', () => {
   const db = new Database(':memory:');
   db.exec(`

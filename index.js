@@ -6540,6 +6540,11 @@ async function startWorldBossBattle(message, boss, userId, team) {
         faintedPlayers.delete(playerId);
         teamStatesByPlayer.delete(playerId);
         worldBossDefenceDrops.delete(`${boss.id}:${playerId}`);
+        activeWorldBossBattles.delete(bossMessage.id);
+        if (activeWorldBossRaidHandlers.get(`${boss.id}:${playerId}`) === handler) {
+          activeWorldBossRaidHandlers.delete(`${boss.id}:${playerId}`);
+        }
+        collector.stop('forfeited');
         await interaction.update({
           embeds: [makeEmbed(
             '🏳️ World Boss Battle Forfeited',
@@ -19175,6 +19180,12 @@ async function handleMessageCreate(message) {
         );
       }
       if (subCommand === 'update') {
+        if (activeWorldBossPlayers.get(boss.id)?.has(userId)) {
+          return message.reply(
+            `❌ You cannot update your World Boss team during an active battle. ` +
+            `Forfeit the battle from its panel before using \`${PREFIX}wb update\`.`
+          );
+        }
         const team = getUserTeam(userId);
         if (!team.length) {
           return message.reply(
