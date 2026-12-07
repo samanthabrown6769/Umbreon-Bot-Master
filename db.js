@@ -10421,15 +10421,15 @@ const LOTTERY_MAX_TICKETS_PER_USER = 10000;
 const LOTTERY_BASE_JACKPOT = 5000000;
 // 1st place golden prize per draw day (EST). null = coins only.
 const LOTTERY_SCHEDULE = {
-  0: { name: 'Golden Eevee', speciesId: 133 }, // Sunday
-  1: null, // Monday
-  3: { name: 'Golden Zorua', speciesId: 570 }, // Wednesday
+  0: { name: 'Golden Gimmighoul', speciesId: 999 }, // Sunday
+  2: { name: 'Golden Ditto', speciesId: 132 }, // Tuesday
+  4: { name: 'Golden Skitty', speciesId: 300 }, // Thursday
   5: null, // Friday
 };
 
-// Next Sun/Mon/Wed/Fri at 8:00 PM fixed EST (01:00 UTC).
+// Next Tue/Thu/Fri/Sun at 8:00 PM fixed EST (01:00 UTC).
 function getNextLotteryDrawTime(now = Date.now()) {
-  const validDays = new Set([0, 1, 3, 5]);
+  const validDays = new Set([0, 2, 4, 5]);
   const base = new Date(now);
   for (let offset = 0; offset <= 8; offset++) {
     const candidate = new Date(base);
@@ -10447,6 +10447,12 @@ function getLotteryState() {
   if (!state) {
     db.prepare('INSERT INTO lottery_state (id, jackpot, ends_at) VALUES (1, ?, ?)')
       .run(LOTTERY_BASE_JACKPOT, getNextLotteryDrawTime());
+    state = db.prepare('SELECT * FROM lottery_state WHERE id = 1').get();
+  }
+  const scheduledDay = new Date(state.ends_at - 5 * 60 * 60 * 1000).getUTCDay();
+  if (!Object.hasOwn(LOTTERY_SCHEDULE, scheduledDay)) {
+    db.prepare('UPDATE lottery_state SET ends_at = ? WHERE id = 1')
+      .run(getNextLotteryDrawTime());
     state = db.prepare('SELECT * FROM lottery_state WHERE id = 1').get();
   }
   return state;

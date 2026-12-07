@@ -3042,7 +3042,13 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   joltik: { shiny: '<:1595:1573354915529756833>' },
   shelmet: { shiny: '<:1616:1573354917760868473>' },
   larvesta: { shiny: '<:1636:1573354920055275601>' },
-  skitty: { shiny: '<:1300:1573354922215215246>' },
+  ditto: { normal: '<:132:1579561074402001058>', golden: '<:9132:1579561071868518512>' },
+  skitty: {
+    normal: '<:300:1579561065660944406>',
+    shiny: '<:1300:1573354922215215246>',
+    golden: '<:9300:1579561063148687461>',
+  },
+  gimmighoul: { normal: '<:999:1579561069934944278>', golden: '<:9999:1579561068114747465>' },
   minun: { shiny: '<:1312:1573354924526403737>' },
   'mega metagross': { shiny: '<:7137:1573354926606917753>' },
   'metagross mega': { shiny: '<:7137:1573354926606917753>' },
@@ -8580,7 +8586,7 @@ async function askForBall(
   const spawnAnnouncement =
     `${buddySprite ? `${buddySprite} ` : ''}${trainerIcon ? `${trainerIcon} ` : ''}**${message.author.username}** found a wild ` +
     `${pokemonSprite ? `${pokemonSprite} ` : ''}**${target.name}**!`;
-  const spawnMessageContent = spawnAnnouncement;
+  const spawnMessageContent = `${spawnAnnouncement}${spawnBallDexIcons ? `\n${spawnBallDexIcons}` : ''}`;
   const embed = new EmbedBuilder()
     .setColor(isEventOpen(halloweenEvent) && isEventChecklistSpawn(target)
       ? EVENT_EMBED_COLOR
@@ -8607,8 +8613,7 @@ async function askForBall(
           `Pokéballs: ${user.pokeballs} • Greatballs: ${user.greatballs}\n` +
           `Ultraballs: ${user.ultraballs} • Masterballs: ${user.masterballs}\n` +
           `Premierballs: ${user.premierballs}` +
-          `${isFishing ? `\nDiveballs: ${user.diveballs}` : ''}`) +
-      (spawnBallDexIcons ? `\n\n${spawnBallDexIcons}` : '')
+          `${isFishing ? `\nDiveballs: ${user.diveballs}` : ''}`)
     );
   const rareAlert = buildRareEncounterAlert(target, {
     userId, isFishing, guaranteedCatch, catchDisplayRarity, rarityData,
@@ -9075,15 +9080,12 @@ async function askForBall(
     }
     const experienceMessage = experienceLines.join('\n');
     const ballDexIcons = inline ? '' : getBallDexProgressDisplay(userId, target);
-    if (ballDexIcons) {
-      successEmbed.addFields({ name: 'Ball Dex Progress', value: ballDexIcons });
-    }
     const levelUpMessage = experienceResult?.levelUps.map((levelUp) =>
       `<:lvlup:1561369467467071679> • Congratulations, **${catcher.username}**! Your **${levelUp.nickname || levelUp.name}** is now level **${levelUp.to}**.`
     ).join('\n') || '';
     if (inline?.onCatch) inline.onCatch(target, coinsEarned);
     await editEncounter({
-      content: [experienceMessage, levelUpMessage].filter(Boolean).join('\n'),
+      content: [experienceMessage, levelUpMessage, ballDexIcons].filter(Boolean).join('\n'),
       embeds: [successEmbed],
       components: buildCatchOutcomeComponents(true),
     });
@@ -11758,6 +11760,14 @@ async function handleGift(message, userId, args) {
     );
   }
   if (!sentLines.length) return message.reply('❌ Those Pokémon can no longer be gifted.');
+  try {
+    await targetUser.send(
+      `🎁 **You received Pokémon gifts from ${message.author.username}!**\n` +
+      `${sentLines.join(', ')}\n\nUse \`${PREFIX}gift claim\` to add them to your box.`
+    );
+  } catch (error) {
+    console.error(`Failed to DM Pokémon gift notification to ${targetId}:`, error);
+  }
   return message.reply({
     content: `🎁 Sent **${sentLines.join(', ')}** to ${targetUser.username}'s gift inventory! They can use \`${PREFIX}gift claim\`.` +
       (savedTeamBlockedNames.size
@@ -15849,8 +15859,8 @@ async function handleMessageCreate(message) {
       const endsText = diffMs >= 3600000
         ? `in ${Math.floor(diffMs / 3600000)} hours`
         : `in ${Math.max(0, Math.floor(diffMs / 60000))} minutes`;
-      const dayNames = { 0: 'Sunday', 1: 'Monday', 3: 'Wednesday', 5: 'Friday' };
-      const goldenScheduleLines = [0, 1, 3, 5].map((day) => {
+      const dayNames = { 0: 'Sunday', 2: 'Tuesday', 4: 'Thursday', 5: 'Friday' };
+      const goldenScheduleLines = [2, 4, 5, 0].map((day) => {
         const prize = LOTTERY_SCHEDULE[day];
         const text = prize ? `${EMOJIS.golden} ${prize.name}` : 'PokéCoins only';
         return day === drawDay
@@ -15881,7 +15891,7 @@ async function handleMessageCreate(message) {
           `**Your Lottery Entries** • **Your Win Percentage** • **Total Tickets**\n` +
           `🎟️ ${userTickets.toLocaleString()} • 📈 ${winPercentage}% • 📊 ${totalTickets.toLocaleString()}`
         )
-        .setFooter({ text: 'Winners are drawn every Mon, Wed, Fri & Sun at 9pm (EST)' });
+        .setFooter({ text: 'Winners are drawn every Tue, Thu, Fri & Sun at 9pm (EST)' });
       if (nextGoldenPrize) embed.setThumbnail(getGoldenSpriteUrl(nextGoldenPrize.speciesId));
       return message.reply({ embeds: [embed] });
     }
@@ -21468,7 +21478,12 @@ async function handleMessageCreate(message) {
             },
             { name: 'Ingame', value: `🌐 ${ingameCount.toLocaleString()}`, inline: true },
             { name: 'Seen / Owned', value: `📜 ${seenCount.toLocaleString()} / 👤 ${ownedCount.toLocaleString()}`, inline: true },
-            { name: 'Base Stats', value: `⚔️ ${pokemon.base_atk}  🛡️ ${pokemon.base_def}  ❤️ ${pokemon.base_hp}  ⚡ ${pokemon.base_spd}`, inline: true },
+            {
+              name: 'Base Stats',
+              value: `HP ${pokemon.base_hp} • Atk ${pokemon.base_atk} • Def ${pokemon.base_def}\n` +
+                `Sp. Atk ${pokemon.base_spa} • Sp. Def ${pokemon.base_spdef} • Speed ${pokemon.base_spd}`,
+              inline: true,
+            },
             { name: 'Base Stat Total', value: `${pokemon.base_stat_total}`, inline: true }
           )
           .setFooter({

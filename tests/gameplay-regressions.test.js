@@ -449,6 +449,53 @@ test('lottery draw selects all winners from ticket-weighted entries', () => {
   } finally { state.db.close(); }
 });
 
+test('lottery schedule uses the requested weekly draw days and golden prizes', () => {
+  const ctx = vm.createContext({ Date });
+  vm.runInContext(
+    `${extract(dbSource, 'const LOTTERY_SCHEDULE = {', '\nfunction getLotteryState()')}\n` +
+      'globalThis.schedule = LOTTERY_SCHEDULE;\n' +
+      'globalThis.nextDrawTime = getNextLotteryDrawTime;',
+    ctx
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.schedule)), {
+    0: { name: 'Golden Gimmighoul', speciesId: 999 },
+    2: { name: 'Golden Ditto', speciesId: 132 },
+    4: { name: 'Golden Skitty', speciesId: 300 },
+    5: null,
+  });
+  for (const [start, expectedDay] of [
+    ['2026-12-07T02:00:00Z', 2],
+    ['2026-12-09T02:00:00Z', 4],
+    ['2026-12-11T02:00:00Z', 5],
+    ['2026-12-12T02:00:00Z', 0],
+  ]) {
+    const drawTime = ctx.nextDrawTime(Date.parse(start));
+    assert.equal(new Date(drawTime - 5 * 60 * 60 * 1000).getUTCDay(), expectedDay);
+  }
+});
+
+test('lottery moves a persisted draw off weekdays removed from the schedule', () => {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE lottery_state (id INTEGER PRIMARY KEY, jackpot INTEGER, ends_at INTEGER);
+    INSERT INTO lottery_state VALUES (1, 5000000, ${Date.parse('2026-12-08T01:00:00Z')});
+  `);
+  const FixedDate = class extends Date {
+    static now() { return Date.parse('2026-12-07T18:00:00Z'); }
+  };
+  const ctx = vm.createContext({ db, Date: FixedDate, LOTTERY_BASE_JACKPOT: 5000000 });
+  try {
+    vm.runInContext(
+      `${extract(dbSource, 'const LOTTERY_SCHEDULE = {', '\nfunction getUserLotteryStats(')}\n` +
+        'globalThis.state = getLotteryState();',
+      ctx
+    );
+    assert.equal(ctx.state.ends_at, Date.parse('2026-12-09T01:00:00Z'));
+  } finally {
+    db.close();
+  }
+});
+
 test('reply mentions do not become command targets unless explicitly mentioned', () => {
   const ctx = vm.createContext({});
   vm.runInContext(extract(indexSource, 'function ignoreImplicitReplyMention(', '\nconst originalResolveBody'), ctx);
@@ -1740,9 +1787,9 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.equal(spawnContext.spawnBallDexDisplay, 'Ball Dex display');
   assert.equal(
     spawnContext.spawnMessageContent,
-    'trainer-icon **Trainer** found a wild <:Combee:123> **Combee**!'
+    'trainer-icon **Trainer** found a wild <:Combee:123> **Combee**!\nBall Dex display'
   );
-  assert.match(spawnEmbed.description, /Ball Dex display/);
+  assert.doesNotMatch(spawnEmbed.description, /Ball Dex display/);
   spawnContext.getUserBuddy = () => ({ name: 'Espeon', is_golden: 1 });
   spawnContext.buildSpawnEmbed();
   assert.match(spawnContext.spawnMessageContent, /<:9196:1562183880696529027> trainer-icon \*\*Trainer\*\*/);
@@ -1770,7 +1817,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   const successCatchSource = indexSource.slice(indexSource.indexOf('const levelUpMessage ='));
   const catchEdit = extract(successCatchSource, 'await editEncounter({', '\n    });');
   assert.match(encounterCode, /const ballDexIcons = inline \? '' : getBallDexProgressDisplay/);
-  assert.match(catchEdit, /content: \[experienceMessage, levelUpMessage\]/);
+  assert.match(catchEdit, /content: \[experienceMessage, levelUpMessage, ballDexIcons\]/);
   assert.match(catchEdit, /embeds: \[successEmbed\]/);
 });
 
@@ -1792,23 +1839,29 @@ test('successful catch edits show a disabled check-mark button', async () => {
   assert.equal(button.emoji.name, '✅');
 });
 
-test('successful catch Balldex progress is rendered as an embed field', () => {
+test('successful catch Balldex progress is rendered in message text outside the embed', async () => {
+  const edits = [];
   const context = vm.createContext({
     inline: null,
     getBallDexProgressDisplay: () => '**Ball Dex:** ball icons `[2/5]`',
     userId: 'trainer',
     target: { name: 'Pikachu' },
+    experienceMessage: 'Catch experience',
+    experienceResult: { levelUps: [] },
+    catcher: { username: 'Trainer' },
+    coinsEarned: 0,
     successEmbed: new EmbedBuilder().setDescription('Caught Pikachu.'),
+    editEncounter: async (payload) => edits.push(payload),
+    buildCatchOutcomeComponents: () => [],
   });
   const code = extract(
     indexSource,
     '    const ballDexIcons = inline ?',
-    '\n    const levelUpMessage ='
+    '\n    setTimeout(() => maybeSendChallengerInvite'
   );
-  vm.runInContext(code, context);
-  const embed = context.successEmbed.toJSON();
-  assert.equal(embed.fields[0].name, 'Ball Dex Progress');
-  assert.match(embed.fields[0].value, /\[2\/5\]/);
+  await vm.runInContext(`(async () => { ${code} })()`, context);
+  assert.match(edits[0].content, /\[2\/5\]/);
+  assert.equal(edits[0].embeds[0].toJSON().fields, undefined);
 });
 
 test('encounter text shows the actual channel boost and omits it when inactive', () => {
@@ -2328,6 +2381,7 @@ test('Pokédex card displays the selected variant Dex number', () => {
   const dexCard = extract(indexSource, 'const dexCard = (pokemon) => {', '\n      const formRows =');
   assert.match(dexCard, /const dexNumber = goldenEntry[\s\S]*?shinyEntry \? shinyDexNumber : regularDexNumber;/);
   assert.match(dexCard, /\{ name: 'Dex Number', value: `#\$\{dexNumber\}`/);
+  assert.match(dexCard, /Sp\. Atk \$\{pokemon\.base_spa\} • Sp\. Def \$\{pokemon\.base_spdef\}/);
 });
 
 test('sent and claimed gifts display each Pokémon rarity and variant emblem', async () => {
@@ -2352,7 +2406,9 @@ test('sent and claimed gifts display each Pokémon rarity and variant emblem', a
   ];
   const replies = [];
   const adminAlerts = [];
+  const dms = [];
   const recipient = { id: 'recipient', username: 'Recipient', bot: false };
+  recipient.send = async (content) => dms.push(content);
   const ctx = vm.createContext({
     db, PREFIX: '.', console, parseAmount: Number,
     client: { users: { fetch: async () => recipient } },
@@ -2378,6 +2434,9 @@ test('sent and claimed gifts display each Pokémon rarity and variant emblem', a
   assert.match(replies.at(-1).content, /\[Legendary\] Mewtwo/);
   assert.match(replies.at(-1).content, /\[shiny\] Bulbasaur/);
   assert.match(replies.at(-1).content, /\[golden\] Bulbasaur/);
+  assert.equal(dms.length, 1);
+  assert.match(dms[0], /received Pokémon gifts from Sender/);
+  assert.match(dms[0], /\.gift claim/);
   await ctx.handleGift(ctx.message, 'recipient', ['claim']);
   const claimed = replies.at(-1).embeds[0].description;
   assert.match(claimed, /\[Common\] Bulbasaur/);
@@ -2408,6 +2467,7 @@ test('gift selection ignores remembered World Boss teams but protects active and
     const sent = [];
     const replies = [];
     const recipient = { id: 'recipient', username: 'Recipient', bot: false };
+    recipient.send = async () => {};
     const ctx = vm.createContext({
       db, PREFIX: '.', console, parseAmount: Number,
       client: { users: { fetch: async () => recipient } },
@@ -5389,6 +5449,12 @@ test('Grimer, Muk, and Walking Wake use their supplied sprite emojis', () => {
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Muk', isShiny: true }), '<:1089:1569451543160430724>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake' }), '<:7973:1568037632376569968>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake', isShiny: true }), '<:7974:1568037630292140142>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Ditto' }), '<:132:1579561074402001058>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Ditto', isGolden: true }), '<:9132:1579561071868518512>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Skitty' }), '<:300:1579561065660944406>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Skitty', isGolden: true }), '<:9300:1579561063148687461>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gimmighoul' }), '<:999:1579561069934944278>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gimmighoul', isGolden: true }), '<:9999:1579561068114747465>');
 });
 
 test('new shiny and golden sprite emojis are used for their Pokémon variants', () => {

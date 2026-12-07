@@ -143,6 +143,15 @@ test('Dex variant sprite overrides are independent, immediate and persistent', (
   }
 });
 
+test('Golden Gimmighoul uses the configured animated sprite', () => {
+  const { getGoldenSpriteUrl, setGoldenSpriteOverrides } = require('../golden-pokemon');
+  setGoldenSpriteOverrides([]);
+  assert.equal(
+    getGoldenSpriteUrl(999, 'gimmighoul'),
+    'https://res.cloudinary.com/apffqia5/image/upload/v1796667017/golden_gimmighoul.gif'
+  );
+});
+
 test('admin sprite command targets the exact Dex variant and retains name-based dual URLs', async () => {
   const writes = [];
   const replies = [];

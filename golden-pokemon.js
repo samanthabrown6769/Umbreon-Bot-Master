@@ -2,12 +2,15 @@
 // They are NEVER produced by wild spawns. Golden forms exist for base Pokémon,
 // cataloged regional forms, and explicitly supported screenshot variants.
 //
-// Golden sprites are hotlinked from TPPC RPG in this format:
+// Golden sprites default to TPPC RPG unless a built-in or admin override is configured:
 //   https://graphics.tppcrpg.net/xy/golden/001M.gif
 // (zero-padded 3-digit National Dex number + "M")
 
 const GOLDEN_SPRITE_BASE = 'https://graphics.tppcrpg.net/xy/golden';
 const GOLDEN_RARITY = 'Golden';
+const GOLDEN_BASE_SPRITE_OVERRIDES = new Map([
+  [999, 'https://res.cloudinary.com/apffqia5/image/upload/v1796667017/golden_gimmighoul.gif'],
+]);
 const GOLDEN_FORM_DEX_NUMBERS = new Map([
   ['charizard-mega-x', 7006],
   ['charizard-mega-y', 7009],
@@ -151,6 +154,8 @@ function getGoldenSpriteUrl(speciesId, formSlug = null) {
     const override = goldenSpriteOverridesBySpecies.get(speciesId);
     if (override) return override;
   }
+  const builtInOverride = GOLDEN_BASE_SPRITE_OVERRIDES.get(speciesId);
+  if (builtInOverride) return builtInOverride;
   return `${GOLDEN_SPRITE_BASE}/${String(speciesId).padStart(3, '0')}M.gif`;
 }
 
