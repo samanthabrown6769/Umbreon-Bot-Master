@@ -198,8 +198,10 @@ const {
   getLeagueProgress,
   clearLeagueChallenge,
   unlockBattleIcon,
+  recordBattleIconBattle,
   recordBattleIconTrainerWin,
   getBattleIconTrainerWins,
+  getBattleIconDropCounter,
   grantGuaranteedBattleIconDrop,
   getUnlockedBattleIcons,
   getBattleIconRank,
@@ -10224,7 +10226,9 @@ async function runMegaChamberGauntlet(message, userId, config) {
           incrementUser(userId, { cl_battles: 1 });
           for (const defeated of opponents) {
             const iconIndex = getChamberIconIndex(defeated.trainerName);
-            if (iconIndex === null || Math.random() >= CHAMBER_ICON_DROP_CHANCE
+            if (iconIndex === null) continue;
+            recordBattleIconBattle(userId);
+            if (Math.random() >= CHAMBER_ICON_DROP_CHANCE
                 || !unlockBattleIcon(userId, iconIndex)) continue;
             log.push(`🆕 **Icon unlocked!** ${getNpcTrainerName(iconIndex)}'s battle icon dropped! View it with \`${PREFIX}battle icons\`.`);
             announceQuestCompletions(userId, message.channel, advanceQuestProgress(userId, {
@@ -10824,6 +10828,7 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
             && challengeIconIndex >= 0;
           let unlockedIconIndex = null;
           if (canDropIcon) {
+            recordBattleIconBattle(userId);
             recordBattleIconTrainerWin(userId, challengeIconIndex);
             unlockedIconIndex = grantGuaranteedBattleIconDrop(
               userId,
@@ -20589,6 +20594,7 @@ async function handleMessageCreate(message) {
     if (command === 'counters' || command === 'co') {
       const counters = getEncounterCounters(userId);
       const heldItemCounter = getHeldItemEncounterCounter(userId);
+      const battleIconCounter = getBattleIconDropCounter(userId);
       const counterByKey = new Map(counters.map((counter) => [
         `${counter.source}:${counter.category}`,
         counter,
@@ -20640,6 +20646,17 @@ async function handleMessageCreate(message) {
           ? `<t:${Math.floor(eventCatch.last_caught_at / 1000)}:d>`
           : 'Never',
       });
+      const lastBattleIcon = battleIconCounter.last_icon_index === null
+        ? null
+        : `${getNpcIconEmojiOrBlank(battleIconCounter.last_icon_index)} ` +
+          getNpcTrainerName(battleIconCounter.last_icon_index);
+      displayRows.push({
+        category: '🏅 Battle icon',
+        counter: `${battleIconCounter.battles_since.toLocaleString()} - ${lastBattleIcon || 'N/A'}`,
+        reset: battleIconCounter.last_icon_at
+          ? `<t:${Math.floor(battleIconCounter.last_icon_at / 1000)}:d>`
+          : 'Never',
+      });
       const embed = new EmbedBuilder()
         .setColor(0x5865f2)
         .setTitle(`${message.author.username}'s Counters`)
@@ -20647,7 +20664,8 @@ async function handleMessageCreate(message) {
           '<:caught:1560340176713031711> - Pokémon Counters\n' +
           '<:oldrod:1560319797265301534> - Fishing Counters\n' +
           '<:magnifyingglass:1569838771791466546> - Explore Counters\n' +
-          'Pokémon, Fishing, and Explore counters track only their own source; Event tracks Pokémon catches since the last event catch.'
+          'Pokémon, Fishing, and Explore counters track only their own source; Event tracks Pokémon catches since the last event catch.\n' +
+          'Battle icons count eligible campaign and Mega Chamber wins. Tracking starts with this update and resets when you unlock a new icon.'
         )
         .addFields(
           { name: 'Category', value: displayRows.map((row) => row.category).join('\n'), inline: true },

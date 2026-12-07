@@ -505,15 +505,49 @@ test('Explore Legendary roll has a 1/333 boundary and allows eligible Shinies', 
 
 test('battle icon announcements use persisted trainer win counts', async () => {
   const db = new Database(':memory:');
-  db.exec(`CREATE TABLE battle_icon_trainer_wins (
-    user_id TEXT NOT NULL, npc_index INTEGER NOT NULL, wins INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (user_id, npc_index)
-  )`);
+  db.exec(`
+    CREATE TABLE battle_icons (
+      user_id TEXT NOT NULL, npc_index INTEGER NOT NULL,
+      unlocked_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, npc_index)
+    );
+    CREATE TABLE battle_icon_trainer_wins (
+      user_id TEXT NOT NULL, npc_index INTEGER NOT NULL, wins INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, npc_index)
+    );
+    CREATE TABLE battle_icon_counters (
+      user_id TEXT PRIMARY KEY, battles_since INTEGER NOT NULL DEFAULT 0,
+      last_icon_index INTEGER, last_icon_at INTEGER
+    );
+  `);
   const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
-  const start = dbSource.indexOf('function recordBattleIconTrainerWin(');
+  const start = dbSource.indexOf('function recordBattleIconBattle(');
   const end = dbSource.indexOf('\nconst ICON_DROP_TEST_USER_ID', start);
-  const ctx = vm.createContext({ db, assertUserId: (id) => assert.ok(id), Number });
+  const ctx = vm.createContext({ db, assertUserId: (id) => assert.ok(id), Number, Date });
   vm.runInContext(dbSource.slice(start, end), ctx);
+  const unlockStart = dbSource.indexOf('function unlockBattleIcon(');
+  const unlockEnd = dbSource.indexOf('\nfunction getUnlockedBattleIcons', unlockStart);
+  vm.runInContext(dbSource.slice(unlockStart, unlockEnd), ctx);
+  ctx.recordBattleIconBattle('user');
+  ctx.recordBattleIconBattle('user');
+  assert.equal(ctx.getBattleIconDropCounter('user').battles_since, 2);
+  assert.equal(ctx.unlockBattleIcon('user', 3), true);
+  assert.equal(ctx.getBattleIconDropCounter('user').battles_since, 0);
+  assert.equal(ctx.getBattleIconDropCounter('user').last_icon_index, 3);
+  ctx.recordBattleIconBattle('user');
+  assert.equal(ctx.unlockBattleIcon('user', 3), false);
+  assert.equal(ctx.getBattleIconDropCounter('user').battles_since, 1);
+  assert.equal(ctx.getBattleIconDropCounter('user').last_icon_index, 3);
+  db.prepare('INSERT INTO battle_icons (user_id, npc_index, unlocked_at) VALUES (?, ?, ?)')
+    .run('legacy-user', 5, '2025-01-02 03:04:05');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(ctx.getBattleIconDropCounter('legacy-user'))),
+    {
+      battles_since: 0,
+      last_icon_index: 5,
+      last_icon_at: Date.parse('2025-01-02T03:04:05Z'),
+    }
+  );
   ctx.recordBattleIconTrainerWin('user', 3);
   ctx.recordBattleIconTrainerWin('user', 3);
   ctx.recordBattleIconTrainerWin('user', 4);
@@ -522,8 +556,8 @@ test('battle icon announcements use persisted trainer win counts', async () => {
   assert.equal(ctx.getBattleIconTrainerWins('other', 3), 0);
   const payloads = [];
   Object.assign(ctx, {
-    EmbedBuilder, Date, console, getAllRareSpawnAnnouncementChannels: () => ['channel'],
-    resolveAnnouncementChannels: async () => ['channel'], getNpcTrainerName: () => 'Brock',
+    EmbedBuilder, Date, console, resolveRareSpawnAnnouncementChannels: async () => ['channel'],
+    getNpcTrainerName: () => 'Brock',
     getNpcIconEmojiOrBlank: () => '🪨', getRareSpawnNameHidden: () => false,
     client: { user: { username: 'Bot', displayAvatarURL: () => 'https://example.com/icon.png' } },
     getNpcIconUrl: () => null, sendToChannels: async (_channels, payload) => payloads.push(payload),
@@ -533,8 +567,10 @@ test('battle icon announcements use persisted trainer win counts', async () => {
   assert.match(payloads[0].embeds[0].toJSON().description, /Battles taken : \*\*2\*\*/);
   const chamber = extract('async function runMegaChamberGauntlet(', '\nasync function run');
   assert.match(chamber, /recordBattleIconTrainerWin\(userId, iconIndex\)/);
+  assert.match(chamber, /recordBattleIconBattle\(userId\)/);
   const league = extract('async function runLeagueChallenge(', '\nasync function ');
   assert.match(league, /recordBattleIconTrainerWin\(userId, challengeIconIndex\)/);
+  assert.match(league, /recordBattleIconBattle\(userId\)/);
   db.close();
 });
 

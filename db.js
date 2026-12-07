@@ -4623,7 +4623,46 @@ db.exec(`
     wins INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, npc_index)
   );
+  CREATE TABLE IF NOT EXISTS battle_icon_counters (
+    user_id TEXT PRIMARY KEY,
+    battles_since INTEGER NOT NULL DEFAULT 0,
+    last_icon_index INTEGER,
+    last_icon_at INTEGER
+  );
 `);
+
+function recordBattleIconBattle(userId) {
+  assertUserId(userId);
+  db.prepare(`
+    INSERT INTO battle_icon_counters (user_id, battles_since)
+    VALUES (?, 1)
+    ON CONFLICT(user_id) DO UPDATE SET battles_since = battles_since + 1
+  `).run(userId);
+}
+
+function getBattleIconDropCounter(userId) {
+  assertUserId(userId);
+  const counter = db.prepare(`
+    SELECT battles_since, last_icon_index, last_icon_at
+    FROM battle_icon_counters
+    WHERE user_id = ?
+  `).get(userId);
+  if (counter) return counter;
+
+  const lastIcon = db.prepare(`
+    SELECT npc_index AS last_icon_index,
+      CAST(strftime('%s', unlocked_at) AS INTEGER) * 1000 AS last_icon_at
+    FROM battle_icons
+    WHERE user_id = ?
+    ORDER BY unlocked_at DESC, rowid DESC
+    LIMIT 1
+  `).get(userId);
+  return {
+    battles_since: 0,
+    last_icon_index: lastIcon?.last_icon_index ?? null,
+    last_icon_at: lastIcon?.last_icon_at ?? null,
+  };
+}
 
 function recordBattleIconTrainerWin(userId, npcIndex) {
   assertUserId(userId);
@@ -4673,8 +4712,20 @@ function grantGuaranteedBattleIconDrop(userId, preferredIndex, totalIcons) {
 
 function unlockBattleIcon(userId, npcIndex) {
   assertUserId(userId);
-  return db.prepare('INSERT OR IGNORE INTO battle_icons (user_id, npc_index) VALUES (?, ?)')
-    .run(userId, npcIndex).changes > 0;
+  return db.transaction(() => {
+    const unlocked = db.prepare('INSERT OR IGNORE INTO battle_icons (user_id, npc_index) VALUES (?, ?)')
+      .run(userId, npcIndex).changes > 0;
+    if (!unlocked) return false;
+    db.prepare(`
+      INSERT INTO battle_icon_counters (user_id, battles_since, last_icon_index, last_icon_at)
+      VALUES (?, 0, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET
+        battles_since = 0,
+        last_icon_index = excluded.last_icon_index,
+        last_icon_at = excluded.last_icon_at
+    `).run(userId, npcIndex, Date.now());
+    return true;
+  })();
 }
 
 function getUnlockedBattleIcons(userId) {
@@ -11688,6 +11739,8 @@ module.exports = {
   getLeagueProgress,
   clearLeagueChallenge,
   unlockBattleIcon,
+  recordBattleIconBattle,
+  getBattleIconDropCounter,
   recordBattleIconTrainerWin,
   getBattleIconTrainerWins,
   grantGuaranteedBattleIconDrop,

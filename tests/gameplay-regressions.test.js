@@ -3201,6 +3201,49 @@ test('counters advance and reset only after a successful catch', async () => {
   assert.deepEqual(calls, ['catch:pokemon', 'item:advance', 'event:true']);
 });
 
+test('.co shows battle icon progress and the most recently unlocked icon', async () => {
+  const responses = [];
+  const counters = ['pokemon:legendary', 'pokemon:shiny', 'fishing:legendary', 'fishing:shiny',
+    'fishing:golden', 'explore:golden', 'explore:shiny', 'explore:legendary']
+    .map((key) => {
+      const [source, category] = key.split(':');
+      return { source, category, encounters_since: 0, last_pokemon: null, last_caught_at: null };
+    });
+  const ctx = vm.createContext({
+    command: 'co',
+    userId: 'player',
+    message: {
+      author: { username: 'Trainer' },
+      reply: async (payload) => responses.push(payload),
+    },
+    getEncounterCounters: () => counters,
+    getHeldItemEncounterCounter: () => ({
+      encounters_since: 0, last_pokemon: null, last_rarity: null, last_item: null, last_found_at: null,
+    }),
+    getEventSpawnCatch: () => ({ encounters_since: 0, last_pokemon: null, last_caught_at: null }),
+    getBattleIconDropCounter: () => ({
+      battles_since: 12, last_icon_index: 3, last_icon_at: 1700000000000,
+    }),
+    getNpcIconEmojiOrBlank: () => '🪨',
+    getNpcTrainerName: () => 'Brock',
+    getRarityEmojis: () => '⭐',
+    EmbedBuilder,
+    EMOJIS: { eventticket: '🎟️' },
+    HELD_ITEM_EMOJI: '🎒',
+  });
+  vm.runInContext(
+    `async function renderCounters() {
+      ${extract(indexSource, "    if (command === 'counters' || command === 'co') {", "\n    if (command === 'streak'")}
+    }`,
+    ctx
+  );
+  await ctx.renderCounters();
+  const fields = responses[0].embeds[0].data.fields;
+  assert.match(fields[0].value, /🏅 Battle icon/);
+  assert.match(fields[1].value.split('\n').at(-1), /12 - 🪨 Brock/);
+  assert.equal(fields[2].value.split('\n').at(-1), '<t:1700000000:d>');
+});
+
 test('transferred form stats do not inherit another form of the same species', () => {
   const db = new Database(':memory:');
   db.exec(`
