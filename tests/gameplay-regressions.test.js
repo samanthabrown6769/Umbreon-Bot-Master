@@ -341,6 +341,7 @@ test('lottery ticket purchases enforce a per-user per-draw cap atomically', () =
     });
     vm.runInContext(extract(dbSource, 'function buyLotteryTickets(', '\n// Picks up to 3 distinct winners'), ctx);
     assert.equal(ctx.buyLotteryTickets('u', 9999).ticketCount, 9999);
+    assert.equal(ctx.getLotteryState().jackpot, 5000000 + 9999 * 10000 * 0.85);
     const before = {
       user: ctx.getUser('u'), state: ctx.getLotteryState(),
       stats: db.prepare('SELECT * FROM lottery_user_stats WHERE user_id = ?').get('u'),
@@ -434,6 +435,7 @@ test('lottery draw selects all winners from ticket-weighted entries', () => {
     const result = state.context.drawLottery(Date.parse('2026-11-17T06:00:00Z'));
     assert.deepEqual(Array.from(result.winners, (winner) => winner.userId), [smallTicketHolderId, 'other', 'third']);
     assert.equal(result.totalTickets, 603);
+    assert.equal(result.lifetimeTaxed, 603 * 10000 * 0.15);
     assert.equal(result.goldenPrize.name, 'Golden Eevee');
     assert.equal(result.scheduledAt, endsAt);
     assert.deepEqual(state.saved, [smallTicketHolderId]);

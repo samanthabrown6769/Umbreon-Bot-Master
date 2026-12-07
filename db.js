@@ -10489,7 +10489,7 @@ function buyLotteryTickets(userId, amount) {
     const user = getUser(userId);
     const totalCost = amount * LOTTERY_TICKET_PRICE;
     if (user.coins < totalCost) return { error: 'insufficient_coins', totalCost };
-    const addedToJackpot = Math.floor(totalCost * 0.75);
+    const addedToJackpot = Math.floor(totalCost * 0.85);
     incrementUser(userId, { coins: -totalCost });
     const state = getLotteryState();
     db.prepare('UPDATE lottery_state SET jackpot = jackpot + ? WHERE id = ?').run(addedToJackpot, state.id);
@@ -10589,7 +10589,7 @@ function drawLottery(now = Date.now()) {
       drawnAt: now,
       scheduledAt: state.ends_at,
       lifetimeTickets,
-      lifetimeTaxed: Math.floor(lifetimeTickets * LOTTERY_TICKET_PRICE * 0.25),
+      lifetimeTaxed: Math.floor(lifetimeTickets * LOTTERY_TICKET_PRICE * 0.15),
     };
   }).immediate();
 }

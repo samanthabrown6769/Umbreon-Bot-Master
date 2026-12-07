@@ -15877,7 +15877,7 @@ async function handleMessageCreate(message) {
           '• Every ticket is a separate entry, so more tickets means a higher chance to win!\n' +
           `• Maximum **${LOTTERY_MAX_TICKETS_PER_USER.toLocaleString()} tickets** per user per lottery.\n` +
           '• Ticket buying is blocked **5 minutes before & after** the lottery ends.\n' +
-          '• **75% of the purchase cost** is deposited into the jackpot (25% tax)\n\n' +
+          '• **85% of the purchase cost** is deposited into the jackpot (15% tax)\n\n' +
           `**1st winner:** 50% of the jackpot${nextGoldenPrize ? ` + ${EMOJIS.golden} **${nextGoldenPrize.name}**!` : ''}\n` +
           '**2nd winner:** 30% of the jackpot\n' +
           '**3rd winner:** 20% of the jackpot\n\n' +
