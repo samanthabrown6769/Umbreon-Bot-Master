@@ -2064,6 +2064,7 @@ async function fetchBulbapediaItemSummary(...titles) {
 }
 
 async function fetchPokemonItemDetails(itemQuery) {
+  if (!findUserItemName(itemQuery)) return null;
   const normalizedQuery = itemQuery.normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
@@ -26596,6 +26597,15 @@ async function handleMessageCreate(message) {
           : null;
         const itemName = findUserItemName(query) || inventoryItem?.item_name || megaStoneName;
         if (itemName) {
+          const evolutionItem = EVOLUTION_ITEMS[itemName];
+          const evolutionTargets = evolutionItem?.evolutions.map(([from, to]) => {
+            const names = db.prepare(`
+              SELECT species_name FROM pokemon_forms
+              WHERE species_id IN (?, ?) AND is_default = 1
+              ORDER BY CASE species_id WHEN ? THEN 0 ELSE 1 END
+            `).all(from, to, from).map((row) => row.species_name);
+            return names.length === 2 ? `${names[0]} → ${names[1]}` : null;
+          }).filter(Boolean);
           const userItemFields = {
             'Rare Candy': 'rare_candies',
             'Golden Razz': 'grazz_berries',
@@ -26605,15 +26615,32 @@ async function handleMessageCreate(message) {
             || megaStone?.amount
             || getUser(userId)[userItemFields[itemName]]
             || 0;
-          const heldByPokemon = Boolean(megaStoneName)
-            || EVOLUTION_ITEMS[itemName]?.kind === 'held'
+          const heldByPokemon = Boolean(evolutionItem?.kind === 'held')
             || ROTOM_ITEMS.includes(itemName)
             || FUN_ITEM_NAMES.includes(itemName);
           const description = megaStoneName
-            ? `A Mega Stone used to Mega Evolve an eligible Pokémon with \`${PREFIX}mega evo <Pokémon>\`.`
-            : EVOLUTION_ITEMS[itemName]
-            ? `An evolution item used with \`${PREFIX}evolve <Pokémon> ${itemName.toLowerCase()}\`.`
-            : 'An item currently available in the game.';
+            ? `A Mega Stone consumed to Mega Evolve an eligible Pokémon. It requires the Mega Bracelet.`
+            : evolutionItem
+              ? `Evolution item for: ${evolutionTargets.join(', ')}.`
+              : TYPE_BOOSTING_HELD_ITEMS[itemName]
+                ? `Boosts the holder's ${TYPE_BOOSTING_HELD_ITEMS[itemName]}-type move damage by 20%.`
+                : 'A registered item in the game inventory.';
+          const usage = megaStoneName
+            ? `Use \`${PREFIX}mega evo [shiny] <Pokémon>\` or \`${PREFIX}use <Mega Stone> <Pokémon>\`.`
+            : evolutionItem?.kind === 'stone'
+              ? `Use \`${PREFIX}evolve <Pokémon> ${itemName.toLowerCase()}\` or \`${PREFIX}use ${itemName.toLowerCase()} <Pokémon>\`.`
+              : evolutionItem
+                ? `Give it with \`${PREFIX}hold ${itemName.toLowerCase()} <Pokémon>\`, then use \`${PREFIX}evolve <Pokémon>\`.`
+                : heldByPokemon
+                  ? `Give it to a team Pokémon with \`${PREFIX}team give ${itemName.toLowerCase()} <slot|name>\`.`
+                  : `Use the command listed for this item in \`${PREFIX}help\`.`;
+          const obtain = megaStoneName
+            ? `Earn Mega Stones from \`${PREFIX}mc\` Mega Chambers.`
+            : evolutionItem?.kind === 'stone'
+              ? `Find it in Lootboxes and giveaways. See \`${PREFIX}evoitems\` for eligible Pokémon.`
+              : evolutionItem
+                ? `See \`${PREFIX}evoitems\` for eligible Pokémon and current evolution-item sources.`
+                : `Check \`${PREFIX}shop\`, \`${PREFIX}monthly\`, quests, and event rewards for this item's available sources.`;
           const itemEmoji = EVOLUTION_ITEMS[itemName]?.emoji
             || (megaStoneName ? MEGA_STONE_EMOJIS[megaStoneName] : null)
             || BOXES[itemName]?.emoji
@@ -26625,12 +26652,11 @@ async function handleMessageCreate(message) {
               .setColor(0x0099ff)
               .setAuthor({ name: `${itemName} — Item Information` })
               .setDescription(
-                `${description}\n\n` +
+                `**What it does**\n${description}\n\n` +
                 `**You currently own:** ${itemEmoji} **${itemCount.toLocaleString()}x ${itemName}**\n\n` +
-                (heldByPokemon
-                  ? `**Usage**\nGive it to a team Pokémon with \`${PREFIX}team give ${itemName.toLowerCase()} <slot|name>\`.`
-                  : `**Usage**\nSee \`${PREFIX}bag\` for your inventory and item commands.\n`) +
-                `\n**Can be held by Pokémon?** ${heldByPokemon ? '✅ Yes' : '❌ No'}`
+                `**How to use it**\n${usage}\n\n` +
+                `**How to obtain it**\n${obtain}\n\n` +
+                `**Can be held by Pokémon?** ${heldByPokemon ? '✅ Yes' : '❌ No'}`
               )
               .setFooter({ text: `Item info: ${PREFIX}item info <item>` })],
           });

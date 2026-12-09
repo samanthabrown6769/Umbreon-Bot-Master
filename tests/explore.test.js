@@ -155,16 +155,19 @@ test('Egg item info describes the game Egg and current ownership without claimin
   }
 });
 
-test('PokéAPI sandwich-ingredient items are omitted from item information', async () => {
+test('item detail lookup only queries registered items and omits sandwich ingredients', async () => {
   const itemInfo = extract(
     'async function fetchPokemonItemDetails(itemQuery) {',
     '\nfunction startLeagueChallengeWithCooldown'
   );
+  const requests = [];
   const context = vm.createContext({
     AbortSignal,
     pokemonItemDetails: new Map(),
+    findUserItemName: (query) => query === 'known item' ? 'Known Item' : null,
     fetch: async (url) => {
-      assert.match(url, /\/item\/bacon$/);
+      requests.push(url);
+      assert.match(url, /\/item\/known-item$/);
       return {
         ok: true,
         status: 200,
@@ -181,7 +184,46 @@ test('PokéAPI sandwich-ingredient items are omitted from item information', asy
   vm.runInContext(`${itemInfo}\nthis.lookup = fetchPokemonItemDetails;`, context);
 
   assert.equal(await context.lookup('bacon'), null);
-  assert.equal(context.pokemonItemDetails.get('bacon'), null);
+  assert.equal(context.pokemonItemDetails.has('bacon'), false);
+  assert.deepEqual(requests, []);
+  assert.equal(await context.lookup('known item'), null);
+  assert.equal(requests.length, 1);
+  assert.equal(context.pokemonItemDetails.get('known-item'), null);
+});
+
+test('database evolution item info explains its effect, source, and usage', async () => {
+  const fallback = extract(
+    "        const normalizedQuery = query.replace(/[^a-z0-9]/g, '');",
+    '\n        return message.reply('
+  );
+  const context = vm.createContext({
+    PREFIX: '.',
+    query: 'fire stone',
+    userId: 'trainer',
+    findUserItemName: () => 'Fire Stone',
+    getUserItems: () => [{ item_name: 'Fire Stone', amount: 2 }],
+    getUser: () => ({}),
+    getMegaStones: () => [],
+    MEGA_STONE_NAMES: [],
+    EVOLUTION_ITEMS: { 'Fire Stone': { kind: 'stone', emoji: '🔥', evolutions: [[1, 2]] } },
+    ROTOM_ITEMS: [],
+    FUN_ITEM_NAMES: [],
+    TYPE_BOOSTING_HELD_ITEMS: {},
+    BOXES: {},
+    VOTE_BOXES: {},
+    FUN_ITEM_EMOJIS: {},
+    MEGA_STONE_EMOJIS: {},
+    db: { prepare: () => ({ all: () => [{ species_name: 'Bulbasaur' }, { species_name: 'Ivysaur' }] }) },
+    EmbedBuilder,
+    message: { reply: async (payload) => payload },
+  });
+  vm.runInContext(`async function info() { ${fallback} }`, context);
+  const embed = (await context.info()).embeds[0].toJSON();
+  assert.match(embed.description, /Bulbasaur → Ivysaur/);
+  assert.match(embed.description, /How to use it/);
+  assert.match(embed.description, /evolve <Pokémon> fire stone/);
+  assert.match(embed.description, /How to obtain it/);
+  assert.match(embed.description, /Lootboxes and giveaways/);
 });
 
 test('Fishing lure item info reports ownership, active charges, usage, and shop prices', async () => {
