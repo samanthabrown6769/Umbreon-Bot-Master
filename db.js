@@ -7707,16 +7707,16 @@ function getWorldBossPlayerTeam(userId, bossId) {
   if (!registration) return null;
   const teamPokemonIds = JSON.parse(registration.team_pokemon_ids || '[]');
   if (!Array.isArray(teamPokemonIds) || teamPokemonIds.length < 1 || teamPokemonIds.length > 3) return null;
-  const team = teamPokemonIds.map((id) =>
-    db.prepare(`
-      SELECT catches.*, pokemon_forms.name AS form_name, pokemon_forms.slug AS form_slug
-      FROM catches
-      LEFT JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
-      WHERE catches.id = ? AND catches.user_id = ?
-    `).get(id, userId)
-  );
-  return team.every(Boolean)
-    ? team.map((pokemon, index) => ({ ...pokemon, team_slot: index + 1 }))
+  const teamRows = db.prepare(`
+    SELECT catches.*, pokemon_forms.name AS form_name, pokemon_forms.slug AS form_slug,
+      pokemon_forms.species_id AS form_species_id, pokemon_forms.types AS form_types
+    FROM catches
+    LEFT JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
+    WHERE catches.user_id = ? AND catches.id IN (${teamPokemonIds.map(() => '?').join(', ')})
+  `).all(userId, ...teamPokemonIds);
+  const pokemonById = new Map(teamRows.map((pokemon) => [pokemon.id, pokemon]));
+  return teamPokemonIds.every((id) => pokemonById.has(id))
+    ? teamPokemonIds.map((id, index) => ({ ...pokemonById.get(id), team_slot: index + 1 }))
     : null;
 }
 

@@ -56,6 +56,56 @@ test('concurrent battle ability lookups share one PokéAPI request', async () =>
   assert.equal(requests, 1);
 });
 
+test('World Boss player team reads all registered Pokémon in one query', () => {
+  let teamQueries = 0;
+  let teamQueryArgs;
+  const ctx = vm.createContext({
+    assertUserId: () => {},
+    db: {
+      prepare: (sql) => sql.includes('SELECT team_pokemon_ids')
+        ? { get: () => ({ team_pokemon_ids: '[11,22]' }) }
+        : {
+          all: (...args) => {
+            teamQueries += 1;
+            teamQueryArgs = args;
+            return [{ id: 22, name: 'Second' }, { id: 11, name: 'First' }];
+          },
+        },
+    },
+  });
+  vm.runInContext(
+    extract(dbSource, 'function getWorldBossPlayerTeam(', '\nfunction isWorldBossPlayerRegistered('),
+    ctx
+  );
+  const team = ctx.getWorldBossPlayerTeam('trainer', 7);
+  assert.equal(teamQueries, 1);
+  assert.deepEqual(teamQueryArgs, ['trainer', 11, 22]);
+  assert.deepEqual(Array.from(team, (pokemon) => [pokemon.id, pokemon.team_slot]), [[11, 1], [22, 2]]);
+});
+
+test('World Boss team move setup uses form data loaded with the registered team', () => {
+  let formQueries = 0;
+  const ctx = vm.createContext({
+    db: { prepare: () => { formQueries += 1; throw new Error('Form data should already be loaded.'); } },
+    getEquippedBattleMoves: () => ['Tackle'],
+    getBattleTypes: (_pokemon, form) => [form.species_id],
+  });
+  vm.runInContext(
+    extract(indexSource, 'function getWorldBossTeamMoves(', '\n// Re-reads the Pokémon'),
+    ctx
+  );
+  const [member] = ctx.getWorldBossTeamMoves([{
+    id: 1,
+    pokemon_id: 25,
+    team_slot: 1,
+    form_species_id: 25,
+    form_types: '["electric"]',
+  }]);
+  assert.equal(formQueries, 0);
+  assert.deepEqual(Array.from(member.types), [25]);
+  assert.deepEqual(Array.from(member.moves), ['Tackle']);
+});
+
 test('perfect IVs boost the calculated stat after variant bonuses', () => {
   const ctx = vm.createContext({ SHINY_STAT_MULTIPLIER: 1.05 });
   vm.runInContext(extract(dbSource, 'function calculateStat(', '\nconst DUPLICATE_CATCH_STATE_FIELDS'), ctx);
@@ -2976,6 +3026,45 @@ test('World Boss spawn announcement pings the configured roles', async () => {
   assert.equal(sent[0].content, '<@&boss-role> <@&eternamax-role>');
   assert.deepEqual(Array.from(sent[0].allowedMentions.roles), ['boss-role', 'eternamax-role']);
   assert.deepEqual(savedPosts, [[7, 'guild', 'channel', 'post']]);
+});
+
+test('World Boss announcement edits reuse cached channels and messages', async () => {
+  const edited = [];
+  let messageFetches = 0;
+  const post = { edit: async (payload) => edited.push(payload) };
+  const messageCache = new Map();
+  const channel = {
+    guildId: 'guild',
+    isTextBased: () => true,
+    messages: {
+      cache: messageCache,
+      fetch: async (messageId) => {
+        messageFetches += 1;
+        messageCache.set(messageId, post);
+        return post;
+      },
+    },
+  };
+  const ctx = vm.createContext({
+    client: {
+      channels: {
+        cache: new Map([['channel', channel]]),
+        fetch: async () => { throw new Error('Cached channel should be reused.'); },
+      },
+    },
+    console,
+    getWorldBossAnnouncementPosts: () => [
+      { guild_id: 'guild', channel_id: 'channel', message_id: 'announcement' },
+    ],
+  });
+  vm.runInContext(
+    extract(indexSource, 'async function updateWorldBossAnnouncement(', '\n// Posts the result'),
+    ctx
+  );
+  await ctx.updateWorldBossAnnouncement({ id: 1 }, {});
+  await ctx.updateWorldBossAnnouncement({ id: 1 }, {});
+  assert.equal(messageFetches, 1);
+  assert.equal(edited.length, 2);
 });
 
 test('PC dex sort orders displayed numbers across favorites and variants and works with rarity buttons', async () => {
@@ -7725,7 +7814,7 @@ test('World Boss panel keeps Pokémon names and sprites and respects image prefe
   const ctx = vm.createContext({
     EmbedBuilder,
     WORLD_BOSS_POOL: [{ name: 'Raid Boss', rarity: 'Legendary' }],
-    db: { prepare: (query) => ({ get: () => query.includes('COUNT(*)') ? { count: 1 } : { damage: 250 } }) },
+    db: { prepare: () => ({ get: () => ({ players: 1, user_damage: 250 }) }) },
     battleFx: battle,
     getUser: () => ({ world_boss_show_image: showBossImage }),
     getPokemonSpriteEmoji: () => '<:raider:1>',
@@ -8265,11 +8354,48 @@ test('World Boss progress edits are coalesced and throttled', async () => {
   );
   for (let i = 0; i < 10; i += 1) ctx.scheduleWorldBossProgressUpdate(boss.id, {});
   assert.equal(timers.length, 1);
-  assert.equal(timers[0].delay, 15000);
+  assert.equal(timers[0].delay, 5000);
   await timers[0].callback();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(announcementUpdates.length, 1);
   assert.equal(raidEdits.length, 1);
+});
+
+test('World Boss progress refreshes do not overlap and flush pending HP changes', async () => {
+  const timers = [];
+  let resolveAnnouncementUpdate;
+  const announcementUpdate = new Promise((resolve) => { resolveAnnouncementUpdate = resolve; });
+  let updateCount = 0;
+  const boss = { id: 1 };
+  const ctx = vm.createContext({
+    setTimeout: (callback, delay) => {
+      const timer = { callback, delay };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: () => {},
+    getActiveWorldBoss: () => boss,
+    createWorldBossEmbed: () => ({}),
+    activeWorldBossPosts: new Map(),
+    updateWorldBossAnnouncement: () => {
+      updateCount += 1;
+      return updateCount === 1 ? announcementUpdate : Promise.resolve();
+    },
+  });
+  vm.runInContext(
+    extract(indexSource, 'const WORLD_BOSS_PROGRESS_INTERVAL_MS', '\nfunction cancelWorldBossProgressUpdate('),
+    ctx
+  );
+  ctx.scheduleWorldBossProgressUpdate(boss.id, {});
+  const firstUpdate = timers[0].callback();
+  ctx.scheduleWorldBossProgressUpdate(boss.id, {});
+  assert.equal(timers.length, 1);
+  resolveAnnouncementUpdate();
+  await firstUpdate;
+  assert.equal(timers.length, 2);
+  assert.ok(timers[1].delay >= 0 && timers[1].delay <= 5000);
+  await timers[1].callback();
+  assert.equal(updateCount, 2);
 });
 
 test('wild item rolls use 5% for Pokémon and fishing encounters while retaining boosts', () => {

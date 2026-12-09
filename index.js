@@ -5625,8 +5625,12 @@ function formatWorldBossStageSummary(battleSummary, raiderDrops) {
 
 function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], user }) {
   const template = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
-  const players = db.prepare('SELECT COUNT(*) AS count FROM boss_damage').get().count;
-  const userDamage = db.prepare('SELECT damage FROM boss_damage WHERE user_id = ?').get(user.id)?.damage ?? 0;
+  const damageSummary = db.prepare(`
+    SELECT COUNT(*) AS players,
+      COALESCE(SUM(CASE WHEN user_id = ? THEN damage ELSE 0 END), 0) AS user_damage
+    FROM boss_damage
+  `).get(user.id);
+  const { players, user_damage: userDamage } = damageSummary;
   const showBossImage = getUser(user.id).world_boss_show_image !== 0;
   const teamLines = team.map((pokemon) => {
     const isActive = state?.pokemon.id === pokemon.id;
@@ -5756,11 +5760,13 @@ async function updateWorldBossAnnouncement(boss, embed) {
   const announcements = getWorldBossAnnouncementPosts(boss.id);
   await Promise.all(announcements.map(async (announcement) => {
     try {
-      const channel = await client.channels.fetch(announcement.channel_id);
+      const channel = client.channels.cache.get(announcement.channel_id)
+        || await client.channels.fetch(announcement.channel_id);
       if (!channel?.isTextBased() || channel.guildId !== announcement.guild_id) {
         throw new Error(`Saved World Boss announcement channel ${announcement.channel_id} is unavailable.`);
       }
-      const post = await channel.messages.fetch(announcement.message_id);
+      const post = channel.messages.cache.get(announcement.message_id)
+        || await channel.messages.fetch(announcement.message_id);
       await post.edit({ content: '', embeds });
     } catch (error) {
       console.error(`Failed to update World Boss announcement for boss ${boss.id}:`, error);
@@ -5848,8 +5854,14 @@ function createWorldBossAttackResult(attack, rewards = null) {
 
 function getWorldBossTeamMoves(team) {
   return team.map((pokemon, teamIndex) => {
-    const form = db.prepare('SELECT id, species_id, types FROM pokemon_forms WHERE id = ?')
-      .get(pokemon.pokemon_id);
+    const form = pokemon.form_species_id && pokemon.form_types
+      ? {
+        id: pokemon.pokemon_id,
+        species_id: pokemon.form_species_id,
+        types: pokemon.form_types,
+      }
+      : db.prepare('SELECT id, species_id, types FROM pokemon_forms WHERE id = ?')
+        .get(pokemon.pokemon_id);
     if (!form) throw new Error(`Missing catalog form ${pokemon.pokemon_id} for team catch ${pokemon.id}.`);
     const moves = getEquippedBattleMoves(pokemon, form.species_id, form.id);
     return {
@@ -6390,8 +6402,9 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
   }
 }
 
-const WORLD_BOSS_PROGRESS_INTERVAL_MS = 15000;
+const WORLD_BOSS_PROGRESS_INTERVAL_MS = 5000;
 const worldBossProgressTimers = new Map();
+const worldBossProgressPending = new Set();
 const worldBossRegistrationTimers = new Map();
 const worldBossReminderTimers = new Map();
 
@@ -6448,10 +6461,13 @@ function scheduleWorldBossRegistrationClose(boss) {
 }
 
 // Coalesces boss HP refreshes: many raiders hitting at once trigger at most one refresh per interval.
-function scheduleWorldBossProgressUpdate(bossId, clientUser) {
-  if (worldBossProgressTimers.has(bossId)) return;
+function scheduleWorldBossProgressUpdate(bossId, clientUser, delay = WORLD_BOSS_PROGRESS_INTERVAL_MS) {
+  if (worldBossProgressTimers.has(bossId)) {
+    worldBossProgressPending.add(bossId);
+    return;
+  }
   const timer = setTimeout(async () => {
-    worldBossProgressTimers.delete(bossId);
+    const refreshStartedAt = Date.now();
     try {
       const liveBoss = getActiveWorldBoss();
       if (!liveBoss || liveBoss.id !== bossId) return;
@@ -6469,14 +6485,23 @@ function scheduleWorldBossProgressUpdate(bossId, clientUser) {
       ]);
     } catch (error) {
       console.error('Failed to refresh World Boss progress:', error);
+    } finally {
+      if (worldBossProgressTimers.get(bossId) === timer) {
+        worldBossProgressTimers.delete(bossId);
+        if (worldBossProgressPending.delete(bossId)) {
+          const nextDelay = Math.max(0, WORLD_BOSS_PROGRESS_INTERVAL_MS - (Date.now() - refreshStartedAt));
+          scheduleWorldBossProgressUpdate(bossId, clientUser, nextDelay);
+        }
+      }
     }
-  }, WORLD_BOSS_PROGRESS_INTERVAL_MS);
+  }, delay);
   worldBossProgressTimers.set(bossId, timer);
 }
 
 function cancelWorldBossProgressUpdate(bossId) {
   clearTimeout(worldBossProgressTimers.get(bossId));
   worldBossProgressTimers.delete(bossId);
+  worldBossProgressPending.delete(bossId);
 }
 
 const completedWorldBossResults = new Map();
