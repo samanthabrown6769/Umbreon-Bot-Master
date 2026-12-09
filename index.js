@@ -3323,6 +3323,14 @@ function getBallDexProgressDisplay(userId, pokemon) {
   return `**Ball Dex:** ${sprite ? `${sprite} ` : ''}${icons} \`[${count}/${BALLDEX_BALLS.length}]\``;
 }
 
+function getBallDexCatchBonus(userId, pokemon) {
+  const speciesId = pokemon?.speciesId ?? pokemon?.species_id
+    ?? (pokemon?.id ? db.prepare('SELECT species_id FROM pokemon_forms WHERE id = ?').get(pokemon.id)?.species_id : null);
+  if (!userId || !speciesId) return 0;
+  const { count } = formatBallDexRow(getBallDexCaughtMap(userId).get(speciesId));
+  return count === BALLDEX_BALLS.length ? 5 : 0;
+}
+
 async function handleBalldexHighscore(message) {
   const ballKeys = BALLDEX_BALLS.map((ball) => ball.key);
   const rows = db.prepare(`
@@ -3596,14 +3604,19 @@ const DAILY_HUNT_CONFIG = Object.freeze({
 
 function chooseDailyHuntTarget(excludedId = null) {
   const rarities = Object.keys(DAILY_HUNT_CONFIG);
+  const shardLockedSpecies = [...RESEARCH_SHARD_BY_SPECIES.keys()];
+  const shardLockedFilter = shardLockedSpecies.length
+    ? `AND lower(species_name) NOT IN (${shardLockedSpecies.map(() => '?').join(', ')})`
+    : '';
   const target = db.prepare(`
     SELECT id, species_name AS name, rarity
     FROM pokemon_forms
     WHERE is_default = 1 AND rarity IN (${rarities.map(() => '?').join(', ')}) AND id != ?
       AND (rarity != 'Legendary' OR generation IN ('generation-i', 'generation-ii', 'generation-iii', 'generation-iv'))
+      ${shardLockedFilter}
     ORDER BY RANDOM()
     LIMIT 1
-  `).get(...rarities, excludedId ?? 0);
+  `).get(...rarities, excludedId ?? 0, ...shardLockedSpecies);
   if (!target) throw new Error('No Pokémon are available for the Daily Hunt.');
   return target;
 }
@@ -3611,8 +3624,11 @@ function chooseDailyHuntTarget(excludedId = null) {
 function replaceIneligibleDailyHunt(userId, user, now = Date.now()) {
   if (user.hunt_target_rarity !== 'Legendary' || user.hunt_completed
       || user.hunt_target_id <= 0 || user.hunt_expires_at <= now) return user;
-  const form = db.prepare('SELECT generation FROM pokemon_forms WHERE id = ?').get(user.hunt_target_id);
-  if (!form || ['generation-i', 'generation-ii', 'generation-iii', 'generation-iv'].includes(form.generation)) {
+  const form = db.prepare('SELECT generation, species_name FROM pokemon_forms WHERE id = ?').get(user.hunt_target_id);
+  const isAllowedLegendaryGeneration = form
+    && ['generation-i', 'generation-ii', 'generation-iii', 'generation-iv'].includes(form.generation);
+  const isShardLocked = form && RESEARCH_SHARD_BY_SPECIES.has(form.species_name.toLowerCase());
+  if (!form || (isAllowedLegendaryGeneration && !isShardLocked)) {
     return user;
   }
   const target = chooseDailyHuntTarget(user.hunt_target_id);
@@ -4484,9 +4500,12 @@ function formatChannelCatchBoost(bonus) {
   return bonus > 0 ? ` (+${bonus}% channel boost)` : '';
 }
 
-function getBallCatchRate(ballKey, ball, target, displayRarity, baseCatchChance, clanBonus, channelBoost, userId = null) {
+function getBallCatchRate(
+  ballKey, ball, target, displayRarity, baseCatchChance, clanBonus, channelBoost, userId = null, ballDexBonus = 0
+) {
   if (userId && GUARANTEED_CATCH_RATE_USER_IDS.has(String(userId))) return 100;
   if (ballKey === 'prb' && target.isShiny && target.isEventShiny) return 100;
+  const effectiveChannelBoost = channelBoost + ballDexBonus;
   const catchRarity = target.isShiny
     ? target.isEventShiny ? 'Event Shiny' : 'Full Odds Shiny'
     : displayRarity;
@@ -4494,27 +4513,28 @@ function getBallCatchRate(ballKey, ball, target, displayRarity, baseCatchChance,
     ? HELD_ITEM_CATCH_RATES[catchRarity]?.[ballKey]
     : undefined;
   if (heldItemChance !== undefined) {
-    return getCatchChance(heldItemChance, 0, clanBonus, channelBoost);
+    return getCatchChance(heldItemChance, 0, clanBonus, effectiveChannelBoost);
   }
   if (target.isExplore && ['pb', 'gb', 'ub', 'prb', 'mb'].includes(ballKey)) {
     const tableRarity = target.isShiny ? 'Shiny' : displayRarity;
     return ballKey === 'mb'
       ? 100
-      : getCatchChance(getExploreCatchRate(ballKey, tableRarity), 0, clanBonus, channelBoost);
+      : getCatchChance(getExploreCatchRate(ballKey, tableRarity), 0, clanBonus, effectiveChannelBoost);
   }
   if (ballKey === 'prb') {
-    if (target.isShiny) return getCatchChance(100, 0, clanBonus, channelBoost);
+    if (target.isShiny) return getCatchChance(100, 0, clanBonus, effectiveChannelBoost);
     if (PREMIERBALL_RATES[displayRarity] !== undefined) {
-      return getCatchChance(PREMIERBALL_RATES[displayRarity], 0, clanBonus, channelBoost);
+      return getCatchChance(PREMIERBALL_RATES[displayRarity], 0, clanBonus, effectiveChannelBoost);
     }
   }
   if (ballKey === 'dv') {
     const diveRate = target.isGolden || target.is_golden ? 85
       : target.isShiny ? 85
         : displayRarity === 'Legendary' ? 90 : 100;
-    return getCatchChance(diveRate, 0, clanBonus, channelBoost);
+    return getCatchChance(diveRate, 0, clanBonus, effectiveChannelBoost);
   }
-  return ball.catchChance ?? getCatchChance(baseCatchChance, ball.bonus, clanBonus, channelBoost);
+  const baseRate = ball.catchChance ?? getCatchChance(baseCatchChance, ball.bonus, clanBonus, channelBoost);
+  return Math.min(100, baseRate + ballDexBonus);
 }
 
 function getCatchChance(baseChance, ballBonus, clanBonus = 0, channelBoost = 0) {
@@ -8343,10 +8363,14 @@ function makeInlineEncounterHost(onEdit) {
 function buildRareEncounterAlert(target, options) {
   const isEvent = isEventOpen(halloweenEvent) && isEventChecklistSpawn(target);
   if (target.rarity !== 'Legendary' && !target.isShiny && !isEvent) return null;
-  const { userId, isFishing, guaranteedCatch, catchDisplayRarity, rarityData, catchBonus, channelCatchRateBoost } = options;
+  const {
+    userId, isFishing, guaranteedCatch, catchDisplayRarity, rarityData,
+    catchBonus, channelCatchRateBoost, ballDexCatchBonus,
+  } = options;
   const recommendedBall = ['pb', 'gb', 'ub', 'prb', ...(isFishing ? ['dv'] : []), 'mb']
     .find((key) => guaranteedCatch || key === 'mb' || getBallCatchRate(
-      key, BALL_CONFIG[key], target, catchDisplayRarity, rarityData.catchChance, catchBonus, channelCatchRateBoost, userId
+      key, BALL_CONFIG[key], target, catchDisplayRarity, rarityData.catchChance,
+      catchBonus, channelCatchRateBoost, userId, ballDexCatchBonus
     ) >= 100);
   const variant = target.isGolden || target.is_golden ? 'golden' : target.isShiny ? 'shiny' : 'normal';
   const lastSale = target.id ? getMarketSaleHistory(target.id, variant).recent[0] : null;
@@ -8552,6 +8576,7 @@ async function askForBall(
   );
   const isFishing = mode === 'fish';
   const catchDisplayRarity = getDisplayRarity(target.rarity, target.name, target.isShiny);
+  const ballDexCatchBonus = getBallDexCatchBonus(userId, target);
   const rarityData = getRarityInfo(
     target.rarity,
     catchDisplayRarity,
@@ -8564,13 +8589,19 @@ async function askForBall(
   const encounterCatchBonus = getEncounterCatchBonus(clanPerks.crBonus, ninjaBonus);
   const channelCatchRateBoost = getMessageChannelCatchRateBoost(userId, message);
   const channelBoostText = formatChannelCatchBoost(channelCatchRateBoost);
+  const ballDexBoostText = ballDexCatchBonus
+    ? `**Ball Dex boost:** +${ballDexCatchBonus}% for this Pokémon\n`
+    : '';
   const catchRateText = mode === 'catch' || isFishing
-    ? (channelBoostText ? `**Catch rate boost:**${channelBoostText}\n` : '')
-    : `**Catch chance${channelBoostText}:** ${['pb', 'gb', 'ub', 'prb', 'mb', ...(isFishing ? ['dv'] : [])].map((key) => {
+    ? `${channelBoostText ? `**Catch rate boost:**${channelBoostText}\n` : ''}${ballDexBoostText}`
+    : `**Catch chance${channelBoostText}${ballDexCatchBonus ? ` (+${ballDexCatchBonus}% Ball Dex)` : ''}:** ${['pb', 'gb', 'ub', 'prb', 'mb', ...(isFishing ? ['dv'] : [])].map((key) => {
       const ball = BALL_CONFIG[key];
       const chance = guaranteedCatch || key === 'mb'
         ? 100
-        : getBallCatchRate(key, ball, target, catchDisplayRarity, rarityData.catchChance, encounterCatchBonus, channelCatchRateBoost, userId);
+        : getBallCatchRate(
+          key, ball, target, catchDisplayRarity, rarityData.catchChance,
+          encounterCatchBonus, channelCatchRateBoost, userId, ballDexCatchBonus
+        );
               return `${ball.emoji} ${Math.round(chance)}%`;
             }).join(' • ')}\n`;
   const tracksRarityStreak = !NON_STREAK_RARITIES.has(catchDisplayRarity.toLowerCase());
@@ -8593,7 +8624,7 @@ async function askForBall(
   const spawnAnnouncement =
     `${buddySprite ? `${buddySprite} ` : ''}${trainerIcon ? `${trainerIcon} ` : ''}**${message.author.username}** found a wild ` +
     `${pokemonSprite ? `${pokemonSprite} ` : ''}**${target.name}**!`;
-  const spawnMessageContent = `${spawnAnnouncement}${spawnBallDexIcons ? `\n${spawnBallDexIcons}` : ''}`;
+  const spawnMessageContent = spawnAnnouncement;
   const embed = new EmbedBuilder()
     .setColor(isEventOpen(halloweenEvent) && isEventChecklistSpawn(target)
       ? EVENT_EMBED_COLOR
@@ -8620,11 +8651,12 @@ async function askForBall(
           `Pokéballs: ${user.pokeballs} • Greatballs: ${user.greatballs}\n` +
           `Ultraballs: ${user.ultraballs} • Masterballs: ${user.masterballs}\n` +
           `Premierballs: ${user.premierballs}` +
-          `${isFishing ? `\nDiveballs: ${user.diveballs}` : ''}`)
+          `${isFishing ? `\nDiveballs: ${user.diveballs}` : ''}`) +
+      `${spawnBallDexIcons ? `\n\n${spawnBallDexIcons}` : ''}`
     );
   const rareAlert = buildRareEncounterAlert(target, {
     userId, isFishing, guaranteedCatch, catchDisplayRarity, rarityData,
-    catchBonus: encounterCatchBonus, channelCatchRateBoost, allowAnyUserCatch,
+    catchBonus: encounterCatchBonus, channelCatchRateBoost, ballDexCatchBonus, allowAnyUserCatch,
   });
   const heldItemAlert = buildHeldItemEncounterAlert(target, userId);
   const factionAlert = buildFactionEncounterAlert(target, userId);
@@ -8803,7 +8835,10 @@ async function askForBall(
     const playerRoll = Math.random() * 100;
     const targetRate = guaranteedCatch
       ? 100
-      : getBallCatchRate(selectedBall, ball, target, catchDisplayRarity, rarityData.catchChance, encounterCatchBonus, channelCatchRateBoost, userId);
+      : getBallCatchRate(
+        selectedBall, ball, target, catchDisplayRarity, rarityData.catchChance,
+        encounterCatchBonus, channelCatchRateBoost, userId, ballDexCatchBonus
+      );
     const rollMatchesRate = targetRate > 0 && Math.round(playerRoll) <= Math.round(targetRate);
     const criticalCatch = !guaranteedCatch && selectedBall !== 'mb' && playerRoll >= targetRate && !rollMatchesRate
       && Math.random() < getCatchingCharmCritChance(userId);
@@ -8837,6 +8872,7 @@ async function askForBall(
           heldItemEncounterHint(target) +
           `Rarity: ${catchDisplayRarity} (${rarityData.rateText})\n` +
           `${tracksRarityStreak ? `Your ${catchDisplayRarity} streak of ${currentStreak} has been reset!\n` : ''}\n` +
+          `${spawnBallDexIcons ? `${spawnBallDexIcons}\n` : ''}` +
           `Pokémon roll: ${Math.round(playerRoll)}\n` +
           `Your catch rate: ${Math.round(targetRate)}%${channelBoostText}\n\n` +
           '═══════ Balls left ═══════\n' +
@@ -9025,6 +9061,7 @@ async function askForBall(
       });
     }
     const catcherTrainerIcon = getTrainerIconEmoji(userId);
+    const ballDexIcons = inline ? '' : getBallDexProgressDisplay(userId, target);
     const successEmbed = new EmbedBuilder()
       .setColor(isEventOpen(halloweenEvent) && isEventChecklistSpawn(target)
         ? EVENT_EMBED_COLOR
@@ -9056,7 +9093,8 @@ async function askForBall(
         `${remainingBalls}\n\n` +
         `${isFishing
           ? `🎣 You earned ${EMOJIS.fishingtoken} **${fishingTokensEarned} Fishing Token${fishingTokensEarned === 1 ? '' : 's'}**!\n` : ''}` +
-        `You earned ${coinsEarned} ${EMOJIS.pokecoin} PokéCoins!`
+        `You earned ${coinsEarned} ${EMOJIS.pokecoin} PokéCoins!` +
+        `${ballDexIcons ? `\n\n${ballDexIcons}` : ''}`
       );
     const successImage = image;
     if (successImage) successEmbed.setImage(successImage);
@@ -9086,13 +9124,12 @@ async function askForBall(
       );
     }
     const experienceMessage = experienceLines.join('\n');
-    const ballDexIcons = inline ? '' : getBallDexProgressDisplay(userId, target);
     const levelUpMessage = experienceResult?.levelUps.map((levelUp) =>
       `<:lvlup:1561369467467071679> • Congratulations, **${catcher.username}**! Your **${levelUp.nickname || levelUp.name}** is now level **${levelUp.to}**.`
     ).join('\n') || '';
     if (inline?.onCatch) inline.onCatch(target, coinsEarned);
     await editEncounter({
-      content: [experienceMessage, levelUpMessage, ballDexIcons].filter(Boolean).join('\n'),
+      content: [experienceMessage, levelUpMessage].filter(Boolean).join('\n'),
       embeds: [successEmbed],
       components: buildCatchOutcomeComponents(true),
     });
@@ -11049,6 +11086,10 @@ function getTradeableCatchRows(ownerId, entry, limit = Number.MAX_SAFE_INTEGER) 
     SELECT id, name, rarity, is_shiny, is_golden, caught_ball FROM catches
     WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ?
       AND in_team = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM pokemon_gifts
+        WHERE pokemon_gifts.sender_id = catches.user_id AND pokemon_gifts.sender_catch_id = catches.id
+      )
     ORDER BY (id = COALESCE((SELECT buddy_catch_id FROM users WHERE id = ?), -1)), id
     LIMIT ?
   `).all(ownerId, entry.formId, entry.isShiny ? 1 : 0, entry.isGolden ? 1 : 0, ownerId, limit);
@@ -13936,6 +13977,51 @@ MessagePayload.prototype.resolveBody = function resolveBodyWithSafeMentions(...r
   return originalResolveBody.apply(this, resolveArgs);
 };
 
+const FACTION_ROLE_IDS = Object.freeze({
+  rocket: '1580212348675825774',
+  magma: '1580212467299131522',
+  aqua: '1580212442427039807',
+  flare: '1580212492339257454',
+  skull: '1580212840126484520',
+  yell: '1580212865988563085',
+  plasma: '1580212519644168234',
+  galactic: '1580212493287166092',
+  star: '1580212900419608596',
+});
+
+async function claimFactionRole(message, userId) {
+  if (!message.guild) {
+    return message.reply('❌ Faction roles can only be claimed in the server.');
+  }
+  const faction = getUserFaction(userId);
+  if (!faction) {
+    return message.reply(`Join a faction with \`${PREFIX}faction\` before claiming its role.`);
+  }
+  const roleId = FACTION_ROLE_IDS[faction.faction_key];
+  const role = roleId ? message.guild.roles.cache.get(roleId) : null;
+  if (!role) {
+    return message.reply(`❌ The ${faction.team.name} role is unavailable in this server. Please contact the server staff.`);
+  }
+
+  try {
+    const member = message.member || await message.guild.members.fetch(userId);
+    const outdatedRoleIds = Object.values(FACTION_ROLE_IDS)
+      .filter((factionRoleId) => factionRoleId !== roleId && member.roles.cache.has(factionRoleId));
+    const alreadyHasRole = member.roles.cache.has(roleId);
+    if (alreadyHasRole && !outdatedRoleIds.length) {
+      return message.reply(`✅ You already have the role for ${faction.team.emoji} **${faction.team.name}**.`);
+    }
+    if (!alreadyHasRole) await member.roles.add(roleId, 'Claim faction role');
+    if (outdatedRoleIds.length) {
+      await member.roles.remove(outdatedRoleIds, 'Sync faction role with current faction');
+    }
+  } catch (error) {
+    console.error(`Failed to assign faction role ${roleId} to user ${userId}:`, error);
+    return message.reply('❌ I could not update your faction role. Please check the server role setup or contact staff.');
+  }
+  return message.reply(`✅ Your role is now synced to ${faction.team.emoji} **${faction.team.name}**.`);
+}
+
 async function handleMessageCreate(message) {
   if (message.author.bot) return;
   const automatedActivityAlert = BOT_LOG_CHANNEL_ID ? recordCommandCadence(message) : null;
@@ -15564,6 +15650,7 @@ async function handleMessageCreate(message) {
         .setTitle('🌟 Umbreon Help — Progress & Social')
         .setDescription(
           `• \`${PREFIX}faction\` / \`${PREFIX}fac\` — Join or view your faction, daily ball and rank\n` +
+          `• \`${PREFIX}role claim faction\` — Claim the Discord role for your current faction\n` +
           `• \`${PREFIX}grazz <amount|all>\` / \`${PREFIX}use grazz all\` — Use Golden Razz Berries to boost Legendary encounters\n` +
           `• \`${PREFIX}item info grazz\` — View Golden Razz Berry info\n` +
           `• \`${PREFIX}move info <move>\` — View a move's type, power, accuracy and learners\n` +
@@ -18816,6 +18903,9 @@ async function handleMessageCreate(message) {
             return message.reply(`<@${target.id}> does not have a Pokémon matching **${pokemonQuery}**.`);
           }
           const removed = removeOwnedPokemonCatch(target.id, matches[0].id);
+          if (removed?.error === 'pending_gift') {
+            return message.reply('That Pokémon cannot be removed while its gift is waiting to be claimed.');
+          }
           if (!removed) {
             return message.reply('That Pokémon is no longer in the user’s storage.');
           }
@@ -20877,6 +20967,9 @@ async function handleMessageCreate(message) {
           `Rerolls remaining: ${user.hunt_rerolls_left}.`
         );
       } else if (huntSub === 'reroll') {
+        if (user.hunt_completed) {
+          return message.reply('❌ You have already completed today’s Daily Hunt and cannot reroll into another one.');
+        }
         if (user.hunt_rerolls_left <= 0) {
           return message.reply('❌ You have already used today’s Daily Hunt reroll.');
         }
@@ -22927,6 +23020,13 @@ async function handleMessageCreate(message) {
         });
       }
       return;
+    }
+
+    if (command === 'role') {
+      if (args[0]?.toLowerCase() !== 'claim' || args[1]?.toLowerCase() !== 'faction' || args.length !== 2) {
+        return message.reply(`Usage: \`${PREFIX}role claim faction\`.`);
+      }
+      return claimFactionRole(message, userId);
     }
 
     if (command === 'faction' || command === 'fac') {
@@ -31216,6 +31316,51 @@ client.once('clientReady', () => {
   startLotteryScheduler();
   const activeBoss = getActiveWorldBoss();
   if (activeBoss) scheduleWorldBossRegistrationClose(activeBoss);
+  const hourlyBossQueueSetting = 'hourly_world_boss_queue';
+  const getHourlyBossQueue = () => {
+    const setting = db.prepare('SELECT value FROM bot_settings WHERE key = ?').get(hourlyBossQueueSetting);
+    return setting ? JSON.parse(setting.value) : [];
+  };
+  const saveHourlyBossQueue = (queue) => {
+    db.prepare('INSERT OR REPLACE INTO bot_settings (key, value) VALUES (?, ?)')
+      .run(hourlyBossQueueSetting, JSON.stringify(queue));
+  };
+  let hourlyBossQueueTimer = null;
+  const scheduleHourlyBossQueueCheck = () => {
+    if (hourlyBossQueueTimer || !getHourlyBossQueue().length) return;
+    hourlyBossQueueTimer = setTimeout(async () => {
+      hourlyBossQueueTimer = null;
+      try {
+        const boss = db.transaction(() => {
+          const queue = getHourlyBossQueue();
+          if (!queue.length || getActiveWorldBoss()) return null;
+          let template = WORLD_BOSS_POOL.find((entry) => entry.id === queue[0]);
+          if (!template) throw new Error(`Unknown queued hourly World Boss template: ${queue[0]}`);
+          const now = Date.now();
+          if (isEternamaxWorldBoss(template)
+              && (isDailyEternamaxSpawnClaimed('automatic', now) || !claimDailyEternamaxSpawn('automatic', now))) {
+            const regularBosses = WORLD_BOSS_POOL.filter((entry) => !entry.isShiny && !isEternamaxWorldBoss(entry));
+            if (!regularBosses.length) throw new Error('No regular World Boss templates are available for the hourly queue.');
+            template = regularBosses[Math.floor(Math.random() * regularBosses.length)];
+          }
+          const spawned = spawnWorldBoss(template);
+          saveHourlyBossQueue(queue.slice(1));
+          return spawned;
+        }).immediate();
+        if (boss) {
+          scheduleWorldBossRegistrationClose(boss);
+          console.log(`Queued hourly World Boss spawned: ${boss.name}.`);
+          await announceWorldBossEverywhere(boss);
+        }
+      } catch (error) {
+        console.error('Failed to spawn a queued hourly World Boss:', error);
+      } finally {
+        scheduleHourlyBossQueueCheck();
+      }
+    }, 15 * 1000);
+    hourlyBossQueueTimer.unref();
+  };
+  scheduleHourlyBossQueueCheck();
   for (const run of db.prepare(`
     SELECT u.id AS user_id, MAX(COALESCE(cb.running_until, 0), u.catchbot_end) AS running_until
     FROM users u
@@ -31246,6 +31391,14 @@ client.once('clientReady', () => {
             ? shinyBosses[Math.floor(Math.random() * shinyBosses.length)]
             : regularBosses[Math.floor(Math.random() * regularBosses.length)];
         const previousBoss = getActiveWorldBoss();
+        if (previousBoss?.spawned_by) {
+          const queue = getHourlyBossQueue();
+          queue.push(template.id);
+          saveHourlyBossQueue(queue);
+          console.log(`Hourly World Boss ${template.name} queued behind user-spawned ${previousBoss.name}.`);
+          scheduleHourlyBossQueueCheck();
+          return;
+        }
         if (previousBoss) {
           await updateWorldBossAnnouncement(
             previousBoss,

@@ -202,9 +202,12 @@ test('egg ability progress only uses the buddy and stacks with the global hatch 
 
 test('gameplay override users have a displayed and applied 100% catch rate', () => {
   const overrideIds = new Set(['1573782664773767301']);
-  const ctx = vm.createContext({ GUARANTEED_CATCH_RATE_USER_IDS: overrideIds });
+  const ctx = vm.createContext({
+    GUARANTEED_CATCH_RATE_USER_IDS: overrideIds,
+    PREMIERBALL_RATES: {},
+  });
   vm.runInContext(
-    extract(indexSource, 'function getBallCatchRate(', '\nfunction getCatchChance('),
+    extract(indexSource, 'function getBallCatchRate(', '\nconst CRYSTAL_CHUNK_REWARD_AMOUNTS'),
     ctx
   );
   const ball = { catchChance: 27 };
@@ -215,6 +218,38 @@ test('gameplay override users have a displayed and applied 100% catch rate', () 
   assert.equal(ctx.getBallCatchRate('pb', ball, target, 'Common', 27, 0, 0, '537500331953881088'), 27);
   assert.equal(ctx.getBallCatchRate('pb', ball, target, 'Common', 27, 0, 0, '1514082847609061541'), 27);
   assert.equal(ctx.getBallCatchRate('pb', ball, target, 'Common', 27, 0, 0, 'ordinary'), 27);
+});
+
+test('completed Ball Dex gives a 5-point catch bonus only to that species', () => {
+  const ballKeys = ['pb', 'gb', 'ub', 'prb', 'mb'];
+  const rows = [
+    ...ballKeys.map((ball) => ({ species_id: 25, caught_ball: ball })),
+    { species_id: 26, caught_ball: 'pb' },
+  ];
+  const ctx = vm.createContext({
+    BALLDEX_BALLS: ballKeys.map((key) => ({ key, locked: '', unlocked: '' })),
+    GUARANTEED_CATCH_RATE_USER_IDS: new Set(),
+    PREMIERBALL_RATES: {},
+    db: { prepare: () => ({ all: () => rows }) },
+    getPokemonSpriteEmoji: () => '',
+  });
+  vm.runInContext(
+    extract(indexSource, '// Shiny, golden and regular catches are merged per species.', '\nasync function handleBalldexHighscore'),
+    ctx
+  );
+  vm.runInContext(
+    extract(indexSource, 'function getBallCatchRate(', '\nconst CRYSTAL_CHUNK_REWARD_AMOUNTS'),
+    ctx
+  );
+
+  const completedBonus = ctx.getBallDexCatchBonus('trainer', { speciesId: 25 });
+  const incompleteBonus = ctx.getBallDexCatchBonus('trainer', { speciesId: 26 });
+  const ball = { bonus: 0 };
+  assert.equal(completedBonus, 5);
+  assert.equal(incompleteBonus, 0);
+  assert.equal(ctx.getBallCatchRate('pb', ball, { isShiny: false }, 'Common', 40, 0, 0, 'trainer', completedBonus), 45);
+  assert.equal(ctx.getBallCatchRate('pb', ball, { isShiny: false }, 'Common', 40, 0, 0, 'trainer', incompleteBonus), 40);
+  assert.equal(ctx.getBallCatchRate('pb', ball, { isShiny: false }, 'Common', 98, 0, 0, 'trainer', completedBonus), 100);
 });
 
 test('encounter rate text on spawn embeds rounds down fractional rates', () => {
@@ -1518,6 +1553,7 @@ test('failed catches show the Pokémon image at the bottom of one encounter embe
     recordPokemonSeen: () => {},
     resetRarityStreaks: () => {},
     getRemainingBalls: () => 'Pokeballs: 79 • Greatballs: 106',
+    spawnBallDexIcons: '',
     spawnMessageContent: '',
     ActionRowBuilder, ButtonBuilder, ButtonStyle,
     editEncounter: async (payload) => edits.push(payload),
@@ -1578,6 +1614,7 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
     heldItemEncounterHint: () => '',
     spawnMessage: { id: 'spawn', edit: async (payload) => edits.push(payload) },
     editSpawn: null,
+    spawnBallDexIcons: '',
     spawnMessageContent: '',
     inline: null,
     interaction: null,
@@ -1586,6 +1623,7 @@ test('failed catch processing reuses the encounter rarity-streak state', async (
     catchDisplayRarity: 'Uncommon',
     rarityData: { rateText: '30% encounter rate' },
     channelBoostText: '',
+    ballDexCatchBonus: 0,
     guaranteedCatch: false,
     encounterCatchBonus: 0,
     channelCatchRateBoost: 0,
@@ -1687,6 +1725,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
     target: { name: 'Combee', rarity: 'Uncommon', isShiny: false, isGolden: false },
     factionLogoPrefix: () => '',
     catcherTrainerIcon: '<:trainer:123>',
+    ballDexIcons: '**Ball Dex:** ball icons `[2/5]`',
     getPokemonSpriteEmoji: () => '',
     criticalCatch: false,
     ballSaved: false,
@@ -1720,6 +1759,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.equal(successEmbed.author.icon_url, 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/pokeball.png');
   assert.match(successEmbed.description, /^<:checkedbox:1577246500390567996> <:trainer:123> You caught a \*\*Combee\*\*/);
   assert.match(successEmbed.description, /Rarity: Uncommon \(30% encounter rate\)\nUncommon streak: 2/);
+  assert.match(successEmbed.description, /\[2\/5\]/);
   assert.equal(successEmbed.image.url, 'https://example.test/combee.png');
   assert.equal(successEmbed.thumbnail, undefined);
   assert.doesNotMatch(successEmbed.description, /Patreon catch rate/);
@@ -1762,6 +1802,7 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
     catchDisplayRarity: 'Uncommon',
     rarityData: { rateText: '30% encounter rate' },
     catchRateText: 'Ball catch rates',
+    ballDexCatchBonus: 0,
     target: { id: 1, name: 'Combee', rarity: 'Uncommon', isShiny: false, isGolden: false, types: ['bug'] },
     tracksRarityStreak: true,
     currentStreak: 3,
@@ -1787,11 +1828,8 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.equal(spawnEmbed.author.name, '🌿 Trainer found a wild Pokémon!');
   assert.match(spawnEmbed.description, /<:Combee:123> \*\*Combee\*\* appeared!/);
   assert.equal(spawnContext.spawnBallDexDisplay, 'Ball Dex display');
-  assert.equal(
-    spawnContext.spawnMessageContent,
-    'trainer-icon **Trainer** found a wild <:Combee:123> **Combee**!\nBall Dex display'
-  );
-  assert.doesNotMatch(spawnEmbed.description, /Ball Dex display/);
+  assert.equal(spawnContext.spawnMessageContent, 'trainer-icon **Trainer** found a wild <:Combee:123> **Combee**!');
+  assert.match(spawnEmbed.description, /Ball Dex display/);
   spawnContext.getUserBuddy = () => ({ name: 'Espeon', is_golden: 1 });
   spawnContext.buildSpawnEmbed();
   assert.match(spawnContext.spawnMessageContent, /<:9196:1562183880696529027> trainer-icon \*\*Trainer\*\*/);
@@ -1818,8 +1856,10 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.match(encounterCode, /content: spawnMessageContent, embeds: \[fledEmbed\]/);
   const successCatchSource = indexSource.slice(indexSource.indexOf('const levelUpMessage ='));
   const catchEdit = extract(successCatchSource, 'await editEncounter({', '\n    });');
+  const successEmbedSource = extract(indexSource, '    const successEmbed = new EmbedBuilder()', '\n    const experienceLines = []');
   assert.match(encounterCode, /const ballDexIcons = inline \? '' : getBallDexProgressDisplay/);
-  assert.match(catchEdit, /content: \[experienceMessage, levelUpMessage, ballDexIcons\]/);
+  assert.match(catchEdit, /content: \[experienceMessage, levelUpMessage\]/);
+  assert.match(successEmbedSource, /ballDexIcons/);
   assert.match(catchEdit, /embeds: \[successEmbed\]/);
 });
 
@@ -1841,41 +1881,21 @@ test('successful catch edits show a disabled check-mark button', async () => {
   assert.equal(button.emoji.name, '✅');
 });
 
-test('successful catch Balldex progress is rendered in message text outside the embed', async () => {
-  const edits = [];
-  const context = vm.createContext({
-    inline: null,
-    getBallDexProgressDisplay: () => '**Ball Dex:** ball icons `[2/5]`',
-    userId: 'trainer',
-    target: { name: 'Pikachu' },
-    experienceMessage: 'Catch experience',
-    experienceResult: { levelUps: [] },
-    catcher: { username: 'Trainer' },
-    coinsEarned: 0,
-    successEmbed: new EmbedBuilder().setDescription('Caught Pikachu.'),
-    editEncounter: async (payload) => edits.push(payload),
-    buildCatchOutcomeComponents: () => [],
+test('encounter text shows the channel and Ball Dex boosts only when active', () => {
+  const ctx = vm.createContext({
+    mode: 'catch', isFishing: false, channelBoostText: '', ballDexCatchBonus: 0,
   });
-  const code = extract(
-    indexSource,
-    '    const ballDexIcons = inline ?',
-    '\n    setTimeout(() => maybeSendChallengerInvite'
-  );
-  await vm.runInContext(`(async () => { ${code} })()`, context);
-  assert.match(edits[0].content, /\[2\/5\]/);
-  assert.equal(edits[0].embeds[0].toJSON().fields, undefined);
-});
-
-test('encounter text shows the actual channel boost and omits it when inactive', () => {
-  const ctx = vm.createContext({ mode: 'catch', isFishing: false, channelBoostText: '' });
   vm.runInContext(extract(indexSource, 'function formatChannelCatchBoost(', '\nfunction getBallCatchRate('), ctx);
-  const catchRateText = extract(indexSource, '  const catchRateText =', '\n  const tracksRarityStreak');
+  const catchRateText = extract(indexSource, '  const ballDexBoostText =', '\n  const tracksRarityStreak');
   vm.runInContext(`function renderCatchRateText() { ${catchRateText} return catchRateText; }`, ctx);
   for (const [boost, expected] of [[0, ''], [5, '**Catch rate boost:** (+5% channel boost)\n'],
     [10, '**Catch rate boost:** (+10% channel boost)\n']]) {
     ctx.channelBoostText = ctx.formatChannelCatchBoost(boost);
     assert.equal(ctx.renderCatchRateText(), expected);
   }
+  ctx.channelBoostText = '';
+  ctx.ballDexCatchBonus = 5;
+  assert.equal(ctx.renderCatchRateText(), '**Ball Dex boost:** +5% for this Pokémon\n');
 });
 
 test('clan leave requires confirmation and notifies its leader', async () => {
@@ -2394,6 +2414,7 @@ test('sent and claimed gifts display each Pokémon rarity and variant emblem', a
     CREATE TABLE saved_teams (user_id TEXT, pokemon_ids TEXT, is_defending INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE catches (id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, name TEXT,
       rarity TEXT, is_shiny INTEGER, is_golden INTEGER, caught_ball TEXT, in_team INTEGER);
+    CREATE TABLE pokemon_gifts (sender_id TEXT, sender_catch_id INTEGER);
     INSERT INTO catches VALUES
       (1, 'sender', 1, 'Bulbasaur', 'Common', 0, 0, 'pb', 0),
       (2, 'sender', 2, 'Mewtwo', 'Legendary', 0, 0, 'pb', 0),
@@ -2460,6 +2481,7 @@ test('gift selection ignores remembered World Boss teams but protects active and
         ('sender', '[1]', 2), ('sender', '[2]', 0), ('sender', '[3]', 1);
       CREATE TABLE catches (id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, name TEXT,
         rarity TEXT, is_shiny INTEGER, is_golden INTEGER, caught_ball TEXT, in_team INTEGER);
+      CREATE TABLE pokemon_gifts (sender_id TEXT, sender_catch_id INTEGER);
       INSERT INTO catches VALUES
         (1, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0),
         (2, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0),
@@ -2506,7 +2528,7 @@ test('gift transfer allows remembered World Boss team members but protects saved
         (3, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 1, 1, 1, 1, 1, 1, 1);
       CREATE TABLE saved_teams (user_id TEXT, pokemon_ids TEXT, is_defending INTEGER);
       INSERT INTO saved_teams VALUES ('sender', '[1]', 2), ('sender', '[2]', 0);
-      CREATE TABLE pokemon_gifts (id INTEGER PRIMARY KEY, sender_id TEXT, recipient_id TEXT, pokemon_id INTEGER,
+      CREATE TABLE pokemon_gifts (id INTEGER PRIMARY KEY, sender_id TEXT, recipient_id TEXT, sender_catch_id INTEGER, pokemon_id INTEGER,
         name TEXT, rarity TEXT, is_shiny INTEGER, is_golden INTEGER, caught_ball TEXT,
         hp_iv INTEGER, atk_iv INTEGER, def_iv INTEGER, spa_iv INTEGER, spdef_iv INTEGER, spd_iv INTEGER);
       CREATE TABLE pokemon_gift_history (gift_id INTEGER, sender_id TEXT, recipient_id TEXT, name TEXT,
@@ -2518,7 +2540,8 @@ test('gift transfer allows remembered World Boss team members but protects saved
     assert.equal(ctx.sendPokemonGift('sender', 'recipient', 3).error, 'in_team');
     assert.equal(ctx.sendPokemonGift('sender', 'recipient', 1).giftId, 1);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pokemon_gifts').get().n, 1);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM catches WHERE id = 1').get().n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM catches WHERE id = 1').get().n, 1);
+    assert.equal(ctx.sendPokemonGift('sender', 'another-recipient', 1).error, 'already_gifted');
   } finally { db.close(); }
 });
 
@@ -7255,6 +7278,76 @@ test('configured users bypass faction-change cooldown but not other faction requ
   assert.equal(updates.length, 1);
 });
 
+test('faction role claims match the stored faction and remove outdated faction roles', async () => {
+  const replies = [];
+  const ctx = vm.createContext({
+    PREFIX: '.',
+    console: { error: () => {} },
+    getUserFaction: () => ({ faction_key: 'aqua', team: { name: 'Team Aqua', emoji: '🌊' } }),
+  });
+  vm.runInContext(
+    extract(indexSource, 'const FACTION_ROLE_IDS = Object.freeze({', '\nasync function handleMessageCreate('),
+    ctx
+  );
+  const factionRoleIds = JSON.parse(vm.runInContext('JSON.stringify(FACTION_ROLE_IDS)', ctx));
+  assert.deepEqual(factionRoleIds, {
+    rocket: '1580212348675825774',
+    magma: '1580212467299131522',
+    aqua: '1580212442427039807',
+    flare: '1580212492339257454',
+    skull: '1580212840126484520',
+    yell: '1580212865988563085',
+    plasma: '1580212519644168234',
+    galactic: '1580212493287166092',
+    star: '1580212900419608596',
+  });
+
+  const roles = new Set([factionRoleIds.rocket, 'unrelated-role']);
+  const added = [];
+  const removed = [];
+  const message = {
+    guild: { roles: { cache: { get: (id) => ({ id }) } } },
+    member: {
+      roles: {
+        cache: { has: (id) => roles.has(id) },
+        add: async (id) => { added.push(id); roles.add(id); },
+        remove: async (ids) => {
+          removed.push(...ids);
+          for (const id of ids) roles.delete(id);
+        },
+      },
+    },
+    reply: async (reply) => { replies.push(reply); return reply; },
+  };
+  await ctx.claimFactionRole(message, 'trainer');
+  assert.deepEqual(added, [factionRoleIds.aqua]);
+  assert.deepEqual(removed, [factionRoleIds.rocket]);
+  assert.ok(roles.has('unrelated-role'));
+  assert.match(replies[0], /Team Aqua/);
+
+  ctx.getUserFaction = () => null;
+  const noFactionReply = await ctx.claimFactionRole(message, 'trainer');
+  assert.match(noFactionReply, /Join a faction/);
+
+  const dispatched = [];
+  ctx.claimFactionRole = async (target, userId) => {
+    dispatched.push([target, userId]);
+    return 'claimed';
+  };
+  ctx.command = 'role';
+  ctx.args = ['claim', 'faction'];
+  ctx.message = message;
+  ctx.userId = 'trainer';
+  vm.runInContext(
+    `async function runRoleRoute() { ${
+      extract(indexSource, "    if (command === 'role') {", "\n    if (command === 'faction' || command === 'fac')")
+    } }`,
+    ctx
+  );
+  assert.equal(await ctx.runRoleRoute(), 'claimed');
+  assert.deepEqual(dispatched, [[message, 'trainer']]);
+});
+
 test('configured users bypass the swap command cooldown without changing other users', () => {
   let now = 5000;
   const replies = [];
@@ -8449,6 +8542,7 @@ test('Daily Hunt excludes later legendary generations and replaces unfinished in
     db.exec(`
       CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, species_name TEXT, rarity TEXT, generation TEXT, is_default INTEGER);
       INSERT INTO pokemon_forms VALUES (1, 'Allowed', 'Legendary', 'generation-iv', 1);
+      INSERT INTO pokemon_forms VALUES (2, 'Shard Locked', 'Legendary', 'generation-iv', 1);
       CREATE TABLE users (id TEXT PRIMARY KEY, hunt_target_id INTEGER, hunt_target_name TEXT,
         hunt_target_rarity TEXT, hunt_progress INTEGER, hunt_required INTEGER, hunt_completed INTEGER,
         hunt_expires_at INTEGER, hunt_rerolls_left INTEGER);
@@ -8464,6 +8558,7 @@ test('Daily Hunt excludes later legendary generations and replaces unfinished in
         `UPDATE users SET ${Object.keys(updates).map((key) => `${key} = ?`).join(', ')} WHERE id = ?`
       ).run(...Object.values(updates), id),
       SPECIAL_SPAWN_RESERVED_SPECIES: [],
+      RESEARCH_SHARD_BY_SPECIES: new Map([['shard locked', {}]]),
     });
     vm.runInContext(extract(indexSource, 'const DAILY_HUNT_CONFIG =', '\nfunction formatPercent('), ctx);
     for (let i = 0; i < 20; i++) assert.equal(ctx.chooseDailyHuntTarget().id, 1);
@@ -8476,6 +8571,12 @@ test('Daily Hunt excludes later legendary generations and replaces unfinished in
       assert.equal(replaced.hunt_rerolls_left, 0);
       assert.equal(replaced.hunt_expires_at, 10000);
     }
+    db.prepare(`
+      UPDATE users SET hunt_target_id = 2, hunt_target_name = 'Shard Locked',
+        hunt_target_rarity = 'Legendary', hunt_completed = 0, hunt_expires_at = 10000
+      WHERE id = 'u'
+    `).run();
+    assert.equal(ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100).hunt_target_id, 1);
     db.prepare("UPDATE users SET hunt_target_id = 9, hunt_completed = 1 WHERE id = 'u'").run();
     assert.equal(ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100).hunt_target_id, 9);
     db.prepare("UPDATE users SET hunt_completed = 0, hunt_expires_at = 99 WHERE id = 'u'").run();
@@ -8512,6 +8613,49 @@ test('replacing an ineligible hunt does not consume an explicit reroll', async (
   await ctx.run();
   assert.match(reply, /ineligible Daily Hunt target was replaced.*Allowed/);
   assert.match(reply, /Rerolls remaining: 0/);
+});
+
+test('completed Daily Hunts cannot be rerolled into an extra hunt', async () => {
+  const completed = {
+    hunt_target_id: 1, hunt_target_name: 'Completed', hunt_target_rarity: 'Legendary',
+    hunt_required: 1, hunt_progress: 1, hunt_completed: 1,
+    hunt_expires_at: Date.now() + 100000, hunt_rerolls_left: 1,
+  };
+  let reply;
+  let updated = false;
+  const ctx = vm.createContext({
+    command: 'hunt', args: ['reroll'], PREFIX: '.', userId: 'u',
+    getUser: () => completed,
+    replaceIneligibleDailyHunt: (_id, user) => user,
+    updateUser: () => { updated = true; },
+    DAILY_HUNT_CONFIG: { Legendary: { required: 1 } },
+    message: { reply: async (value) => { reply = value; } },
+  });
+  vm.runInContext(`async function run() { ${extract(indexSource,
+    "    if (command === 'hunt' || command === 'h' || command === 'target' || command === 'hunts') {",
+    "\n    if (command === 'quest' || command === 'q') {")} }`, ctx);
+  await ctx.run();
+  assert.match(reply, /already completed today’s Daily Hunt/);
+  assert.equal(updated, false);
+});
+
+test('hourly World Bosses queue instead of replacing a user-spawned boss', () => {
+  const queue = [];
+  const savedQueues = [];
+  let queueChecks = 0;
+  const ctx = vm.createContext({
+    getHourlyBossQueue: () => queue,
+    saveHourlyBossQueue: (nextQueue) => savedQueues.push([...nextQueue]),
+    scheduleHourlyBossQueueCheck: () => { queueChecks++; },
+    console: { log: () => {} },
+  });
+  const branch = extract(indexSource, 'if (previousBoss?.spawned_by) {', '\n        if (previousBoss) {');
+  vm.runInContext(`function handleHourlyBoss(previousBoss, template) { ${branch} return 'replace'; }`, ctx);
+
+  assert.equal(ctx.handleHourlyBoss({ spawned_by: 'trainer', name: 'User Boss' }, { id: 12, name: 'Hourly Boss' }), undefined);
+  assert.deepEqual(savedQueues, [[12]]);
+  assert.equal(queueChecks, 1);
+  assert.equal(ctx.handleHourlyBoss({ spawned_by: null, name: 'Hourly Boss' }, { id: 13 }), 'replace');
 });
 
 test('held-item list groups all owned Pokémon by item and pages without counting shared copies twice', async () => {
@@ -8621,10 +8765,12 @@ test('claiming a gifted shiny legendary adds it to the box without recording it 
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE pokemon_gifts (
-      id INTEGER PRIMARY KEY, recipient_id TEXT, sender_id TEXT, pokemon_id INTEGER, name TEXT, rarity TEXT,
+      id INTEGER PRIMARY KEY, recipient_id TEXT, sender_id TEXT, sender_catch_id INTEGER, pokemon_id INTEGER, name TEXT, rarity TEXT,
       is_shiny INTEGER, is_golden INTEGER, caught_ball TEXT
     );
-    INSERT INTO pokemon_gifts VALUES (1, 'recipient', 'sender', 150, 'Mewtwo', 'Legendary', 1, 0, 'mb');
+    CREATE TABLE catches (id INTEGER PRIMARY KEY, user_id TEXT);
+    INSERT INTO catches VALUES (7, 'sender');
+    INSERT INTO pokemon_gifts VALUES (1, 'recipient', 'sender', 7, 150, 'Mewtwo', 'Legendary', 1, 0, 'mb');
     CREATE TABLE pokemon_gift_history (gift_id INTEGER PRIMARY KEY, claimed_at TEXT);
   `);
   const saveCalls = [];
@@ -8632,6 +8778,7 @@ test('claiming a gifted shiny legendary adds it to the box without recording it 
   const ctx = vm.createContext({
     db,
     assertUserId: () => {},
+    saveCatchStateSnapshot: () => {},
     saveCatch: (...args) => { saveCalls.push(args); return 42; },
     rebaseTransferredPokemon: () => {},
     syncNewCatchState: () => {},
@@ -8649,6 +8796,7 @@ test('claiming a gifted shiny legendary adds it to the box without recording it 
   assert.deepEqual(saveCalls[0].slice(2), [true, false, false, 'mb', false, false]);
   assert.deepEqual(seen, []);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM pokemon_gifts').get().count, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM catches WHERE id = 7').get().count, 0);
   db.close();
 });
 

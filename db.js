@@ -7013,6 +7013,8 @@ function removeOwnedPokemonCatch(userId, catchId) {
       'SELECT * FROM catches WHERE id = ? AND user_id = ?'
     ).get(catchId, userId);
     if (!pokemon) return null;
+    if (db.prepare('SELECT 1 FROM pokemon_gifts WHERE sender_id = ? AND sender_catch_id = ?')
+      .get(userId, catchId)) return { error: 'pending_gift' };
 
     db.prepare('UPDATE users SET buddy_catch_id = NULL WHERE id = ? AND buddy_catch_id = ?')
       .run(userId, catchId);
@@ -8067,6 +8069,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sender_id TEXT NOT NULL,
     recipient_id TEXT NOT NULL,
+    sender_catch_id INTEGER,
     pokemon_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     rarity TEXT,
@@ -8099,8 +8102,14 @@ db.exec(`
   SELECT id, sender_id, recipient_id, name, is_shiny, is_golden, sent_at FROM pokemon_gifts
   WHERE id NOT IN (SELECT gift_id FROM pokemon_gift_history WHERE gift_id IS NOT NULL);
 `);
+ensureColumns('pokemon_gifts', { sender_catch_id: 'INTEGER' });
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS pokemon_gifts_sender_catch_idx
+  ON pokemon_gifts(sender_id, sender_catch_id)
+  WHERE sender_catch_id IS NOT NULL;
+`);
 
-// Moves a Pokémon out of the sender's box into the recipient's gift inventory.
+// Keeps the Pokémon in the sender's box until the recipient claims the gift.
 function sendPokemonGift(senderId, recipientId, catchId) {
   assertUserId(senderId);
   assertUserId(recipientId);
@@ -8110,6 +8119,9 @@ function sendPokemonGift(senderId, recipientId, catchId) {
   return db.transaction(() => {
     const mon = db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ?').get(catchId, senderId);
     if (!mon) return { error: 'not_found' };
+    if (db.prepare('SELECT 1 FROM pokemon_gifts WHERE sender_id = ? AND sender_catch_id = ?').get(senderId, catchId)) {
+      return { error: 'already_gifted' };
+    }
     if (mon.in_team) return { error: 'in_team' };
     const savedTeams = db.prepare(
       'SELECT pokemon_ids FROM saved_teams WHERE user_id = ? AND is_defending IN (0, 1)'
@@ -8119,12 +8131,12 @@ function sendPokemonGift(senderId, recipientId, catchId) {
     }
     const inserted = db.prepare(`
       INSERT INTO pokemon_gifts (
-        sender_id, recipient_id, pokemon_id, name, rarity, is_shiny, is_golden, caught_ball,
+        sender_id, recipient_id, sender_catch_id, pokemon_id, name, rarity, is_shiny, is_golden, caught_ball,
         hp_iv, atk_iv, def_iv, spa_iv, spdef_iv, spd_iv
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      senderId, recipientId, mon.pokemon_id, mon.name, mon.rarity, mon.is_shiny, mon.is_golden,
+      senderId, recipientId, catchId, mon.pokemon_id, mon.name, mon.rarity, mon.is_shiny, mon.is_golden,
       mon.caught_ball ?? null, mon.hp_iv, mon.atk_iv, mon.def_iv, mon.spa_iv, mon.spdef_iv, mon.spd_iv
     );
     db.prepare(`
@@ -8132,8 +8144,6 @@ function sendPokemonGift(senderId, recipientId, catchId) {
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(Number(inserted.lastInsertRowid), senderId, recipientId, mon.name, mon.is_shiny, mon.is_golden);
     db.prepare('UPDATE users SET buddy_catch_id = NULL WHERE buddy_catch_id = ?').run(catchId);
-    saveCatchStateSnapshot(senderId, catchId);
-    db.prepare('DELETE FROM catches WHERE id = ? AND user_id = ?').run(catchId, senderId);
     return { giftId: Number(inserted.lastInsertRowid), pokemon: mon };
   }).immediate();
 }
@@ -8164,6 +8174,11 @@ function claimPokemonGifts(recipientId, senderId = null) {
   return db.transaction(() => {
     const gifts = getUserGifts(recipientId, senderId);
     for (const gift of gifts) {
+      if (gift.sender_catch_id) {
+        saveCatchStateSnapshot(gift.sender_id, gift.sender_catch_id);
+        db.prepare('DELETE FROM catches WHERE id = ? AND user_id = ?')
+          .run(gift.sender_catch_id, gift.sender_id);
+      }
       const newCatchId = saveCatch(recipientId, {
         id: gift.pokemon_id,
         name: gift.name,
@@ -8267,6 +8282,10 @@ function listPokemonOnMarket(sellerId, pokemonId, amount, price, forceVariant = 
       SELECT is_shiny, is_golden, MAX(id) AS latest_id
       FROM catches
       WHERE user_id = ? AND pokemon_id = ? AND in_team = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM pokemon_gifts
+          WHERE pokemon_gifts.sender_id = catches.user_id AND pokemon_gifts.sender_catch_id = catches.id
+        )
         AND (? IS NULL
           OR (? = 'normal' AND is_shiny = 0 AND is_golden = 0)
           OR (? = 'shiny' AND is_shiny = 1 AND is_golden = 0)
@@ -8281,12 +8300,20 @@ function listPokemonOnMarket(sellerId, pokemonId, amount, price, forceVariant = 
       const available = db.prepare(`
         SELECT COUNT(*) AS count FROM catches
         WHERE user_id = ? AND pokemon_id = ? AND in_team = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM pokemon_gifts
+            WHERE pokemon_gifts.sender_id = catches.user_id AND pokemon_gifts.sender_catch_id = catches.id
+          )
       `).get(sellerId, pokemonId).count;
       return available >= amount ? { error: 'mixed_variants' } : null;
     }
     const catches = db.prepare(`
       SELECT * FROM catches
       WHERE user_id = ? AND pokemon_id = ? AND in_team = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM pokemon_gifts
+          WHERE pokemon_gifts.sender_id = catches.user_id AND pokemon_gifts.sender_catch_id = catches.id
+        )
         AND is_shiny = ? AND is_golden = ?
       ORDER BY id DESC
       LIMIT ?
