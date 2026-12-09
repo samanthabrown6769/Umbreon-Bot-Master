@@ -26,6 +26,36 @@ function mon(name, types) {
   return { name, types, hp: 100, max_hp: 100, atk: 50, def: 50, spd: 50, level: 50 };
 }
 
+test('concurrent battle ability lookups share one PokéAPI request', async () => {
+  let requests = 0;
+  let resolveResponse;
+  const response = new Promise((resolve) => { resolveResponse = resolve; });
+  const ctx = vm.createContext({
+    pokemonAbilitiesByFormId: new Map(),
+    pokemonAbilityFetchesByFormId: new Map(),
+    AbortSignal: { timeout: () => undefined },
+    fetch: () => { requests += 1; return response; },
+  });
+  vm.runInContext(
+    extract(indexSource, 'async function fetchPokemonAbilities(', '\nfunction getLeadOverworldAbility('),
+    ctx
+  );
+  const first = ctx.fetchPokemonAbilities(25);
+  const second = ctx.fetchPokemonAbilities(25);
+  assert.equal(requests, 1);
+  resolveResponse({
+    ok: true,
+    json: async () => ({
+      abilities: [{ ability: { name: 'static' }, is_hidden: false, slot: 1 }],
+    }),
+  });
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+  assert.strictEqual(firstResult, secondResult);
+  assert.equal(firstResult[0].name, 'Static');
+  assert.equal((await ctx.fetchPokemonAbilities(25))[0].name, 'Static');
+  assert.equal(requests, 1);
+});
+
 test('perfect IVs boost the calculated stat after variant bonuses', () => {
   const ctx = vm.createContext({ SHINY_STAT_MULTIPLIER: 1.05 });
   vm.runInContext(extract(dbSource, 'function calculateStat(', '\nconst DUPLICATE_CATCH_STATE_FIELDS'), ctx);
@@ -4955,10 +4985,11 @@ test('World Boss damage uses accuracy stages and blocks status moves', () => {
   const boss = { id: 42, name: 'Boss' };
   const pokemon = { ...mon('Raider', ['normal']), id: 1, team_slot: 1 };
   let hits = 0;
+  let formLookups = 0;
   const ctx = vm.createContext({
     Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }],
     WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 0.25, EMOJIS: {},
-    db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
+    db: { prepare: () => { formLookups += 1; return { get: () => ({ types: '["normal"]' }) }; } },
     createBattleField: battle.createField, combatStats: () => ({}),
     getWorldBossTeamMoves: (team) => team.map((entry) => ({ pokemon: entry, teamIndex: 0, types: ['normal'], moves: [move] })),
     getHeldItemMoveType: (_name, type) => type, isPlateItem: () => false,
@@ -4972,6 +5003,7 @@ test('World Boss damage uses accuracy stages and blocks status moves', () => {
   const fight = { ...battleContext(), worldBoss: true, player: bs.mon, enemy: bs.boss, field: bs.field };
   assert.equal(ctx.runWorldBossMove('user', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, fight).damage, 0);
   assert.equal(hits, 0);
+  assert.equal(formLookups, 1);
   battle.performMove(fight, { mon: bs.mon, side: 'player' }, { mon: bs.boss, side: 'enemy' },
     { name: 'Coil', power: 0, category: 'status' }, () => {});
   assert.ok(ctx.runWorldBossMove('user', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, fight).damage > 0);
@@ -4982,6 +5014,7 @@ test('World Boss damage uses accuracy stages and blocks status moves', () => {
   battle.performMove(fight, { mon: bs.mon, side: 'player' }, { mon: bs.boss, side: 'enemy' },
     { name: 'Focus Energy', power: 0, category: 'status' }, () => {});
   assert.match(ctx.runWorldBossMove('user', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, fight).battleLog[0], /CRITICAL/);
+  assert.equal(formLookups, 1);
   bs.boss.ability = 'Battle Armor';
   assert.doesNotMatch(ctx.runWorldBossMove('user', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, fight).battleLog[0], /CRITICAL/);
   bs.boss.ability = null;
@@ -5084,10 +5117,11 @@ test('World Boss counterattack respects evasion and Miracle Eye', () => {
   const playerState = { hp: 100 };
   const boss = { id: 42, name: 'Boss' };
   battle.fx(player).stages.eva = 6;
+  let formLookups = 0;
   const ctx = vm.createContext({
     Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss' }],
     WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_CHIP_PER_HP: 1,
-    db: { prepare: () => ({ get: () => ({ species_id: 1 }) }) },
+    db: { prepare: () => { formLookups += 1; return { get: () => ({ species_id: 1 }) }; } },
     worldBossCtx: (_bs, log) => ({ ...battleContext(), player, enemy: bossMon, field: bs.field, log }),
     chooseEnemyMove: () => move, typeEffectiveness: () => 1,
     calculateMoveDamage: () => 10, getActiveWorldBoss: () => null,
@@ -5107,6 +5141,7 @@ test('World Boss counterattack respects evasion and Miracle Eye', () => {
   player.ability = 'Shell Armor';
   ctx.runWorldBossCounterattack(bs, playerState, boss, attack, 'user', boss);
   assert.equal(playerState.hp, 65);
+  assert.equal(formLookups, 0);
 });
 
 test('World Boss status damage is capped below 1,000', () => {

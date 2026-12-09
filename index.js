@@ -1082,6 +1082,7 @@ const pokemonCooldownStates = { p: new Map(), f: new Map() };
 const cooldownEndsAt = { p: new Map(), f: new Map(), battle: new Map() };
 const slashEncounterCommandIds = new Map();
 const pokemonAbilitiesByFormId = new Map();
+const pokemonAbilityFetchesByFormId = new Map();
 let allPokemonAbilities = null;
 const pokemonAbilityDetails = new Map();
 const pokemonItemDetails = new Map();
@@ -1881,27 +1882,36 @@ async function fetchPokemonAbilities(formId) {
     throw new TypeError('This Pokémon has no supported PokéAPI form ID.');
   }
   if (pokemonAbilitiesByFormId.has(formId)) return pokemonAbilitiesByFormId.get(formId);
-  const response = await fetch(`https://pokeapi.co/api/v2/pokemon/${formId}`, {
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!response.ok) {
-    throw new Error(`PokéAPI returned ${response.status} for Pokémon form ${formId}.`);
+  if (pokemonAbilityFetchesByFormId.has(formId)) return pokemonAbilityFetchesByFormId.get(formId);
+  const request = (async () => {
+    const response = await fetch(`https://pokeapi.co/api/v2/pokemon/${formId}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) {
+      throw new Error(`PokéAPI returned ${response.status} for Pokémon form ${formId}.`);
+    }
+    const data = await response.json();
+    if (!Array.isArray(data.abilities)
+        || data.abilities.some((entry) =>
+          typeof entry?.ability?.name !== 'string' || typeof entry.is_hidden !== 'boolean'
+          || !Number.isSafeInteger(entry.slot))) {
+      throw new Error(`PokéAPI returned invalid ability data for Pokémon form ${formId}.`);
+    }
+    const abilities = data.abilities.map((entry) => ({
+      name: entry.ability.name.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+      hidden: entry.is_hidden,
+      slot: entry.slot,
+    })).sort((left, right) => left.slot - right.slot);
+    if (!abilities.length) throw new Error(`Pokémon form ${formId} has no ability data.`);
+    pokemonAbilitiesByFormId.set(formId, abilities);
+    return abilities;
+  })();
+  pokemonAbilityFetchesByFormId.set(formId, request);
+  try {
+    return await request;
+  } finally {
+    pokemonAbilityFetchesByFormId.delete(formId);
   }
-  const data = await response.json();
-  if (!Array.isArray(data.abilities)
-      || data.abilities.some((entry) =>
-        typeof entry?.ability?.name !== 'string' || typeof entry.is_hidden !== 'boolean'
-        || !Number.isSafeInteger(entry.slot))) {
-    throw new Error(`PokéAPI returned invalid ability data for Pokémon form ${formId}.`);
-  }
-  const abilities = data.abilities.map((entry) => ({
-    name: entry.ability.name.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
-    hidden: entry.is_hidden,
-    slot: entry.slot,
-  })).sort((left, right) => left.slot - right.slot);
-  if (!abilities.length) throw new Error(`Pokémon form ${formId} has no ability data.`);
-  pokemonAbilitiesByFormId.set(formId, abilities);
-  return abilities;
 }
 
 function getLeadOverworldAbility(userId) {
@@ -6074,10 +6084,13 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
         * battleFx.moveAccuracyMultiplier(battleMon, bossMon, move, abilityCtx.field))) {
     return { damage: 0, defeated: false, boss, battleLog: [`**${pokemon.name}** used **${move.name}**, but missed.`] };
   }
-  const bossTemplate = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
-  const bossForm = db.prepare('SELECT types FROM pokemon_forms WHERE id = ?')
-    .get(bossTemplate?.formId ?? bossTemplate?.id);
-  const bossTypes = bossForm ? JSON.parse(bossForm.types) : [];
+  let bossTypes = bossMon?.types;
+  if (!Array.isArray(bossTypes)) {
+    const bossTemplate = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
+    const bossForm = db.prepare('SELECT types FROM pokemon_forms WHERE id = ?')
+      .get(bossTemplate?.formId ?? bossTemplate?.id);
+    bossTypes = bossForm ? JSON.parse(bossForm.types) : [];
+  }
   const field = abilityCtx?.field || battleFx.createField();
   const fieldDefender = bossMon || { types: bossTypes };
   const baseMoveType = getHeldItemMoveType(move.name, move.type, pokemon.held_item, pokemon.name);
@@ -6219,13 +6232,13 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
 
 function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerId, boss) {
   if (!attack.defeated && playerState.hp > 0 && !playerState.batonPass) {
-    const template = WORLD_BOSS_POOL.find((entry) => entry.name === currentBoss.name);
-    const bossForm = db.prepare('SELECT species_id FROM pokemon_forms WHERE id = ?')
-      .get(template?.formId ?? template?.id);
-    if (!template || !bossForm) {
-      throw new Error(`Missing World Boss battle data for "${currentBoss.name}".`);
-    }
     if (!bs.boss.moves) {
+      const template = WORLD_BOSS_POOL.find((entry) => entry.name === currentBoss.name);
+      const bossForm = db.prepare('SELECT species_id FROM pokemon_forms WHERE id = ?')
+        .get(template?.formId ?? template?.id);
+      if (!template || !bossForm) {
+        throw new Error(`Missing World Boss battle data for "${currentBoss.name}".`);
+      }
       // The boss uses Hyper Beam in place of Max Ooze; players keep Max Ooze and its buff.
       const hyperBeam = getPokemonMove('hyper-beam');
       bs.boss.moves = buildEnemyMoves([...new Map(
@@ -26182,7 +26195,7 @@ async function handleMessageCreate(message) {
         return message.reply({
           embeds: [new EmbedBuilder()
             .setColor(0x0099ff)
-            .setAuthor({ name: `${EMOJIS.diveball} Diveball — Item Information` })
+            .setAuthor({ name: 'Diveball — Item Information' })
             .setDescription(
               `An item used to capture Pokémon while fishing. It catches **Common, Uncommon, Rare and Super Rare at 100%**, **Legendary at 90%**, and **Shiny and Golden at 85%** (before channel boost, Patreon boost or clan perks).\n\n` +
               `**You currently own:** ${EMOJIS.diveball} **${user.diveballs.toLocaleString()}x Diveball**\n\n` +
