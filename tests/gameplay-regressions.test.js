@@ -2966,7 +2966,7 @@ test('World Boss reminder is scheduled 20 seconds before battle and is sent only
     clearTimeout: () => {}, updateWorldBossAnnouncement: async () => {}, createWorldBossEmbed: () => ({}),
   });
   vm.runInContext(extract(indexSource, 'function getWorldBossPingRoles(', '\nasync function postWorldBossAnnouncementToChannel('), ctx);
-  vm.runInContext(extract(indexSource, 'const WORLD_BOSS_PROGRESS_INTERVAL_MS', '\n// Coalesces boss HP refreshes'), ctx);
+  vm.runInContext(extract(indexSource, 'const WORLD_BOSS_PROGRESS_INTERVAL_MS', '\n// Coalesces public boss HP refreshes'), ctx);
   ctx.scheduleWorldBossRegistrationClose(boss);
   assert.ok(timers[0].delay <= 100000 && timers[0].delay > 99000);
   timers[0].callback();
@@ -8327,7 +8327,7 @@ test('World Boss registration servers include the added guild', () => {
   assert.equal(vm.runInContext("WORLD_BOSS_GUILD_IDS.has('other')", ctx), false);
 });
 
-test('World Boss progress edits are coalesced and throttled', async () => {
+test('World Boss public progress edits are coalesced without refreshing every raid panel', async () => {
   const timers = [];
   const announcementUpdates = [];
   const raidEdits = [];
@@ -8358,7 +8358,7 @@ test('World Boss progress edits are coalesced and throttled', async () => {
   await timers[0].callback();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(announcementUpdates.length, 1);
-  assert.equal(raidEdits.length, 1);
+  assert.equal(raidEdits.length, 0);
 });
 
 test('World Boss progress refreshes do not overlap and flush pending HP changes', async () => {

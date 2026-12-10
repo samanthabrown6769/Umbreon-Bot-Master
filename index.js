@@ -6460,7 +6460,7 @@ function scheduleWorldBossRegistrationClose(boss) {
   worldBossRegistrationTimers.set(boss.id, timer);
 }
 
-// Coalesces boss HP refreshes: many raiders hitting at once trigger at most one refresh per interval.
+// Coalesces public boss HP refreshes; each raider's own panel is updated by their interaction.
 function scheduleWorldBossProgressUpdate(bossId, clientUser, delay = WORLD_BOSS_PROGRESS_INTERVAL_MS) {
   if (worldBossProgressTimers.has(bossId)) {
     worldBossProgressPending.add(bossId);
@@ -6472,17 +6472,7 @@ function scheduleWorldBossProgressUpdate(bossId, clientUser, delay = WORLD_BOSS_
       const liveBoss = getActiveWorldBoss();
       if (!liveBoss || liveBoss.id !== bossId) return;
       const progressEmbed = createWorldBossEmbed(liveBoss, clientUser);
-      const raidPosts = activeWorldBossPosts.get(bossId) || new Map();
-      await Promise.all([
-        updateWorldBossAnnouncement(liveBoss, progressEmbed),
-        ...[...raidPosts].map(async ([postId, post]) => {
-          try {
-            await post.message.edit({ embeds: [progressEmbed] });
-          } catch (error) {
-            console.error(`Failed to update World Boss post ${postId}:`, error);
-          }
-        }),
-      ]);
+      await updateWorldBossAnnouncement(liveBoss, progressEmbed);
     } catch (error) {
       console.error('Failed to refresh World Boss progress:', error);
     } finally {
