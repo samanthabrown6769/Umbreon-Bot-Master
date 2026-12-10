@@ -8123,7 +8123,8 @@ function sendPokemonGift(senderId, recipientId, catchId) {
       return { error: 'already_gifted' };
     }
     if (mon.in_team) return { error: 'in_team' };
-    if (mon.is_fav) return { error: 'is_favorite' };
+    const buddyCatchId = db.prepare('SELECT buddy_catch_id FROM users WHERE id = ?').get(senderId)?.buddy_catch_id;
+    if (buddyCatchId === catchId) return { error: 'is_buddy' };
     const inserted = db.prepare(`
       INSERT INTO pokemon_gifts (
         sender_id, recipient_id, sender_catch_id, pokemon_id, name, rarity, is_shiny, is_golden, caught_ball,

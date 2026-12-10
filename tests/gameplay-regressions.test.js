@@ -2550,12 +2550,12 @@ test('sent and claimed gifts display each Pokémon rarity and variant emblem', a
   db.close();
 });
 
-test('gift selection protects active-team and favorite Pokémon but allows saved-team members', async () => {
+test('gift selection protects active-team and buddy Pokémon but allows favorite and saved-team members', async () => {
   const db = new Database(':memory:');
   try {
     db.exec(`
       CREATE TABLE users (id TEXT PRIMARY KEY, buddy_catch_id INTEGER);
-      INSERT INTO users VALUES ('sender', NULL);
+      INSERT INTO users VALUES ('sender', 4);
       CREATE TABLE saved_teams (user_id TEXT, pokemon_ids TEXT, is_defending INTEGER);
       INSERT INTO saved_teams VALUES
         ('sender', '[1]', 2), ('sender', '[2]', 0), ('sender', '[3]', 1);
@@ -2566,7 +2566,8 @@ test('gift selection protects active-team and favorite Pokémon but allows saved
         (1, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 0),
         (2, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 0),
         (3, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 1),
-        (4, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 1, 0);
+        (4, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 0),
+        (5, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 1, 0);
     `);
     const sent = [];
     const replies = [];
@@ -2585,28 +2586,28 @@ test('gift selection protects active-team and favorite Pokémon but allows saved
     });
     vm.runInContext(extract(indexSource, 'function getTradeableCatchRows(', '\n// Splits')
       + '\n' + extract(indexSource, 'function getGiftTarget(', '\nasync function handleTrade('), ctx);
-    await ctx.handleGift(ctx.message, 'sender', ['recipient', 'Arceus', 'Ghost', 'x', '3']);
-    assert.match(replies.at(-1), /only have \*\*2\*\* giftable.*active team or marked as favorites/);
+    await ctx.handleGift(ctx.message, 'sender', ['recipient', 'Arceus', 'Ghost', 'x', '4']);
+    assert.match(replies.at(-1), /only have \*\*3\*\* giftable.*active team or set as your buddy/);
     assert.deepEqual(sent, []);
     await ctx.handleGift(ctx.message, 'sender', ['recipient', 'Arceus', 'Ghost', 'x', 'all']);
-    assert.deepEqual(sent, [1, 2]);
+    assert.deepEqual(sent, [1, 2, 3]);
   } finally { db.close(); }
 });
 
-test('gift transfer protects active-team and favorite Pokémon but allows saved-team members', () => {
+test('gift transfer protects active-team and buddy Pokémon but allows favorites and saved-team members', () => {
   const db = new Database(':memory:');
   try {
     db.exec(`
       CREATE TABLE users (id TEXT PRIMARY KEY, buddy_catch_id INTEGER);
-      INSERT INTO users VALUES ('sender', NULL);
+      INSERT INTO users VALUES ('sender', 4);
       CREATE TABLE catches (id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, name TEXT,
         rarity TEXT, is_shiny INTEGER, is_golden INTEGER, caught_ball TEXT, in_team INTEGER, is_fav INTEGER,
         hp_iv INTEGER, atk_iv INTEGER, def_iv INTEGER, spa_iv INTEGER, spdef_iv INTEGER, spd_iv INTEGER);
       INSERT INTO catches VALUES
         (1, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 0, 1, 1, 1, 1, 1, 1),
-        (2, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 0, 1, 1, 1, 1, 1, 1),
+        (2, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 1, 1, 1, 1, 1, 1, 1),
         (3, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 1, 0, 1, 1, 1, 1, 1, 1),
-        (4, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 1, 1, 1, 1, 1, 1, 1);
+        (4, 'sender', 20015, 'Arceus Ghost', 'Legendary', 0, 0, 'pb', 0, 0, 1, 1, 1, 1, 1, 1);
       CREATE TABLE saved_teams (user_id TEXT, pokemon_ids TEXT, is_defending INTEGER);
       INSERT INTO saved_teams VALUES ('sender', '[1]', 2), ('sender', '[2]', 0);
       CREATE TABLE pokemon_gifts (id INTEGER PRIMARY KEY, sender_id TEXT, recipient_id TEXT, sender_catch_id INTEGER, pokemon_id INTEGER,
@@ -2620,9 +2621,10 @@ test('gift transfer protects active-team and favorite Pokémon but allows saved-
     assert.equal(ctx.sendPokemonGift('sender', 'recipient', 1).giftId, 1);
     assert.equal(ctx.sendPokemonGift('sender', 'recipient', 2).giftId, 2);
     assert.equal(ctx.sendPokemonGift('sender', 'recipient', 3).error, 'in_team');
-    assert.equal(ctx.sendPokemonGift('sender', 'recipient', 4).error, 'is_favorite');
+    assert.equal(ctx.sendPokemonGift('sender', 'recipient', 4).error, 'is_buddy');
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pokemon_gifts').get().n, 2);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM catches WHERE id = 1').get().n, 1);
+    assert.equal(db.prepare('SELECT buddy_catch_id FROM users WHERE id = ?').get('sender').buddy_catch_id, 4);
     assert.equal(ctx.sendPokemonGift('sender', 'another-recipient', 1).error, 'already_gifted');
   } finally { db.close(); }
 });

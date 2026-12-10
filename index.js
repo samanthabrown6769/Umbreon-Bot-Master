@@ -11112,7 +11112,7 @@ function findTradeCatch(ownerId, spec) {
 // Box (non-team, unlocked) copies of one variant; the buddy is offered last.
 function getTradeableCatchRows(ownerId, entry, limit = Number.MAX_SAFE_INTEGER) {
   return db.prepare(`
-    SELECT id, name, rarity, is_shiny, is_golden, caught_ball, is_fav FROM catches
+    SELECT id, name, rarity, is_shiny, is_golden, caught_ball FROM catches
     WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ?
       AND in_team = 0
       AND NOT EXISTS (
@@ -11773,7 +11773,8 @@ async function handleGift(message, userId, args) {
   const planned = [];
   const usedIds = new Set();
   const seenSpecies = new Set();
-  const favoriteBlockedNames = new Set();
+  const buddyBlockedNames = new Set();
+  const buddyCatchId = db.prepare('SELECT buddy_catch_id FROM users WHERE id = ?').get(userId)?.buddy_catch_id;
   for (const entry of entries) {
     const spec = entry.spec ?? parseTradeMonInput(entry.nameTokens.join(' ').replace(/^(shiny|golden)\s+/i, '$1'));
     const resolved = spec && resolveTradeSpec(spec);
@@ -11788,11 +11789,11 @@ async function handleGift(message, userId, args) {
     const candidates = getTradeableCatchRows(userId, {
       formId: resolved.form.id, isShiny: resolved.isShiny, isGolden: resolved.isGolden,
     }).filter((mon) => !usedIds.has(mon.id));
-    const available = candidates.filter((mon) => !mon.is_fav);
+    const available = candidates.filter((mon) => mon.id !== buddyCatchId);
     if (!available.length) {
-      if (candidates.some((mon) => mon.is_fav)) {
+      if (candidates.some((mon) => mon.id === buddyCatchId)) {
         return message.reply(
-          `❌ **${resolved.form.name}** is favorited. Remove its favorite before gifting it.`
+          `❌ **${resolved.form.name}** is set as your buddy. Change your buddy before gifting it.`
         );
       }
       return message.reply(`❌ You have no giftable copy of **${resolved.form.name}** (team Pokémon cannot be gifted).`);
@@ -11802,7 +11803,7 @@ async function handleGift(message, userId, args) {
     if (wanted > available.length) {
       return message.reply(
         `❌ You only have **${available.length}** giftable ${available[0].name}. ` +
-        'Pokémon in your active team or marked as favorites cannot be gifted.'
+        'Pokémon in your active team or set as your buddy cannot be gifted.'
       );
     }
     const chosen = available.slice(0, wanted);
@@ -11820,8 +11821,8 @@ async function handleGift(message, userId, args) {
       if (!result.error) {
         sent += 1;
         if (!firstSent) firstSent = mon;
-      } else if (result.error === 'is_favorite') {
-        favoriteBlockedNames.add(name);
+      } else if (result.error === 'is_buddy') {
+        buddyBlockedNames.add(name);
       }
     }
     if (sent) {
@@ -11829,9 +11830,9 @@ async function handleGift(message, userId, args) {
       sentLines.push(`${emoji ? `${emoji} ` : ''}${sent > 1 ? `${sent}x ` : ''}${name}`);
     }
   }
-  if (!sentLines.length && favoriteBlockedNames.size) {
+  if (!sentLines.length && buddyBlockedNames.size) {
     return message.reply(
-      `❌ Could not gift ${[...favoriteBlockedNames].map((name) => `**${name}**`).join(', ')} because it is favorited.`
+      `❌ Could not gift ${[...buddyBlockedNames].map((name) => `**${name}**`).join(', ')} because it is set as your buddy.`
     );
   }
   if (!sentLines.length) return message.reply('❌ Those Pokémon can no longer be gifted.');
@@ -11845,8 +11846,8 @@ async function handleGift(message, userId, args) {
   }
   return message.reply({
     content: `🎁 Sent **${sentLines.join(', ')}** to ${targetUser.username}'s gift inventory! They can use \`${PREFIX}gift claim\`.` +
-      (favoriteBlockedNames.size
-        ? `\n❌ Could not gift ${[...favoriteBlockedNames].map((name) => `**${name}**`).join(', ')} because it is favorited.`
+      (buddyBlockedNames.size
+        ? `\n❌ Could not gift ${[...buddyBlockedNames].map((name) => `**${name}**`).join(', ')} because it is set as your buddy.`
         : ''),
     allowedMentions: { parse: [] },
   });
