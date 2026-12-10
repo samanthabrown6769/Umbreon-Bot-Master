@@ -1169,13 +1169,16 @@ function giveBatonState(mon, state) {
 }
 
 // Returns false if the actor is prevented from acting; logs the reason.
-function canAct(ctx, A, B, move, L) {
+function canAct(ctx, A, B, move, L, geomancyRelease = false) {
   const m = A.mon; const f = fx(m); const bf = fx(B.mon);
   cureAbilityConditions(m, L);
   const slugName = slug(move.name);
   if (f.flinch) {
     f.flinch = false;
-    if (AB.onFlinch(AH, ctx, m, A.side, L)) { L(`${m.name} flinched and couldn't move!`); return false; }
+    if (AB.onFlinch(AH, ctx, m, A.side, L)) {
+      if (geomancyRelease) L(`${m.name}'s Geomancy charge continued through the flinch!`);
+      else { L(`${m.name} flinched and couldn't move!`); return false; }
+    }
   }
   if (AB.truantLoafs(m, L)) return false;
   if (f.recharge) { f.recharge = false; L(`${m.name} must recharge!`); return false; }
@@ -1186,12 +1189,28 @@ function canAct(ctx, A, B, move, L) {
   if (f.status === 'slp') {
     f.sleep -= 1;
     if (f.sleep <= 0) { f.status = null; f.nightmare = false; L(`${m.name} woke up!`); }
-    else if (slugName !== 'sleep-talk') { L(`${m.name} is fast asleep.`); return false; }
+    else if (slugName !== 'sleep-talk') {
+      L(geomancyRelease
+        ? `${m.name} is fast asleep, but Geomancy's charge continued!`
+        : `${m.name} is fast asleep.`);
+      if (!geomancyRelease) return false;
+    }
   }
   if (f.status === 'frz') {
-    if (Math.random() < 0.2) { f.status = null; L(`${m.name} thawed out!`); } else { L(`${m.name} is frozen solid!`); return false; }
+    if (Math.random() < 0.2) { f.status = null; L(`${m.name} thawed out!`); }
+    else {
+      L(geomancyRelease
+        ? `${m.name} is frozen solid, but Geomancy's charge continued!`
+        : `${m.name} is frozen solid!`);
+      if (!geomancyRelease) return false;
+    }
   }
-  if (f.status === 'par' && Math.random() < 0.25) { L(`${m.name} is fully paralyzed and can't move!`); return false; }
+  if (f.status === 'par' && Math.random() < 0.25) {
+    L(geomancyRelease
+      ? `${m.name} is fully paralyzed, but Geomancy's charge continued!`
+      : `${m.name} is fully paralyzed and can't move!`);
+    if (!geomancyRelease) return false;
+  }
   if (f.confuse > 0) {
     f.confuse -= 1;
     if (f.confuse <= 0) L(`${m.name} snapped out of its confusion!`);
@@ -1200,7 +1219,7 @@ function canAct(ctx, A, B, move, L) {
       if (Math.random() < 1 / 3) {
         const hit = ctx.calc({ power: 40, type: '???' }, baseStat(m, 'atk') * stageMult(f.stages.atk), baseStat(m, 'def') * stageMult(f.stages.def), []);
         m.hp -= hit; L(`It hurt itself in its confusion for **${hit}** damage!`);
-        return false;
+        if (!geomancyRelease) return false;
       }
     }
   }
@@ -1227,7 +1246,8 @@ function runAction(ctx, A, B, prefix = '') {
     move = f.choiceMove;
   }
   if (!f.chargingMove && f.encore > 0 && f.lastMove) { move = f.lastMove; }
-  if (!canAct(ctx, A, B, move, L)) { f.chargingMove = null; f.lastMove = move; f.protectStreak = 0; return false; }
+  const geomancyRelease = Boolean(f.chargingMove && slug(move.name) === 'geomancy');
+  if (!canAct(ctx, A, B, move, L, geomancyRelease)) { f.chargingMove = null; f.lastMove = move; f.protectStreak = 0; return false; }
   const isProtectLike = EFFECTS[slug(move.name)]?.protect;
   if (!isProtectLike) f.protectStreak = 0;
   f.lastMove = move;

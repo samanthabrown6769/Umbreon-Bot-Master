@@ -4907,7 +4907,7 @@ test('Stench gives eligible damaging hits a non-stacking flinch chance', () => {
   } finally { Math.random = originalRandom; }
 });
 
-test('Geomancy charges, locks the next action, and respects interruption and Power Herb', () => {
+test('Geomancy charges for a turn and can be accelerated with Power Herb', () => {
   const ctx = battleContext();
   const geomancy = { name: 'Geomancy', type: 'fairy', power: 0, category: 'status' };
   const coil = { name: 'Coil', type: 'poison', power: 0, category: 'status' };
@@ -4919,16 +4919,34 @@ test('Geomancy charges, locks the next action, and respects interruption and Pow
   battle.runAction(ctx, { ...player, move: coil }, enemy);
   assert.deepEqual([battle.fx(ctx.player).stages.spa, battle.fx(ctx.player).stages.spdef,
     battle.fx(ctx.player).stages.spe, battle.fx(ctx.player).stages.atk], [2, 2, 2, 0]);
-  battle.runAction(ctx, player, enemy);
-  battle.fx(ctx.player).flinch = true;
-  battle.runAction(ctx, player, enemy);
-  assert.equal(battle.fx(ctx.player).chargingMove, null);
   ctx.player.held_item = 'Power Herb';
   battle.runAction(ctx, player, enemy);
   assert.equal(battle.fx(ctx.player).stages.spa, 4);
   battle.runAction(ctx, player, enemy);
-  assert.equal(battle.fx(ctx.player).stages.spa, 4);
   assert.equal(battle.fx(ctx.player).chargingMove, geomancy);
+});
+
+test('Geomancy release completes through flinch and major status conditions', () => {
+  const ctx = battleContext();
+  const geomancy = { name: 'Geomancy', type: 'fairy', power: 0, category: 'status' };
+  const player = { mon: ctx.player, side: 'player', move: geomancy };
+  const enemy = { mon: ctx.enemy, side: 'enemy', move: geomancy };
+
+  battle.runAction(ctx, player, enemy);
+  battle.fx(ctx.player).flinch = true;
+  battle.runAction(ctx, player, enemy);
+  assert.equal(battle.fx(ctx.player).stages.spa, 2);
+  assert.equal(battle.fx(ctx.player).chargingMove, null);
+  assert.equal(battle.fx(ctx.player).flinch, false);
+
+  battle.runAction(ctx, player, enemy);
+  battle.fx(ctx.player).status = 'slp';
+  battle.fx(ctx.player).sleep = 2;
+  battle.runAction(ctx, player, enemy);
+  assert.equal(battle.fx(ctx.player).stages.spa, 4);
+  assert.equal(battle.fx(ctx.player).chargingMove, null);
+  assert.equal(battle.fx(ctx.player).status, 'slp');
+  assert.ok(ctx.log.some((line) => line.includes("fast asleep, but Geomancy's charge continued")));
 });
 
 test('Octolock traps its target and ends with its source while respecting stat-drop immunity', () => {
