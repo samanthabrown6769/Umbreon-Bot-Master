@@ -1777,10 +1777,17 @@ function getBattleStatsChallenge(query) {
       ? { challenge: allChallenges[index], index }
       : null;
   }
-  const exact = allChallenges.findIndex((challenge) => challenge.name.toLowerCase() === normalized);
+  const exact = allChallenges.findIndex((challenge) => {
+    const name = challenge.name.toLowerCase();
+    return name === normalized || (challenge.chamberIcon && `chamber ${name}` === normalized);
+  });
   const index = exact >= 0
     ? exact
-    : allChallenges.findIndex((challenge) => challenge.name.toLowerCase().includes(normalized));
+    : allChallenges.findIndex((challenge) => {
+      const name = challenge.name.toLowerCase();
+      return name.includes(normalized)
+        || (challenge.chamberIcon && `chamber ${name}`.includes(normalized));
+    });
   return index >= 0 ? { challenge: allChallenges[index], index } : null;
 }
 
@@ -17861,15 +17868,7 @@ async function handleMessageCreate(message) {
             ? `Usage: \`${PREFIX}admin icon remove <@User|user ID> {battle icon name or NPC number}\``
             : `Usage: \`${PREFIX}admin icon <@User|user ID> {battle icon name or NPC number}\``);
         }
-        const npcCount = NPC_CAMPAIGN.length + NPC_SPECIAL_BATTLES.length;
-        const iconIndex = /^\d+$/.test(iconQuery)
-          ? getBattleStatsChallenge(iconQuery)?.index ?? -1
-          : Array.from({ length: npcCount }, (_, index) => index)
-            .find((index) => getNpcTrainerName(index).toLowerCase() === iconQuery) ?? -1;
-        const resolvedIndex = iconIndex >= 0
-          ? iconIndex
-          : /^\d+$/.test(iconQuery) ? -1 : Array.from({ length: npcCount }, (_, index) => index)
-            .find((index) => getNpcTrainerName(index).toLowerCase().includes(iconQuery)) ?? -1;
+        const resolvedIndex = getBattleStatsChallenge(iconQuery)?.index ?? -1;
         if (resolvedIndex < 0) {
           return message.reply(`No battle icon matches \`${iconQuery}\`. See \`${PREFIX}battle npc list\`.`);
         }
@@ -24854,7 +24853,8 @@ async function handleMessageCreate(message) {
         }
         const match = /^\d+$/.test(query)
           ? unlocked.find((index) => index === getBattleStatsChallenge(query)?.index)
-          : unlocked.find((index) => getNpcTrainerName(index).toLowerCase() === query)
+          : unlocked.find((index) => index === getBattleStatsChallenge(query)?.index)
+            ?? unlocked.find((index) => getNpcTrainerName(index).toLowerCase() === query)
             ?? unlocked.find((index) => getNpcTrainerName(index).toLowerCase().includes(query));
         if (match === undefined) {
           return message.reply(`You haven't unlocked that icon. See \`${PREFIX}battle icons\`.`);
@@ -24926,8 +24926,7 @@ async function handleMessageCreate(message) {
                       ? '➡️'
                       : '🔒';
                 const npcNumber = getNpcNumber(index);
-                return `${status} ${getNpcIconEmojiOrBlank(index)} **${npcNumber}.${challenge.chamberIcon ? ' [Chamber]' : ''}** ${challenge.name}` +
-                  `${challenge.region ? ` — ${challenge.region}` : ''}`;
+                return `${status} ${getNpcIconEmojiOrBlank(index)} **${npcNumber}.${challenge.chamberIcon ? ' [Chamber]' : ''}** ${challenge.name}`;
               }).join('\n') +
               `\n\nBattle with \`${PREFIX}battle npc <number/name>\`. Filter with \`${PREFIX}battle npc list <region>\`.`
             )
