@@ -1212,6 +1212,47 @@ const NPC_SPECIAL_BATTLES = [
     ],
     reward: 0,
   },
+  {
+    name: 'Corbeau',
+    region: 'Kalos',
+    npcId: 171,
+    special: true,
+    iconEmoji: '<:corbeau:1579007284099551272>',
+    team: [
+      { form_id: 24, level: 100 },
+      { form_id: 130, level: 100 },
+      { form_id: 407, level: 100 },
+      { form_id: 10288, level: 100 },
+    ],
+    reward: 0,
+  },
+  {
+    name: 'Serena',
+    region: 'Kalos',
+    npcId: 172,
+    special: true,
+    iconEmoji: '<:serena:1579003900437074051>',
+    team: [
+      { form_id: 655, level: 100 },
+      { form_id: 674, level: 100 },
+      { form_id: 700, level: 100 },
+    ],
+    reward: 0,
+  },
+  {
+    name: 'Lillie',
+    region: 'Alola',
+    npcId: 173,
+    special: true,
+    iconEmoji: '<:lillie:1579004345863905390>',
+    team: [
+      { form_id: 789, level: 100 },
+      { form_id: 10103, level: 100 },
+      { form_id: 801, level: 100 },
+      { form_id: 35, level: 100 },
+    ],
+    reward: 0,
+  },
 ];
 const EV_STAT_LABELS = { hp: 'HP', atk: 'Attack', def: 'Defense', spa: 'Sp. Atk', spdef: 'Sp. Def', spe: 'Speed' };
 const FACTION_BERRY_EV_LABELS = { hp: 'HP', def: 'DEF', spdef: 'SP.D', atk: 'ATK', spa: 'SP.A', spe: 'SPE' };
@@ -1662,11 +1703,19 @@ function getNpcChallenge(index) {
   return NPC_CAMPAIGN[index] || NPC_SPECIAL_BATTLES[index - NPC_CAMPAIGN.length];
 }
 
+function getNpcIndexById(npcId) {
+  const campaignIndex = NPC_CAMPAIGN.findIndex((challenge) => challenge.npcId === npcId);
+  if (campaignIndex >= 0) return campaignIndex;
+  const specialIndex = NPC_SPECIAL_BATTLES.findIndex((challenge) => challenge.npcId === npcId);
+  return specialIndex >= 0 ? NPC_CAMPAIGN.length + specialIndex : -1;
+}
+
 function getNpcNumber(index) {
   const challenge = getNpcChallenge(index);
   if (!challenge) return null;
   if (challenge.challengerId) return challenge.challengerId;
   if (challenge.chamberIcon) return getChamberNpcId(challenge);
+  if (challenge.npcId) return challenge.npcId;
   return index + 1;
 }
 
@@ -1696,6 +1745,10 @@ function getBattleStatsChallenge(query) {
     const chamberEntry = CHAMBER_ICON_ENTRIES[Number(normalized) - CHAMBER_NPC_ID_START];
     if (chamberEntry && Number(normalized) >= CHAMBER_NPC_ID_START) {
       return { challenge: chamberEntry, index: NPC_CAMPAIGN.length + NPC_SPECIAL_BATTLES.indexOf(chamberEntry) };
+    }
+    const customNpcIndex = getNpcIndexById(Number(normalized));
+    if (customNpcIndex >= 0) {
+      return { challenge: getNpcChallenge(customNpcIndex), index: customNpcIndex };
     }
     const index = Number(normalized) - 1;
     return Number.isSafeInteger(index) && index >= 0 && index < allChallenges.length
@@ -24851,6 +24904,11 @@ async function handleMessageCreate(message) {
               );
             }
             return startLeagueChallengeWithCooldown(message, userId, 0, [challenger]);
+          }
+          const customNpcIndex = getNpcIndexById(Number(requested));
+          if (customNpcIndex >= 0) {
+            const customChallenge = getNpcChallenge(customNpcIndex);
+            return startLeagueChallengeWithCooldown(message, userId, 0, [customChallenge]);
           }
           npcIndex = Number(requested) - 1;
           const chamberEntry = Number(requested) >= CHAMBER_NPC_ID_START
