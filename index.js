@@ -547,6 +547,8 @@ const EGG_HATCH_POOLS = Object.freeze({
 
 const EGG_RARE_HATCHES = Object.freeze([
   { name: 'Floette Eternal', denominator: 500 },
+  { name: 'Happiny', denominator: 150, isGolden: true,
+    startsAt: '2026-12-24T05:00:00.000Z', endsAt: '2026-12-29T05:00:00.000Z' },
   { name: 'Nickit', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Yamper', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Toxel', denominator: 150, minTarget: 30, maxTarget: 90 },
@@ -2575,6 +2577,7 @@ const EGG_SHINY_DENOMINATOR_MULTIPLIER = 10;
 const EGG_GOLDEN_DENOMINATOR_MULTIPLIER = 10;
 
 function rollEggHatch(target, hasPatreon, userId = null) {
+  const now = Date.now();
   const hasManaphy = userId !== null && Boolean(db.prepare(`
     SELECT 1
     FROM catches
@@ -2582,15 +2585,19 @@ function rollEggHatch(target, hasPatreon, userId = null) {
     WHERE catches.user_id = ? AND lower(forms.species_name) = 'manaphy'
     LIMIT 1
   `).get(userId));
-  const matchingSpecials = EGG_RARE_HATCHES.filter((entry) =>
-    (entry.minTarget === undefined || target >= entry.minTarget)
-    && (entry.maxTarget === undefined || target <= entry.maxTarget)
-    && (!entry.patreonOnly || hasPatreon)
-    && (!entry.requiresManaphy || hasManaphy)
-    && Math.random() < 1 / (entry.denominator
-        * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1)
-        * (entry.isGolden ? EGG_GOLDEN_DENOMINATOR_MULTIPLIER : 1))
-  );
+  const matchingSpecials = EGG_RARE_HATCHES.filter((entry) => {
+    const startsAt = entry.startsAt ? Date.parse(entry.startsAt) : NaN;
+    const endsAt = entry.endsAt ? Date.parse(entry.endsAt) : NaN;
+    return (entry.minTarget === undefined || target >= entry.minTarget)
+      && (entry.maxTarget === undefined || target <= entry.maxTarget)
+      && (Number.isNaN(startsAt) || startsAt <= now)
+      && (Number.isNaN(endsAt) || endsAt > now)
+      && (!entry.patreonOnly || hasPatreon)
+      && (!entry.requiresManaphy || hasManaphy)
+      && Math.random() < 1 / (entry.denominator
+          * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1)
+          * (entry.isGolden ? EGG_GOLDEN_DENOMINATOR_MULTIPLIER : 1));
+  });
   const regular = EGG_HATCH_POOLS[target <= 90 ? 'early' : 'late'].map((name) => ({ name }));
   const findForm = db.prepare(`
     SELECT id, species_id, slug, species_name, rarity, sprite AS img, shiny_sprite AS shinyImg,
@@ -2756,6 +2763,18 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   'mega mewtwo y': { normal: '<:7121:1566263066008756315>', shiny: '<:7122:1566263064259465326>' },
   'mewtwo mega y': { normal: '<:7121:1566263066008756315>', shiny: '<:7122:1566263064259465326>' },
   'mewtwo y mega': { normal: '<:7121:1566263066008756315>', shiny: '<:7122:1566263064259465326>' },
+  gardevoir: { normal: '<:282:1580984306174656532>', shiny: '<:1282:1580984301003079814>' },
+  'mega gardevoir': { normal: '<:7022:1580984299216175156>', shiny: '<:7023:1580984303502884885>' },
+  'gardevoir mega': { normal: '<:7022:1580984299216175156>', shiny: '<:7023:1580984303502884885>' },
+  garchomp: { normal: '<:445:1580984297328746659>', shiny: '<:1445:1580984292648157184>' },
+  'mega garchomp': { normal: '<:7034:1580984295344971896>', shiny: '<:7035:1580984290618114048>' },
+  'garchomp mega': { normal: '<:7034:1580984295344971896>', shiny: '<:7035:1580984290618114048>' },
+  blaziken: { normal: '<:257:1580984288793600082>', shiny: '<:1257:1580984286608101548>' },
+  'mega blaziken': { normal: '<:7016:1580984281268748480>', shiny: '<:7017:1580984283613499462>' },
+  'blaziken mega': { normal: '<:7016:1580984281268748480>', shiny: '<:7017:1580984283613499462>' },
+  manectric: { normal: '<:310:1580984277489942660>', shiny: '<:1310:1580984275572887572>' },
+  'mega manectric': { normal: '<:7091:1580984279263875135>', shiny: '<:7092:1580984273270210580>' },
+  'manectric mega': { normal: '<:7091:1580984279263875135>', shiny: '<:7092:1580984273270210580>' },
   registeel: { normal: '<:379:1566263073562562682>', shiny: '<:1379:1566263072090492938>' },
   regice: {
     normal: '<:378:1566263077941420144>',
@@ -7487,6 +7506,10 @@ async function sendToChannels(channels, payload) {
   return results.some((result) => result.status === 'fulfilled');
 }
 
+function getEventChecklistTitle(event) {
+  return event.checklistTitle || `${event.name} Event Checklist`;
+}
+
 let eventChecklistAnnouncementInProgress = false;
 async function sendEventChecklistAnnouncements() {
   const event = halloweenEvent;
@@ -7530,7 +7553,7 @@ async function sendEventChecklistAnnouncements() {
     const regularReward = event.rewards.regular;
     const embed = new EmbedBuilder()
       .setColor(EVENT_EMBED_COLOR)
-      .setTitle(`${event.name} Event Checklist`)
+      .setTitle(getEventChecklistTitle(event))
       .setDescription(
         `${event.emojis.shinyCategory} **Shinies**\n${shinies.map(formatEntry).join('\n')}\n\n` +
         `${event.emojis.exclusiveCategory} **Event exclusives**\n${exclusives.map(formatEntry).join('\n')}\n\n` +
@@ -12332,7 +12355,7 @@ async function handleEventCommand(message, userId, args, checklistOnly = false) 
       `${halloweenEvent.emojis.endDate} Ends <t:${Math.floor(Date.parse(halloweenEvent.endsAt) / 1000)}:F> (${halloweenEvent.timezoneLabel})`;
     const embed = new EmbedBuilder()
       .setColor(EVENT_EMBED_COLOR)
-      .setAuthor({ name: `${halloweenEvent.name} Event Checklist`, iconURL: client.user.displayAvatarURL() })
+      .setAuthor({ name: getEventChecklistTitle(halloweenEvent), iconURL: client.user.displayAvatarURL() })
       .setDescription(description);
     return message.reply({ embeds: [embed], components: eventLinkRow ? [eventLinkRow] : [] });
   }

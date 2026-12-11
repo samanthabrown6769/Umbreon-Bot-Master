@@ -5079,6 +5079,54 @@ const CHAMBER_CONFIG = {
     closesAfterEvent: 'november-part-2-2026',
     icon: '<:7004:1573352645047885824>',
   },
+  gardevoir: {
+    id: 13,
+    key: 'gardevoir',
+    name: 'Mega Gardevoir',
+    monReq: 'Gardevoir',
+    pokemonId: 282,
+    rewardStone: 'Gardevoirite',
+    megaSlug: 'gardevoir-mega',
+    eventId: 'december-2026',
+    closesAfterEvent: 'december-2026',
+    icon: '<:7022:1580984299216175156>',
+  },
+  garchomp: {
+    id: 14,
+    key: 'garchomp',
+    name: 'Mega Garchomp',
+    monReq: 'Garchomp',
+    pokemonId: 445,
+    rewardStone: 'Garchompite',
+    megaSlug: 'garchomp-mega',
+    eventId: 'december-2026',
+    closesAfterEvent: 'december-2026',
+    icon: '<:7034:1580984295344971896>',
+  },
+  blaziken: {
+    id: 15,
+    key: 'blaziken',
+    name: 'Mega Blaziken',
+    monReq: 'Blaziken',
+    pokemonId: 257,
+    rewardStone: 'Blazikenite',
+    megaSlug: 'blaziken-mega',
+    eventId: 'december-2026',
+    closesAfterEvent: 'december-2026',
+    icon: '<:7016:1580984281268748480>',
+  },
+  manectric: {
+    id: 16,
+    key: 'manectric',
+    name: 'Mega Manectric',
+    monReq: 'Manectric',
+    pokemonId: 310,
+    rewardStone: 'Manectite',
+    megaSlug: 'manectric-mega',
+    eventId: 'december-2026',
+    closesAfterEvent: 'december-2026',
+    icon: '<:7091:1580984279263875135>',
+  },
 };
 
 // Every Mega Stone (Bulbapedia "Mega Stone"), used for the bag page and grants.
@@ -5692,7 +5740,9 @@ function changePokemonAbility(userId, catchId, ability, itemName) {
 
 function resolveSpeciesEvolution(fromSpeciesId, toSpeciesId, catchRow) {
   if (['Mega', 'Gmax'].includes(catchRow.form_rarity)) return null;
-  if (catchRow.is_golden && fromSpeciesId === 446 && toSpeciesId === 143) return null;
+  if (catchRow.is_golden
+      && ((fromSpeciesId === 446 && toSpeciesId === 143)
+        || (fromSpeciesId === 440 && toSpeciesId === 113))) return null;
   const defaultSlug = (speciesId) => db.prepare(
     'SELECT slug FROM pokemon_forms WHERE species_id = ? AND is_default = 1'
   ).get(speciesId)?.slug;

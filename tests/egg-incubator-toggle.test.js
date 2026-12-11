@@ -92,12 +92,15 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
         : { get: (name) => ({ id: 1, species_id: 490, species_name: name }) },
     },
   });
-  vm.runInContext(extract(source, 'const EGG_RARE_HATCHES =', '\n\n// Regular egg rewards are reserved'), context);
+  vm.runInContext(extract(source, 'const EGG_RARE_HATCHES =', '\n// Regular egg rewards are reserved'), context);
   vm.runInContext(extract(source, 'function rollEggHatch(', '\nconst RARITY_EMOJIS'), context);
   const entries = vm.runInContext('EGG_RARE_HATCHES', context);
+  const now = Date.now();
   const eligibleEntries = entries.filter((entry) =>
     (entry.minTarget === undefined || 100 >= entry.minTarget)
     && (entry.maxTarget === undefined || 100 <= entry.maxTarget)
+    && (!entry.startsAt || Date.parse(entry.startsAt) <= now)
+    && (!entry.endsAt || Date.parse(entry.endsAt) > now)
     && !entry.patreonOnly
   );
 
@@ -133,6 +136,38 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
   assert.notEqual(rollEntryAtOdds('Chansey', true, 0.0015), 'Chansey');
   assert.equal(rollEntryAtOdds('Wynaut', false, 0.0005), 'Wynaut');
   assert.notEqual(rollEntryAtOdds('Wynaut', false, 0.0015), 'Wynaut');
+});
+
+test('Golden Happiny is only eligible during its scheduled promo dates', () => {
+  let now = Date.parse('2026-12-24T05:00:00.000Z');
+  const context = vm.createContext({
+    HARD_RARITY_USER_IDS: new Set(),
+    EGG_RARE_HATCHES: [{
+      name: 'Happiny', denominator: 150, isGolden: true,
+      startsAt: '2026-12-24T05:00:00.000Z', endsAt: '2026-12-29T05:00:00.000Z',
+    }],
+    EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] },
+    EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
+    EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
+    Date: { now: () => now, parse: Date.parse },
+    Math: { floor: Math.floor, random: () => 0 },
+    isPokemonVariantRemoved: () => false,
+    db: {
+      prepare: (query) => query.includes('FROM catches')
+        ? { get: () => undefined }
+        : { get: (name) => ({ id: name === 'Happiny' ? 440 : 1, species_name: name }) },
+    },
+  });
+  vm.runInContext(extract(source, 'function rollEggHatch(', '\nconst RARITY_EMOJIS'), context);
+
+  now = Date.parse('2026-12-24T04:59:59.999Z');
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  now = Date.parse('2026-12-24T05:00:00.000Z');
+  const hatch = context.rollEggHatch(30, false);
+  assert.equal(hatch.pokemon.name, 'Happiny');
+  assert.equal(hatch.isGolden, true);
+  now = Date.parse('2026-12-29T05:00:00.000Z');
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
 });
 
 test('Egg hatches skip removed choices without repeatedly selecting the same one', () => {

@@ -9,6 +9,7 @@ const rarities = require('../data/pokemon-rarities.json');
 const referenceForms = require('../pokemon-database/formes.json');
 const event = require('../events/november-part-2-2026');
 const previousEvent = require('../events/november-2026');
+const nextEvent = require('../events/december-2026');
 const { getCurrentEvent } = require('../events');
 const { loadPokemonDatabase } = require('../pokemon-database');
 const { getPokemonDexNumbers, isGoldenDexNumber } = require('../pokemon-dex-numbers');
@@ -78,6 +79,16 @@ test('November Part 2 starts at the previous event boundary and runs for three w
   assert.equal(ctx.isEventOpen(event, start), true);
   assert.equal(ctx.isEventOpen(event, end - 1), true);
   assert.equal(ctx.isEventOpen(event, end), false);
+});
+
+test('Winter event checklist uses its custom title without changing other event titles', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    extract(indexSource, 'function getEventChecklistTitle(', '\nlet eventChecklistAnnouncementInProgress'),
+    ctx
+  );
+  assert.equal(ctx.getEventChecklistTitle(nextEvent), 'Winter Event Checklist');
+  assert.equal(ctx.getEventChecklistTitle(event), 'November Part 2 Event Checklist');
 });
 
 test('all event checklist entries resolve to the requested spawn forms and register catches', () => {
@@ -296,6 +307,10 @@ test('event checklist displays the requested Patreon and fishing labels with pro
     getUserEventCatchCounts: () => new Map([['s_oricorio', 1], ['walking_wake', 2]]),
     isEventOpen: () => true, createEventLinkRow: () => null,
   });
+  vm.runInContext(
+    extract(indexSource, 'function getEventChecklistTitle(', '\nlet eventChecklistAnnouncementInProgress'),
+    ctx
+  );
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
   vm.runInContext(extract(indexSource, 'async function handleEventCommand(', '\nasync function getUsernameById('), ctx);
   const payload = await ctx.handleEventCommand({ reply: (value) => value }, 'user', ['cl']);
@@ -456,7 +471,7 @@ test('November Part 2 chambers open and close with the event and award the corre
     `);
     let now = Date.parse(event.startsAt) - 1;
     const ctx = vm.createContext({
-      db, ALL_EVENTS: [previousEvent, event],
+      db, ALL_EVENTS: [previousEvent, event, nextEvent],
       Date: class extends Date { static now() { return now; } },
       assertUserId: () => {}, getPatreonPerks: () => null,
       awardCoinsWithBoost: (_id, amount) => ({ finalAmount: amount }), incrementUser: () => {},
@@ -510,6 +525,32 @@ test('November Part 2 chambers open and close with the event and award the corre
     assert.equal(db.prepare("SELECT sacrifices FROM mega_chambers WHERE chamber_key = 'latios'").get().sacrifices, 0);
   } finally {
     db.close();
+  }
+});
+
+test('December event opens and closes the four new Mega Chambers', () => {
+  const ctx = vm.createContext({ ALL_EVENTS: [event, nextEvent] });
+  vm.runInContext(`${extract(dbSource, 'const CHAMBER_CONFIG =', '\nfunction getUserChambers(')}
+    this.chambers = CHAMBER_CONFIG;`, ctx);
+  vm.runInContext(extract(indexSource, 'function isChamberOpen(', '\nconst { parseAmount }'), ctx);
+
+  const expected = [
+    ['gardevoir', 13, 282, 'gardevoir-mega', 'Gardevoirite', '<:7022:1580984299216175156>'],
+    ['garchomp', 14, 445, 'garchomp-mega', 'Garchompite', '<:7034:1580984295344971896>'],
+    ['blaziken', 15, 257, 'blaziken-mega', 'Blazikenite', '<:7016:1580984281268748480>'],
+    ['manectric', 16, 310, 'manectric-mega', 'Manectite', '<:7091:1580984279263875135>'],
+  ];
+  for (const [key, id, pokemonId, megaSlug, rewardStone, icon] of expected) {
+    const chamber = ctx.chambers[key];
+    assert.equal(chamber.id, id);
+    assert.equal(chamber.pokemonId, pokemonId);
+    assert.equal(chamber.megaSlug, megaSlug);
+    assert.equal(chamber.rewardStone, rewardStone);
+    assert.equal(chamber.icon, icon);
+    assert.equal(ctx.isChamberOpen(chamber, Date.parse(nextEvent.startsAt) - 1), false);
+    assert.equal(ctx.isChamberOpen(chamber, Date.parse(nextEvent.startsAt)), true);
+    assert.equal(ctx.isChamberOpen(chamber, Date.parse(nextEvent.endsAt) - 1), true);
+    assert.equal(ctx.isChamberOpen(chamber, Date.parse(nextEvent.endsAt)), false);
   }
 });
 
@@ -590,6 +631,14 @@ test('requested chamber Pokémon emojis distinguish base, Mega, shiny and Gmax f
     ['Mega Latios', false, '1573352703264956536'], ['Latios', true, '1573352705169035425'],
     ['Charmander', false, '1569731185532215349'], ['Latios', false, '1567608114994348102'],
     ['Charizard Gmax', true, '1566263067334021150'],
+    ['Gardevoir', false, '1580984306174656532'], ['Gardevoir', true, '1580984301003079814'],
+    ['Mega Gardevoir', false, '1580984299216175156'], ['Mega Gardevoir', true, '1580984303502884885'],
+    ['Garchomp', false, '1580984297328746659'], ['Garchomp', true, '1580984292648157184'],
+    ['Mega Garchomp', false, '1580984295344971896'], ['Mega Garchomp', true, '1580984290618114048'],
+    ['Blaziken', false, '1580984288793600082'], ['Blaziken', true, '1580984286608101548'],
+    ['Mega Blaziken', false, '1580984281268748480'], ['Mega Blaziken', true, '1580984283613499462'],
+    ['Manectric', false, '1580984277489942660'], ['Manectric', true, '1580984275572887572'],
+    ['Mega Manectric', false, '1580984279263875135'], ['Mega Manectric', true, '1580984273270210580'],
   ];
   for (const [name, isShiny, id] of variants) {
     assert.match(ctx.getPokemonSpriteEmoji({ name, isShiny }), new RegExp(`:${id}>$`), name);

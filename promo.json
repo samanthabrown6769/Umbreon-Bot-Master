@@ -23,16 +23,34 @@
   ],
   "promos": [
     {
-      "name": "Golden Munchlax",
-      "speciesId": 446,
+      "name": "Golden Groudon",
+      "speciesId": 383,
       "costCoins": 1000000,
       "costItems": 3,
-      "itemName": "Golden Apple",
-      "itemEmoji": "<:goldenapple:1566807968509595819>",
-      "startsAt": "2026-11-24T05:00:00.000Z",
-      "endsAt": "2026-11-29T05:00:00.000Z",
-      "endsAtText": "November 28, 2026",
-      "endsAtFooter": "November 28, 2026",
+      "itemName": "Golden Magma Core",
+      "itemEmoji": "<:goldenmagmacore:1580981943032487996>",
+      "startsAt": "2026-12-16T05:00:00.000Z",
+      "endsAt": "2026-12-21T05:00:00.000Z",
+      "endsAtText": "December 20, 2026",
+      "endsAtFooter": "December 20, 2026",
+      "drops": {
+        "catch": { "oneIn": 1500 },
+        "fish": { "oneIn": 1000 },
+        "battle": { "oneIn": 500 },
+        "egg": { "oneIn": 250 }
+      }
+    },
+    {
+      "name": "Golden Delibird",
+      "speciesId": 225,
+      "costCoins": 1000000,
+      "costItems": 3,
+      "itemName": "Present",
+      "itemEmoji": "<:present:1564729456961265804>",
+      "startsAt": "2026-12-24T05:00:00.000Z",
+      "endsAt": "2026-12-29T05:00:00.000Z",
+      "endsAtText": "December 28, 2026",
+      "endsAtFooter": "December 28, 2026",
       "drops": {
         "catch": { "oneIn": 1500 },
         "fish": { "oneIn": 1000 },

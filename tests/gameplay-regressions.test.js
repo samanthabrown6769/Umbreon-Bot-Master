@@ -8226,20 +8226,25 @@ test('evolution keeps held items on original forms and preserves target-form ite
   db.close();
 });
 
-test('Golden Munchlax cannot evolve into Snorlax, while regular Munchlax can', () => {
+test('Golden Munchlax and Happiny cannot evolve, while their regular forms can', () => {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, species_id INTEGER, slug TEXT, is_default INTEGER);
-    INSERT INTO pokemon_forms VALUES (446, 446, 'munchlax', 1), (143, 143, 'snorlax', 1);
+    INSERT INTO pokemon_forms VALUES
+      (446, 446, 'munchlax', 1), (143, 143, 'snorlax', 1),
+      (440, 440, 'happiny', 1), (113, 113, 'chansey', 1);
   `);
   const ctx = vm.createContext({ db });
   vm.runInContext(extract(dbSource, 'function resolveSpeciesEvolution(', '\nfunction resolveItemEvolution('), ctx);
-  const goldenMunchlax = {
-    form_rarity: 'Golden', form_default: 1, form_slug: 'munchlax', is_golden: 1,
-  };
-  const regularMunchlax = { ...goldenMunchlax, form_rarity: 'Rare', is_golden: 0 };
-  assert.equal(ctx.resolveSpeciesEvolution(446, 143, goldenMunchlax), null);
-  assert.equal(ctx.resolveSpeciesEvolution(446, 143, regularMunchlax).slug, 'snorlax');
+  for (const [fromId, toId, fromSlug, toSlug] of [
+    [446, 143, 'munchlax', 'snorlax'],
+    [440, 113, 'happiny', 'chansey'],
+  ]) {
+    const golden = { form_rarity: 'Golden', form_default: 1, form_slug: fromSlug, is_golden: 1 };
+    const regular = { ...golden, form_rarity: 'Rare', is_golden: 0 };
+    assert.equal(ctx.resolveSpeciesEvolution(fromId, toId, golden), null);
+    assert.equal(ctx.resolveSpeciesEvolution(fromId, toId, regular).slug, toSlug);
+  }
   db.close();
 });
 

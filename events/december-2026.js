@@ -4,6 +4,7 @@ module.exports = {
   ...novemberPartTwo,
   id: 'december-2026',
   name: 'December 2026',
+  checklistTitle: 'Winter Event Checklist',
   startsAt: '2026-12-16T05:00:00.000Z',
   endsAt: '2027-01-06T05:00:00.000Z',
   timezoneLabel: '12:00 AM EST',
