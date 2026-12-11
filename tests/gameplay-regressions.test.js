@@ -2698,10 +2698,11 @@ test('admin grants and trainers equip challenger icons by displayed NPC number',
   let selected = null;
   const user = { id: 'target' };
   const ctx = challengerContext({
-    command: 'admin', subtype: 'icon', args: [], userId: 'target', battleSub: 'set-icon', PREFIX: '.',
+    command: 'admin', subtype: 'icon', action: '', args: [], userId: 'target', battleSub: 'set-icon', PREFIX: '.',
     message: { mentions: { users: { first: () => user } }, reply: async (payload) => replies.push(payload) },
     client: { users: { fetch: async () => user } }, EmbedBuilder, DEFAULT_TRAINER_ICONS: {},
     unlockBattleIcon: (_id, index) => { const added = !unlocked.has(index); unlocked.add(index); return added; },
+    removeBattleIcon: (_id, index) => unlocked.delete(index),
     getUnlockedBattleIcons: () => [...unlocked],
     setSelectedBattleIcon: (_id, index) => { selected = index; },
     getNpcIconUrl: () => 'https://example.com/icon.png',
@@ -2726,6 +2727,18 @@ test('admin grants and trainers equip challenger icons by displayed NPC number',
   ctx.args = ['icon', 'target', '9999'];
   await ctx.grant();
   assert.match(replies.at(-1), /No battle icon matches/);
+  ctx.args = ['icon', 'remove', 'target', String(challenger.challengerId)];
+  ctx.action = 'remove';
+  await ctx.grant();
+  const challengerIndex = ctx.getBattleStatsChallenge(String(challenger.challengerId)).index;
+  assert.equal(unlocked.has(challengerIndex), false);
+  assert.ok(replies.at(-1).embeds[0].toJSON().description.includes(
+    `Removed the **${challenger.name}** battle icon`
+  ));
+  await ctx.grant();
+  assert.ok(replies.at(-1).embeds[0].toJSON().description.includes(
+    `does not have the **${challenger.name}** battle icon`
+  ));
 });
 
 test('battle icon list shows only unlocked trainer icons', async () => {

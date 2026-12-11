@@ -4751,6 +4751,39 @@ function unlockBattleIcon(userId, npcIndex) {
   })();
 }
 
+function removeBattleIcon(userId, npcIndex) {
+  assertUserId(userId);
+  if (!Number.isSafeInteger(npcIndex) || npcIndex < 0) {
+    throw new TypeError('A valid NPC index is required.');
+  }
+  return db.transaction(() => {
+    const removed = db.prepare('DELETE FROM battle_icons WHERE user_id = ? AND npc_index = ?')
+      .run(userId, npcIndex).changes > 0;
+    db.prepare('DELETE FROM battle_icon_selected WHERE user_id = ? AND npc_index = ?')
+      .run(userId, npcIndex);
+
+    const counter = db.prepare(
+      'SELECT last_icon_index FROM battle_icon_counters WHERE user_id = ?'
+    ).get(userId);
+    if (counter?.last_icon_index === npcIndex) {
+      const lastIcon = db.prepare(`
+        SELECT npc_index AS last_icon_index,
+          CAST(strftime('%s', unlocked_at) AS INTEGER) * 1000 AS last_icon_at
+        FROM battle_icons
+        WHERE user_id = ?
+        ORDER BY unlocked_at DESC, rowid DESC
+        LIMIT 1
+      `).get(userId);
+      db.prepare(`
+        UPDATE battle_icon_counters
+        SET last_icon_index = ?, last_icon_at = ?
+        WHERE user_id = ?
+      `).run(lastIcon?.last_icon_index ?? null, lastIcon?.last_icon_at ?? null, userId);
+    }
+    return removed;
+  })();
+}
+
 function getUnlockedBattleIcons(userId) {
   return db.prepare('SELECT npc_index FROM battle_icons WHERE user_id = ? ORDER BY unlocked_at, rowid')
     .all(userId).map((row) => row.npc_index);
@@ -11785,6 +11818,7 @@ module.exports = {
   getLeagueProgress,
   clearLeagueChallenge,
   unlockBattleIcon,
+  removeBattleIcon,
   recordBattleIconBattle,
   getBattleIconDropCounter,
   recordBattleIconTrainerWin,

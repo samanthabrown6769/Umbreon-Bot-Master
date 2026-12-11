@@ -198,6 +198,7 @@ const {
   getLeagueProgress,
   clearLeagueChallenge,
   unlockBattleIcon,
+  removeBattleIcon,
   recordBattleIconBattle,
   recordBattleIconTrainerWin,
   getBattleIconTrainerWins,
@@ -17803,6 +17804,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin market clear confirm\` — Clear listings and return player Pokémon\n` +
             `• \`${PREFIX}admin return cb [@user|user ID]\` — Return CatchBot Pokémon\n` +
             `• \`${PREFIX}admin icon <@user|user ID> <battle icon name|NPC number>\` — Unlock a battle icon for someone\n` +
+            `• \`${PREFIX}admin icon remove <@user|user ID> <battle icon name|NPC number>\` — Remove a battle icon from someone\n` +
             `• \`${PREFIX}admin clan perks <@User|id> [bronze|silver|gold|diamond|amethyst|onyx|none]\` — Grant clan perks (default onyx)\n` +
             `• \`${PREFIX}admin clan delete <clan name>\` — Delete a clan\n` +
             `• \`${PREFIX}admin ban <@User|id>\` / \`${PREFIX}admin multiban <id> <id> ...\` — Ban users and queue eligible Pokémon for auction\n` +
@@ -17831,11 +17833,16 @@ async function handleMessageCreate(message) {
       }
 
       if (command === 'admin' && (subtype === 'icon' || subtype === 'icons')) {
+        const removing = action === 'remove';
         const targetUser = message.mentions.users.first()
-          || (/^\d{15,22}$/.test(args[1] || '') ? await client.users.fetch(args[1]).catch(() => null) : null);
-        const iconQuery = args.slice(2).join(' ').trim().toLowerCase();
+          || (/^\d{15,22}$/.test(args[removing ? 2 : 1] || '')
+            ? await client.users.fetch(args[removing ? 2 : 1]).catch(() => null)
+            : null);
+        const iconQuery = args.slice(removing ? 3 : 2).join(' ').trim().toLowerCase();
         if (!targetUser || !iconQuery) {
-          return message.reply(`Usage: \`${PREFIX}admin icon <@User|user ID> {battle icon name or NPC number}\``);
+          return message.reply(removing
+            ? `Usage: \`${PREFIX}admin icon remove <@User|user ID> {battle icon name or NPC number}\``
+            : `Usage: \`${PREFIX}admin icon <@User|user ID> {battle icon name or NPC number}\``);
         }
         const npcCount = NPC_CAMPAIGN.length + NPC_SPECIAL_BATTLES.length;
         const iconIndex = /^\d+$/.test(iconQuery)
@@ -17849,8 +17856,20 @@ async function handleMessageCreate(message) {
         if (resolvedIndex < 0) {
           return message.reply(`No battle icon matches \`${iconQuery}\`. See \`${PREFIX}battle npc list\`.`);
         }
-        const unlockedNow = unlockBattleIcon(targetUser.id, resolvedIndex);
         const iconName = getNpcTrainerName(resolvedIndex);
+        if (removing) {
+          const removed = removeBattleIcon(targetUser.id, resolvedIndex);
+          return message.reply({
+            embeds: [new EmbedBuilder()
+              .setColor(removed ? 0xe74c3c : 0x95a5a6)
+              .setDescription(removed
+                ? `✅ Removed the **${iconName}** battle icon from <@${targetUser.id}>.`
+                : `<@${targetUser.id}> does not have the **${iconName}** battle icon.`)
+              .setThumbnail(getNpcIconUrl(resolvedIndex))],
+            allowedMentions: { parse: [] },
+          });
+        }
+        const unlockedNow = unlockBattleIcon(targetUser.id, resolvedIndex);
         return message.reply({
           embeds: [new EmbedBuilder()
             .setColor(0x2ecc71)

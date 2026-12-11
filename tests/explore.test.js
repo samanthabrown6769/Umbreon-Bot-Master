@@ -561,6 +561,9 @@ test('battle icon announcements use persisted trainer win counts', async () => {
       user_id TEXT PRIMARY KEY, battles_since INTEGER NOT NULL DEFAULT 0,
       last_icon_index INTEGER, last_icon_at INTEGER
     );
+    CREATE TABLE battle_icon_selected (
+      user_id TEXT PRIMARY KEY, npc_index INTEGER NOT NULL
+    );
   `);
   const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
   const start = dbSource.indexOf('function recordBattleIconBattle(');
@@ -580,6 +583,16 @@ test('battle icon announcements use persisted trainer win counts', async () => {
   assert.equal(ctx.unlockBattleIcon('user', 3), false);
   assert.equal(ctx.getBattleIconDropCounter('user').battles_since, 1);
   assert.equal(ctx.getBattleIconDropCounter('user').last_icon_index, 3);
+  db.prepare('INSERT INTO battle_icons (user_id, npc_index, unlocked_at) VALUES (?, ?, ?)')
+    .run('user', 4, '2025-01-02 03:04:05');
+  db.prepare('INSERT INTO battle_icon_selected (user_id, npc_index) VALUES (?, ?)')
+    .run('user', 3);
+  assert.equal(ctx.removeBattleIcon('user', 3), true);
+  assert.equal(db.prepare('SELECT 1 FROM battle_icons WHERE user_id = ? AND npc_index = 3').get('user'), undefined);
+  assert.equal(db.prepare('SELECT 1 FROM battle_icon_selected WHERE user_id = ?').get('user'), undefined);
+  assert.equal(ctx.getBattleIconDropCounter('user').battles_since, 1);
+  assert.equal(ctx.getBattleIconDropCounter('user').last_icon_index, 4);
+  assert.equal(ctx.removeBattleIcon('user', 3), false);
   db.prepare('INSERT INTO battle_icons (user_id, npc_index, unlocked_at) VALUES (?, ?, ?)')
     .run('legacy-user', 5, '2025-01-02 03:04:05');
   assert.deepEqual(
