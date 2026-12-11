@@ -2728,6 +2728,44 @@ test('admin grants and trainers equip challenger icons by displayed NPC number',
   assert.match(replies.at(-1), /No battle icon matches/);
 });
 
+test('battle icon list shows only unlocked trainer icons', async () => {
+  const replies = [];
+  const ctx = vm.createContext({
+    args: ['icons'],
+    battleSub: 'icons',
+    userId: '123',
+    PREFIX: '.',
+    EmbedBuilder,
+    DEFAULT_TRAINER_ICONS: {
+      brendan: { emoji: '<:brendan:1>' },
+      may: { emoji: '<:may:2>' },
+    },
+    message: {
+      author: { username: 'Trainer' },
+      mentions: { users: { first: () => null } },
+      reply: async (payload) => replies.push(payload),
+    },
+    getUnlockedBattleIcons: () => [0, 1],
+    getSelectedBattleIcon: () => null,
+    getNpcIconEmojiOrBlank: (index) => index === 0 ? '<:corbeau:3>' : '<:falkner:4>',
+    getNpcTrainerName: (index) => index === 0 ? 'Corbeau' : 'Falkner',
+    getNpcNumber: (index) => index === 0 ? 171 : 14,
+    getBattleIconRank: () => 2,
+    getNpcIconUrl: () => 'https://example.com/icon.png',
+  });
+  const branch = extract(
+    indexSource,
+    "      if (battleSub === 'icons' || battleSub === 'icon') {",
+    "\n      if (battleSub === 'set-icon'"
+  );
+  vm.runInContext(`async function showIcons() { ${branch} }`, ctx);
+  await ctx.showIcons();
+  const embed = replies[0].embeds[0].toJSON();
+  assert.match(embed.description, /<:corbeau:3> <:falkner:4>/);
+  assert.doesNotMatch(embed.description, /171|Corbeau|14|Falkner/);
+  assert.equal(embed.footer.text, 'Icons are shown by trainer icon.');
+});
+
 test('lb icon reports a mentioned user\'s icon count and global rank', async () => {
   const replies = [];
   const target = { id: '12345678901234567' };
@@ -3881,15 +3919,16 @@ test('vitamin use accepts multiword names and all, and the token market displays
   assert.match(embed.fields.at(-1).value, /<:patreontoken:1560376902374522980>/);
 });
 
-test('restored admins have built-in access but other ids and the revoked-rarity user do not', () => {
+test('built-in admins are unchanged while the requested user has no admin access', () => {
   const context = vm.createContext({
     process: { env: { ADMIN_IDS: 'extra-admin' } },
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
-  for (const id of ['183625933041827840', '1352997432929288194', '378623134816927745', 'extra-admin']) {
+  for (const id of ['183625933041827840', '1352997432929288194', 'extra-admin']) {
     assert.equal(context.isConfiguredBotAdmin({ author: { id } }), true);
   }
   assert.equal(context.isConfiguredBotAdmin({ author: { id: '537500331953881088' } }), true);
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: '378623134816927745' } }), false);
   assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), false);
   assert.equal(vm.runInContext("WORLD_BOSS_SPAWN_ALLOWED_USER_IDS.has('426946381098254336')", context), false);
   assert.equal(context.isConfiguredBotAdmin({ author: { id: 'other' } }), false);

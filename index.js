@@ -5102,7 +5102,6 @@ function getFishingTokenReward(displayRarity) {
 
 function isConfiguredBotAdminId(userId) {
   const configuredIds = new Set([
-    '378623134816927745',
     '537500331953881088',
     '183625933041827840',
     '1352997432929288194',
@@ -24788,11 +24787,7 @@ async function handleMessageCreate(message) {
         const selected = getSelectedBattleIcon(targetId);
         const isSelf = targetId === userId;
         const list = unlocked.length
-          ? unlocked.map((index) => {
-            const icon = getNpcIconEmojiOrBlank(index);
-            const npcNumber = getNpcNumber(index);
-            return `${icon || ''} **${npcNumber}.** ${getNpcTrainerName(index)}`.trim();
-          }).join(' ')
+          ? unlocked.map((index) => getNpcIconEmojiOrBlank(index).trim()).filter(Boolean).join(' ')
           : 'None';
         const embed = new EmbedBuilder()
           .setColor(0x3498db)
@@ -24807,7 +24802,7 @@ async function handleMessageCreate(message) {
             `**Unlocked icons (${unlocked.length})**\n${list.slice(0, 2800)}\n\n` +
             `To update your trainer icon, type \`${PREFIX}battle set-icon {icon name or NPC number}\``
           )
-          .setFooter({ text: 'Icons are shown by trainer name and NPC number.' });
+          .setFooter({ text: 'Icons are shown by trainer icon.' });
         if (selected !== null && selected >= 0) embed.setThumbnail(getNpcIconUrl(selected));
         else if (selected === null && unlocked.length) embed.setThumbnail(getNpcIconUrl(unlocked[0]));
         return message.reply({ embeds: [embed] });
