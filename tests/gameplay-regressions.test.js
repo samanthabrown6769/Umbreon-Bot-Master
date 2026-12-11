@@ -2692,6 +2692,54 @@ test('chamber icons have stable 600+ NPC numbers for battle stats', () => {
   assert.equal(ctx.getNpcNumber(match.index), 600);
 });
 
+test('NPC list preserves faction numbers and sorts regional NPCs into slots 171-173', () => {
+  const factions = Array.from({ length: 50 }, (_, index) => ({
+    factionKey: `faction-${index}`,
+    trainer: `Faction Trainer ${index + 1}`,
+    role: 'Grunt',
+    pokemon: ['Pikachu'],
+    strengthMultiplier: 2,
+  }));
+  const context = vm.createContext({
+    NPC_CAMPAIGN: Array.from({ length: 119 }, (_, index) => ({ name: `Campaign ${index + 1}` })),
+    NPC_SPECIAL_BATTLES: [
+      { name: 'Volo' },
+      { name: 'Corbeau', npcId: 171 },
+      { name: 'Serena', npcId: 173 },
+      { name: 'Lillie', npcId: 172 },
+    ],
+    FACTION_NPC_BATTLE_DEFINITIONS: factions,
+    FACTION_TEAMS: Object.fromEntries(factions.map(({ factionKey }, index) => [
+      factionKey, { name: `Faction ${index + 1}` },
+    ])),
+    NPC_TRAINER_ICON_EMOJIS: {},
+    FACTION_NPC_ROLE_EMOJIS: { Grunt: '' },
+    resolvePokemonForm: () => ({ id: 1 }),
+    CHALLENGER_DEFINITION_LIST: [],
+    CHAMBER_ICON_ENTRIES: [],
+    CHAMBER_NPC_ID_START: 600,
+  });
+  vm.runInContext(
+    extract(indexSource, 'const FACTION_NPC_BATTLES =', '\nconst CHALLENGER_STAT_MULTIPLIERS'),
+    context
+  );
+  vm.runInContext(
+    extract(indexSource, 'function getNpcChallenge(', '\nfunction formatBattleStatsDate('),
+    context
+  );
+
+  const numbers = context.getBattleNpcListEntries().map(({ index }) => context.getNpcNumber(index));
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(numbers.slice(116))),
+    Array.from({ length: 57 }, (_, index) => index + 117)
+  );
+  assert.equal(context.getBattleStatsChallenge('121').challenge, context.NPC_SPECIAL_BATTLES[4]);
+  assert.equal(context.getBattleStatsChallenge('170').challenge, context.NPC_SPECIAL_BATTLES[53]);
+  assert.equal(context.getBattleStatsChallenge('171').challenge.name, 'Corbeau');
+  assert.equal(context.getBattleStatsChallenge('172').challenge.name, 'Lillie');
+  assert.equal(context.getBattleStatsChallenge('173').challenge.name, 'Serena');
+});
+
 test('admin grants and trainers equip challenger icons by displayed NPC number', async () => {
   const unlocked = new Set();
   const replies = [];
@@ -2739,6 +2787,54 @@ test('admin grants and trainers equip challenger icons by displayed NPC number',
   assert.ok(replies.at(-1).embeds[0].toJSON().description.includes(
     `does not have the **${challenger.name}** battle icon`
   ));
+});
+
+test('admin icon removal resolves chamber icons by NPC id and name', async () => {
+  const chamber = { name: 'Chamber Master Harmon', chamberIcon: true };
+  const chamberEntries = [
+    ...Array.from({ length: 17 }, (_, index) => ({ name: `Chamber Trainer ${index + 1}`, chamberIcon: true })),
+    chamber,
+  ];
+  const user = { id: 'target' };
+  const unlocked = new Set();
+  const resolvedIndices = [];
+  const replies = [];
+  const ctx = challengerContext({
+    command: 'admin',
+    subtype: 'icon',
+    action: 'remove',
+    args: [],
+    userId: 'admin',
+    PREFIX: '.',
+    NPC_SPECIAL_BATTLES: [
+      ...Array.from({ length: 100 }, (_, index) => ({ name: `Special ${index + 1}` })),
+      ...chamberEntries,
+    ],
+    CHAMBER_ICON_ENTRIES: chamberEntries,
+    CHAMBER_NPC_ID_START: 600,
+    message: { mentions: { users: { first: () => user } }, reply: async (payload) => replies.push(payload) },
+    client: { users: { fetch: async () => user } },
+    EmbedBuilder,
+    removeBattleIcon: (_id, index) => {
+      resolvedIndices.push(index);
+      return unlocked.delete(index);
+    },
+    getNpcIconUrl: () => 'https://example.com/icon.png',
+  });
+  vm.runInContext(`async function remove() { ${extract(indexSource, "      if (command === 'admin' && (subtype === 'icon'", "\n      if (command === 'admin' && subtype === 'giveaway'")} }`, ctx);
+
+  const chamberIndex = ctx.getBattleStatsChallenge('617').index;
+  unlocked.add(chamberIndex);
+  ctx.args = ['icon', 'remove', 'target', '617'];
+  await ctx.remove();
+  assert.equal(resolvedIndices.at(-1), chamberIndex);
+  assert.ok(replies.at(-1).embeds[0].toJSON().description.includes('Chamber Master Harmon'));
+
+  unlocked.add(chamberIndex);
+  ctx.args = ['icon', 'remove', 'target', 'Chamber Master Harmon'];
+  await ctx.remove();
+  assert.equal(resolvedIndices.at(-1), chamberIndex);
+  assert.ok(replies.at(-1).embeds[0].toJSON().description.includes('Chamber Master Harmon'));
 });
 
 test('battle icon list shows only unlocked trainer icons', async () => {

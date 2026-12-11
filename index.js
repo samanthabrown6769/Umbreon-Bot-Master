@@ -1231,7 +1231,7 @@ const NPC_SPECIAL_BATTLES = [
   {
     name: 'Serena',
     region: 'Kalos',
-    npcId: 172,
+    npcId: 173,
     coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:serena:1579003900437074051>',
@@ -1245,7 +1245,7 @@ const NPC_SPECIAL_BATTLES = [
   {
     name: 'Lillie',
     region: 'Alola',
-    npcId: 173,
+    npcId: 172,
     coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:lillie:1579004345863905390>',
@@ -1561,13 +1561,14 @@ const FACTION_NPC_BATTLES = FACTION_NPC_BATTLE_DEFINITIONS.map(({
   role,
   pokemon,
   strengthMultiplier,
-}) => {
+}, index) => {
   const faction = FACTION_TEAMS[factionKey];
   if (!faction) throw new Error(`Missing faction configuration for ${factionKey}.`);
   const trainerKey = trainer.toLowerCase().replace(/[^a-z0-9]/g, '');
   return {
     factionKey,
     name: `${faction.name} — ${trainer}`,
+    battleNumber: NPC_CAMPAIGN.length + index + 2,
     region: 'Factions',
     iconEmoji: NPC_TRAINER_ICON_EMOJIS[trainerKey] || FACTION_NPC_ROLE_EMOJIS[role],
     special: true,
@@ -1710,7 +1711,9 @@ function getNpcChallenge(index) {
 function getNpcIndexById(npcId) {
   const campaignIndex = NPC_CAMPAIGN.findIndex((challenge) => challenge.npcId === npcId);
   if (campaignIndex >= 0) return campaignIndex;
-  const specialIndex = NPC_SPECIAL_BATTLES.findIndex((challenge) => challenge.npcId === npcId);
+  const specialIndex = NPC_SPECIAL_BATTLES.findIndex(
+    (challenge) => challenge.npcId === npcId || challenge.battleNumber === npcId
+  );
   return specialIndex >= 0 ? NPC_CAMPAIGN.length + specialIndex : -1;
 }
 
@@ -1720,7 +1723,21 @@ function getNpcNumber(index) {
   if (challenge.challengerId) return challenge.challengerId;
   if (challenge.chamberIcon) return getChamberNpcId(challenge);
   if (challenge.npcId) return challenge.npcId;
+  if (challenge.battleNumber) return challenge.battleNumber;
   return index + 1;
+}
+
+function getBattleNpcListEntries(regionFilter = '') {
+  return [
+    ...NPC_CAMPAIGN.map((challenge, index) => ({ challenge, index, special: false })),
+    ...NPC_SPECIAL_BATTLES.map((challenge, index) => ({
+      challenge,
+      index: NPC_CAMPAIGN.length + index,
+      special: true,
+    })).filter(({ challenge }) => !challenge.invited),
+  ]
+    .filter(({ challenge }) => !regionFilter || challenge.region?.toLowerCase() === regionFilter)
+    .sort((left, right) => getNpcNumber(left.index) - getNpcNumber(right.index));
 }
 
 function getNpcIconEmojiOrBlank(index) {
@@ -24786,7 +24803,7 @@ async function handleMessageCreate(message) {
           .setTitle(`${trainerLabel} — Your Stats`)
           .setDescription(
             `**NPC Name:** \`${challenge.name}\`\n` +
-            `**NPC ID:** ${challenge.challengerId ?? getChamberNpcId(challenge) ?? index + 1}\n\n` +
+            `**NPC ID:** ${getNpcNumber(index)}\n\n` +
             `**Battles taken :** ${personal.fights}\n` +
             `**Icon:** ${iconStatus}\n` +
             `**Last team used:** ${teamText}\n` +
@@ -24891,15 +24908,7 @@ async function handleMessageCreate(message) {
 
         if (!requested || firstArg === 'list') {
           const regionFilter = restArgs.join(' ').toLowerCase();
-          const entries = [
-            ...NPC_CAMPAIGN.map((challenge, index) => ({ challenge, index, special: false })),
-            ...NPC_SPECIAL_BATTLES.map((challenge, index) => ({
-              challenge,
-              index: NPC_CAMPAIGN.length + index,
-              special: true,
-            })).filter(({ challenge }) => !challenge.invited),
-          ]
-            .filter(({ challenge }) => !regionFilter || challenge.region?.toLowerCase() === regionFilter);
+          const entries = getBattleNpcListEntries(regionFilter);
           if (!entries.length) return message.reply('No NPCs match that region.');
           const perPage = 15;
           const totalPages = Math.ceil(entries.length / perPage);
