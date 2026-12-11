@@ -2622,6 +2622,26 @@ const RARITY_COLORS = {
   silver: 0xc0c0c0,
   shadow: 0x4b0082,
 };
+
+function getVariantAdjustedBaseStats(pokemon, isShiny = false, isGolden = false) {
+  const normalizedRarity = String(pokemon.rarity || '').toLowerCase();
+  const statBonus = (isGolden ? 20 : 0)
+    + (normalizedRarity === 'gem' ? 5 : 0)
+    + (normalizedRarity === 'silver' ? 10 : 0)
+    + (normalizedRarity === 'shadow' ? 15 : 0);
+  const adjust = (base) => Number(base || 0) + statBonus;
+  const hp = adjust(pokemon.base_hp);
+  const atk = adjust(pokemon.base_atk);
+  const def = adjust(pokemon.base_def);
+  const spa = adjust(pokemon.base_spa);
+  const spdef = adjust(pokemon.base_spdef);
+  const spd = adjust(pokemon.base_spd);
+  return {
+    hp, atk, def, spa, spdef, spd,
+    total: hp + atk + def + spa + spdef + spd,
+  };
+}
+
 const EVENT_EMBED_COLOR = 0x8b0000;
 
 function getDisplayRarity(rarity, pokemonName = '', isShiny = false) {
@@ -21708,6 +21728,7 @@ async function handleMessageCreate(message) {
             ? [`${EMOJIS.golden} variant: \`${PREFIX}dex ${goldenDexNumber}\``]
             : []),
         ].join('  ');
+        const variantStats = getVariantAdjustedBaseStats(pokemon, shinyEntry, goldenEntry);
         const embed = new EmbedBuilder()
           .setColor(goldenEntry
             ? RARITY_COLORS.golden
@@ -21734,11 +21755,11 @@ async function handleMessageCreate(message) {
             { name: 'Seen / Owned', value: `📜 ${seenCount.toLocaleString()} / 👤 ${ownedCount.toLocaleString()}`, inline: true },
             {
               name: 'Base Stats',
-              value: `HP ${pokemon.base_hp} • Atk ${pokemon.base_atk} • Def ${pokemon.base_def}\n` +
-                `Sp. Atk ${pokemon.base_spa} • Sp. Def ${pokemon.base_spdef} • Speed ${pokemon.base_spd}`,
+              value: `HP ${variantStats.hp} • Atk ${variantStats.atk} • Def ${variantStats.def}\n` +
+                `Sp. Atk ${variantStats.spa} • Sp. Def ${variantStats.spdef} • Speed ${variantStats.spd}`,
               inline: true,
             },
-            { name: 'Base Stat Total', value: `${pokemon.base_stat_total}`, inline: true }
+            { name: 'Base Stat Total', value: `${variantStats.total}`, inline: true }
           )
           .setFooter({
             text: 'Pokédex • Use the buttons below to browse forms and evolutions',

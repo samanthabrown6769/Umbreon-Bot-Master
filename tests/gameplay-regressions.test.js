@@ -7,7 +7,7 @@ const {
   ActionRowBuilder, ApplicationCommandManager, ApplicationCommandOptionType, ApplicationCommandType, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, EmbedBuilder, InteractionContextType, MessageFlags, MessageMentions, PermissionsBitField,
 } = require('discord.js');
 const battle = require('../battle-effects');
-const { BOXES, LOOTBOX_EMOJI } = require('../boxes');
+const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI } = require('../boxes');
 const { pickWeighted } = require('../spawn-weights');
 const { pokemonInfoName } = require('../pokemon-names');
 
@@ -25,6 +25,40 @@ function extract(source, start, end) {
 function mon(name, types) {
   return { name, types, hp: 100, max_hp: 100, atk: 50, def: 50, spd: 50, level: 50 };
 }
+
+test('box egg rewards are tripled without changing drop chances', () => {
+  for (const boxName of ['Rare Box', 'Super Rare Box', 'Legendary Box']) {
+    assert.deepEqual(BOXES[boxName].eggs, [BOXES[boxName].eggs[0], 1, 3]);
+  }
+  assert.deepEqual(BOXES['Shiny Box'].eggs, [0.3, 3, 9]);
+  for (const boxName of ['Vote Rare Box', 'Vote Super Rare Box', 'Vote Legendary Box']) {
+    assert.deepEqual(VOTE_BOXES[boxName].eggs, [VOTE_BOXES[boxName].eggs[0], 1, 3]);
+  }
+  assert.deepEqual(VOTE_BOXES['Vote Shiny Box'].eggs, [0.3, 3, 9]);
+});
+
+test('Pokédex base stats include Golden, Silver, and Shadow bonuses', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    extract(indexSource, 'function getVariantAdjustedBaseStats(', '\nconst EVENT_EMBED_COLOR'),
+    ctx
+  );
+  const pokemon = {
+    rarity: 'Common',
+    base_hp: 100,
+    base_atk: 100,
+    base_def: 100,
+    base_spa: 100,
+    base_spdef: 100,
+    base_spd: 100,
+  };
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(ctx.getVariantAdjustedBaseStats(pokemon, false, true))),
+    { hp: 120, atk: 120, def: 120, spa: 120, spdef: 120, spd: 120, total: 720 }
+  );
+  assert.equal(ctx.getVariantAdjustedBaseStats({ ...pokemon, rarity: 'Silver' }).atk, 110);
+  assert.equal(ctx.getVariantAdjustedBaseStats({ ...pokemon, rarity: 'Shadow' }).spd, 115);
+});
 
 test('concurrent battle ability lookups share one PokéAPI request', async () => {
   let requests = 0;

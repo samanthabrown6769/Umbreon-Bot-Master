@@ -2105,9 +2105,11 @@ for (const pokemon of pokemonCatalog) {
 
 // Display Mega forms as "Mega <Pokémon>" (e.g. "Mega Charizard X") instead of "<Pokémon> Mega".
 function toMegaDisplayName(name) {
-  return typeof name === 'string'
-    ? name.replace(/^(.+?) Mega( [XYZ])?$/, 'Mega $1$2')
-    : name;
+  if (typeof name !== 'string') return name;
+  const normalized = name.trim();
+  if (/^groudon\s+primal$/i.test(normalized)) return 'Primal Groudon';
+  if (/^kyogre\s+primal$/i.test(normalized)) return 'Primal Kyogre';
+  return normalized.replace(/^(.+?) Mega( [XYZ])?$/, 'Mega $1$2');
 }
 
 const upsertPokemonForm = db.prepare(`
@@ -2274,6 +2276,21 @@ db.transaction(() => {
   applyPokemonAdminSpriteOverrides();
 })();
 refreshPokemonSpriteOverrides();
+
+// Keep canonical Primal form names even if old names remain in catches, listings, or overrides.
+db.transaction(() => {
+  const primalNames = [
+    ['groudon-primal', 'Primal Groudon'],
+    ['kyogre-primal', 'Primal Kyogre'],
+  ];
+  for (const [slug, canonicalName] of primalNames) {
+    const form = db.prepare('SELECT id FROM pokemon_forms WHERE slug = ?').get(slug);
+    if (!form) continue;
+    db.prepare('UPDATE pokemon_forms SET name = ? WHERE id = ?').run(canonicalName, form.id);
+    db.prepare('UPDATE catches SET name = ? WHERE pokemon_id = ?').run(canonicalName, form.id);
+    db.prepare('UPDATE market SET name = ? WHERE pokemon_id = ?').run(canonicalName, form.id);
+  }
+}).immediate();
 
 const defaultRaritySettings = [
   ['Common', 400, 70],
