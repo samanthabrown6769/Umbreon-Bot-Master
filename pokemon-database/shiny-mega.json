@@ -2518,6 +2518,7 @@
     "generation": "generation-vi",
     "base_spa": 216,
     "base_spdef": 85,
+    "animated_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1793830942/zygarde-mega-ezgif.com-resize.gif",
     "dex_number": 7336,
     "variant": "shiny"
   }

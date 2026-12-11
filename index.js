@@ -545,6 +545,7 @@ const EGG_HATCH_POOLS = Object.freeze({
 });
 
 const EGG_RARE_HATCHES = Object.freeze([
+  { name: 'Floette Eternal', denominator: 500 },
   { name: 'Nickit', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Yamper', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Toxel', denominator: 150, minTarget: 30, maxTarget: 90 },
@@ -1661,6 +1662,14 @@ function getNpcChallenge(index) {
   return NPC_CAMPAIGN[index] || NPC_SPECIAL_BATTLES[index - NPC_CAMPAIGN.length];
 }
 
+function getNpcNumber(index) {
+  const challenge = getNpcChallenge(index);
+  if (!challenge) return null;
+  if (challenge.challengerId) return challenge.challengerId;
+  if (challenge.chamberIcon) return getChamberNpcId(challenge);
+  return index + 1;
+}
+
 function getNpcIconEmojiOrBlank(index) {
   return getNpcChallenge(index)?.iconEmoji || '';
 }
@@ -1721,13 +1730,15 @@ function parseBattleStatsTeam(raw) {
 async function sendBattleIconUnlockedEmbed(channel, userId, iconIndex) {
   const trainerName = getNpcTrainerName(iconIndex);
   const emoji = getNpcIconEmojiOrBlank(iconIndex);
+  const npcNumber = getNpcNumber(iconIndex);
   const label = `${emoji} **${trainerName}**`.trim();
   const buttonId = `battle_icon_use:${userId}:${iconIndex}`;
   const embed = new EmbedBuilder()
     .setColor(0xf1c40f)
     .setDescription(
       `🎉 Congratulations <@${userId}>! You have unlocked ${label}'s trainer icon!\n` +
-      `• Set ${label} as your icon with \`${PREFIX}battle set-icon ${trainerName.toLowerCase()}\`\n` +
+      `• NPC number: **${npcNumber}**\n` +
+      `• Set ${label} as your icon with \`${PREFIX}battle set-icon ${npcNumber}\` or \`${PREFIX}battle set-icon ${trainerName.toLowerCase()}\`\n` +
       `• View all of your unlocked icons using \`${PREFIX}battle icons\``
     );
   const buildRow = (disabled) => new ActionRowBuilder().addComponents(
@@ -2336,6 +2347,8 @@ const EMOJIS = {
   mega: '<:mega:1558844548564918472>',
   shiny: '<:shiny:1558841136905326784>',
   golden: '<:golden:1559951535062909128>',
+  silver: '<:silver:1580940448732676227>',
+  shadow: '<:shadow:1580940434060873738>',
   gem: '<:GemRarity:1564704119359541408>',
   legendary: '<:legendary:1558841138193113221>',
   superRare: '<:superrare:1558841140441120858>',
@@ -2503,15 +2516,15 @@ function rollEggHatch(target, hasPatreon, userId = null) {
       base_hp AS baseHp, base_atk AS baseAtk,
       base_def AS baseDef, base_spd AS baseSpd
     FROM pokemon_forms
-    WHERE lower(species_name) = lower(?) AND is_default = 1
-    ORDER BY id
+    WHERE (lower(species_name) = lower(?) OR lower(name) = lower(?))
+    ORDER BY CASE WHEN lower(name) = lower(?) THEN 0 ELSE is_default END, id
     LIMIT 1
   `);
   for (const choices of [matchingSpecials, regular]) {
     while (choices.length) {
       const index = Math.floor(Math.random() * choices.length);
       const [result] = choices.splice(index, 1);
-      const form = findForm.get(result.name);
+      const form = findForm.get(result.name, result.name, result.name);
       if (!form) throw new Error(`Egg-exclusive Pokémon ${result.name} has no default form in the catalog.`);
       if (isPokemonVariantRemoved(form.id, Boolean(result.isShiny), Boolean(result.isGolden))) continue;
       return {
@@ -2535,6 +2548,8 @@ const RARITY_EMOJIS = {
   shiny: EMOJIS.shiny,
   gem: EMOJIS.gem,
   golden: EMOJIS.golden,
+  silver: EMOJIS.silver,
+  shadow: EMOJIS.shadow,
   'shiny mega': EMOJIS.shinyMega,
   'shiny gmax': EMOJIS.shinyGmax,
 };
@@ -2548,6 +2563,8 @@ const RARITY_COLORS = {
   shiny: 0xffb6c1,
   gem: 0x00d4ff,
   golden: 0xffd700,
+  silver: 0xc0c0c0,
+  shadow: 0x4b0082,
 };
 const EVENT_EMBED_COLOR = 0x8b0000;
 
@@ -2569,7 +2586,7 @@ function getRarityColor(rarity, pokemonName = '', isShiny = false) {
 
 // Embed colour for egg hatches: the rarest hatched Pokémon decides it.
 function getEggHatchColor(hatchedPokemon) {
-  const priority = ['golden', 'shiny', 'gem', 'legendary', 'super rare', 'rare', 'uncommon', 'common'];
+  const priority = ['shadow', 'golden', 'silver', 'shiny', 'gem', 'legendary', 'super rare', 'rare', 'uncommon', 'common'];
   const rankOf = (pokemon) => {
     const key = pokemon.isGolden ? 'golden' : getDisplayRarity(pokemon.rarity, pokemon.name, pokemon.isShiny).toLowerCase();
     const index = priority.indexOf(key);
@@ -2590,6 +2607,20 @@ function getEggHatchRarityEmoji(pokemon, result) {
 const MEGA_SPECIES_EMOJIS = {};
 
 const POKEMON_SPRITE_EMOJIS = Object.freeze({
+  cubone: { shiny: '<:1104:1580946090767941692>' },
+  ponyta: { shiny: '<:1077:1580946084673490994>' },
+  furret: { shiny: '<:1162:1580946082576474152>' },
+  remoraid: { shiny: '<:1223:1580946079564824648>' },
+  smeargle: { shiny: '<:1235:1580946077043916930>' },
+  'floette eternal': { normal: '<:8191:1580946074573733958>' },
+  'kyogre primal': { normal: '<:7583:1580946072501616770>' },
+  'scream tail': { normal: '<:985:1580946070727295156>' },
+  'galarian articuno': { normal: '<:7750:1580946068747591680>' },
+  'necrozma ultra': { normal: '<:7693:1580946066470076517>' },
+  'greninja ash': { shiny: '<:7541:1580946063097860146>' },
+  'silver lapras': { normal: '<:20131:1580943804142457053>' },
+  'shadow groudon': { normal: '<:10383:1580943918001029120>' },
+  'shadow kyogre': { normal: '<:10382:1580943915866132631>' },
   'shadow mewtwo': { normal: '<:7982:1577665750867382474>', shiny: '<:7983:1577665434747150460>' },
   'pink rhyhorn': { normal: '<:8301:1577665983617835108>' },
   'hisuian typhlosion': {
@@ -10301,7 +10332,7 @@ async function runMegaChamberGauntlet(message, userId, config) {
             recordBattleIconBattle(userId);
             if (Math.random() >= CHAMBER_ICON_DROP_CHANCE
                 || !unlockBattleIcon(userId, iconIndex)) continue;
-            log.push(`🆕 **Icon unlocked!** ${getNpcTrainerName(iconIndex)}'s battle icon dropped! View it with \`${PREFIX}battle icons\`.`);
+            log.push(`🆕 **Icon unlocked!** ${getNpcTrainerName(iconIndex)}'s battle icon dropped (NPC **${getNpcNumber(iconIndex)}**)! View it with \`${PREFIX}battle icons\`.`);
             announceQuestCompletions(userId, message.channel, advanceQuestProgress(userId, {
               battleCategories: ['battle_icon'],
             }));
@@ -10938,7 +10969,7 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
             }
           }
           if (unlockedIconIndex !== null) {
-            log.push(`🆕 **Icon unlocked!** ${getNpcTrainerName(unlockedIconIndex)}'s battle icon dropped! View it with \`${PREFIX}battle icons\`.`);
+            log.push(`🆕 **Icon unlocked!** ${getNpcTrainerName(unlockedIconIndex)}'s battle icon dropped (NPC **${getNpcNumber(unlockedIconIndex)}**)! View it with \`${PREFIX}battle icons\`.`);
             const iconQuests = advanceQuestProgress(userId, {
               battleCategories: ['battle_icon'],
             });
@@ -24660,7 +24691,11 @@ async function handleMessageCreate(message) {
         const selected = getSelectedBattleIcon(targetId);
         const isSelf = targetId === userId;
         const list = unlocked.length
-          ? unlocked.map((index) => getNpcIconEmojiOrBlank(index) || `**${index + 1}.** ${getNpcTrainerName(index)}`).join(' ')
+          ? unlocked.map((index) => {
+            const icon = getNpcIconEmojiOrBlank(index);
+            const npcNumber = getNpcNumber(index);
+            return `${icon || ''} **${npcNumber}.** ${getNpcTrainerName(index)}`.trim();
+          }).join(' ')
           : 'None';
         const embed = new EmbedBuilder()
           .setColor(0x3498db)
@@ -24751,7 +24786,7 @@ async function handleMessageCreate(message) {
               challenge,
               index: NPC_CAMPAIGN.length + index,
               special: true,
-            })).filter(({ challenge }) => !challenge.invited && !challenge.chamberIcon),
+            })).filter(({ challenge }) => !challenge.invited),
           ]
             .filter(({ challenge }) => !regionFilter || challenge.region?.toLowerCase() === regionFilter);
           if (!entries.length) return message.reply('No NPCs match that region.');
@@ -24770,7 +24805,8 @@ async function handleMessageCreate(message) {
                     : index === progress.cleared_challenges
                       ? '➡️'
                       : '🔒';
-                return `${status} ${getNpcIconEmojiOrBlank(index)} **${index + 1}.** ${challenge.name}` +
+                const npcNumber = getNpcNumber(index);
+                return `${status} ${getNpcIconEmojiOrBlank(index)} **${npcNumber}.${challenge.chamberIcon ? ' [Chamber]' : ''}** ${challenge.name}` +
                   `${challenge.region ? ` — ${challenge.region}` : ''}`;
               }).join('\n') +
               `\n\nBattle with \`${PREFIX}battle npc <number/name>\`. Filter with \`${PREFIX}battle npc list <region>\`.`

@@ -17,12 +17,12 @@ const GOLDEN_DEX_START = 9001;
 const NO_SHINY_SLUGS = new Set([
   'topaz-teddiursa', 'topaz-ursaring',
   'turquoise-rookidee', 'turquoise-corvisquire', 'turquoise-corviknight',
-  'pink-rhyhorn',
+  'pink-rhyhorn', 'silver-lapras', 'shadow-lugia', 'shadow-groudon', 'shadow-kyogre',
 ]);
 const FIXED_FORM_DEX_SLUGS = new Set([
   'deerling-summer', 'sawsbuck-summer', 'deerling-winter', 'sawsbuck-winter',
   'turquoise-rookidee', 'turquoise-corvisquire', 'turquoise-corviknight',
-  'pink-rhyhorn',
+  'pink-rhyhorn', 'silver-lapras', 'shadow-lugia', 'shadow-groudon', 'shadow-kyogre',
 ]);
 const SHINY_BASE_SPECIES_END = 999;
 const GOLDEN_SCREENSHOT_DEX_END = 9999;
@@ -296,6 +296,10 @@ const SHINY_DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
   ['archaludon', 8171],
 ]);
 const DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
+  ['silver-lapras', 20131],
+  ['shadow-lugia', 7591],
+  ['shadow-groudon', 10383],
+  ['shadow-kyogre', 10382],
   ['pink-rhyhorn', 8301],
   ['turquoise-rookidee', 10821],
   ['turquoise-corvisquire', 10822],
@@ -330,7 +334,6 @@ const DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
   ['arceus-flying', 7581],
   ['kyogre-primal', 7583],
   ['arceus-electric', 7588],
-  ['shadow-lugia', 7591],
   ['arceus-rock', 7594],
   ['arceus-ground', 7597],
   ['keldeo-resolute', 7600],

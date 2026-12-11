@@ -2280,6 +2280,8 @@ const defaultRaritySettings = [
   ['Uncommon', 345, 60],
   ['Rare', 200, 37],
   ['Super Rare', 50, 20],
+  ['Silver', 0, 50],
+  ['Shadow', 0, 50],
   ['Legendary', 5, 5],
   ['Mega', 50, 25],
   ['Gmax', 50, 25],
@@ -3675,9 +3677,12 @@ function calculateStat(
   const stat = isHp
     ? Math.floor((points * level) / 100) + level + 10
     : Math.floor((points * level) / 100) + 5;
+  const normalizedRarity = String(rarity || '').toLowerCase();
   const statWithRarityBonus = stat
-    + (isGolden ? 10 : 0)
-    + (String(rarity || '').toLowerCase() === 'gem' ? 5 : 0);
+    + (isGolden ? 20 : 0)
+    + (normalizedRarity === 'gem' ? 5 : 0)
+    + (normalizedRarity === 'silver' ? 10 : 0)
+    + (normalizedRarity === 'shadow' ? 15 : 0);
   const variantStat = isShiny ? Math.floor(statWithRarityBonus * SHINY_STAT_MULTIPLIER) : statWithRarityBonus;
   return iv === 31 ? Math.floor(variantStat * 11 / 10) : variantStat;
 }
@@ -3961,7 +3966,8 @@ function applyRarityStatBonus() {
       f.base_hp, f.base_atk, f.base_def, f.base_spd
     FROM catches
     JOIN pokemon_forms f ON f.id = catches.pokemon_id
-    WHERE catches.is_golden = 1 OR lower(catches.rarity) = 'gem'
+    WHERE catches.is_golden = 1
+      OR lower(catches.rarity) IN ('gem', 'silver', 'shadow')
   `).all();
   const update = db.prepare('UPDATE catches SET hp = ?, max_hp = ?, atk = ?, def = ?, spd = ? WHERE id = ?');
   db.transaction(() => {

@@ -117,6 +117,10 @@ const DIRECT_SHOWDOWN_SLUGS = new Set([
 ]);
 
 const CUSTOM_SPRITES = {
+  'silver-lapras': 'https://res.cloudinary.com/apffqia5/image/upload/v1796996717/20131.gif',
+  'shadow-lugia': 'https://res.cloudinary.com/apffqia5/image/upload/v1796996718/10249.gif',
+  'shadow-groudon': 'https://res.cloudinary.com/apffqia5/image/upload/v1796996717/10383.gif',
+  'shadow-kyogre': 'https://res.cloudinary.com/apffqia5/image/upload/v1796996718/10382.gif',
   'shadow-mewtwo': 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7982.gif',
   'pink-rhyhorn': 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/8301.gif',
   'turquoise-rookidee': 'https://res.cloudinary.com/apffqia5/image/upload/v1795184766/Rookidee_Animated.gif',

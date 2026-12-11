@@ -113,11 +113,15 @@ test('perfect IVs boost the calculated stat after variant bonuses', () => {
     for (const [shiny, golden, rarity] of [
       [false, false, 'Common'], [true, false, 'Common'], [false, true, 'Common'],
       [false, false, 'Gem'], [true, true, 'Gem'],
+      [false, false, 'Silver'], [false, false, 'Shadow'],
     ]) {
       const oldStat = (iv) => {
         const points = 2 * 83 + iv + Math.floor(132 / 4);
         const base = Math.floor(points * 73 / 100) + (isHp ? 73 + 10 : 5);
-        const variant = base + (golden ? 10 : 0) + (rarity === 'Gem' ? 5 : 0);
+        const variant = base + (golden ? 20 : 0)
+          + (rarity === 'Gem' ? 5 : 0)
+          + (rarity === 'Silver' ? 10 : 0)
+          + (rarity === 'Shadow' ? 15 : 0);
         return shiny ? Math.floor(variant * 1.05) : variant;
       };
       assert.equal(ctx.calculateStat(83, 30, 73, isHp, shiny, 132, golden, rarity), oldStat(30));
@@ -2640,6 +2644,19 @@ function challengerContext(extra = {}) {
   vm.runInContext(extract(indexSource, 'function getNpcChallenge(', '\nfunction formatBattleStatsDate('), ctx);
   return ctx;
 }
+
+test('chamber icons have stable 600+ NPC numbers for battle stats', () => {
+  const chamber = { name: 'Chamber Master Test', chamberIcon: true, iconEmoji: '<:chamber:1>' };
+  const ctx = challengerContext({
+    NPC_SPECIAL_BATTLES: [chamber],
+    CHAMBER_ICON_ENTRIES: [chamber],
+  });
+  vm.runInContext('function getChamberNpcId(challenge) { return challenge.chamberIcon ? 600 : null; }', ctx);
+  const match = ctx.getBattleStatsChallenge('600');
+  assert.ok(match);
+  assert.equal(match.challenge, chamber);
+  assert.equal(ctx.getNpcNumber(match.index), 600);
+});
 
 test('admin grants and trainers equip challenger icons by displayed NPC number', async () => {
   const unlocked = new Set();
