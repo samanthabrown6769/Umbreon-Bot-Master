@@ -1216,6 +1216,7 @@ const NPC_SPECIAL_BATTLES = [
     name: 'Corbeau',
     region: 'Kalos',
     npcId: 171,
+    coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:corbeau:1579007284099551272>',
     team: [
@@ -1230,6 +1231,7 @@ const NPC_SPECIAL_BATTLES = [
     name: 'Serena',
     region: 'Kalos',
     npcId: 172,
+    coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:serena:1579003900437074051>',
     team: [
@@ -1243,6 +1245,7 @@ const NPC_SPECIAL_BATTLES = [
     name: 'Lillie',
     region: 'Alola',
     npcId: 173,
+    coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:lillie:1579004345863905390>',
     team: [
@@ -10810,6 +10813,16 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
         let rematchItem = null;
         let voloCoins = 0;
         let voloItem = null;
+        let npcCoins = 0;
+        if (challenge.coinRewardRange) {
+          const [minCoins, maxCoins] = challenge.coinRewardRange;
+          npcCoins = awardCoinsWithBoost(
+            userId,
+            Math.max(1, Math.floor(
+              (minCoins + Math.floor(Math.random() * (maxCoins - minCoins + 1))) * luckIncenseMultiplier
+            ))
+          ).finalAmount;
+        }
         if (challenge.volo) {
           voloCoins = awardCoinsWithBoost(
             userId,
@@ -10847,9 +10860,11 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
             rematchItem = drops[Math.floor(Math.random() * drops.length)];
           }
         }
-        const reward = challenge.special || challenge.evStat
-          ? 0
-          : isRematch
+        const reward = challenge.npcId
+          ? npcCoins
+          : challenge.special || challenge.evStat
+            ? 0
+            : isRematch
             ? awardCoinsWithBoost(userId, rematchCoins).finalAmount
             : clearLeagueChallenge(
               userId, challengeIndex,
@@ -10939,13 +10954,21 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
             : challenge.volo
             ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${voloCoins.toLocaleString()} PokéCoins**` +
               `${voloItem ? ` and **${voloItem[1]}x ${voloItem[2]}**` : ''}.`
+            : challenge.npcId
+              ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${npcCoins.toLocaleString()} PokéCoins**.`
             : challenge.factionNpc
               ? `🏆 **${challenge.name} defeated!** You earned **${factionPointsAwarded.toLocaleString()} faction points**.`
             : isRematch
               ? `🏆 **Rematch won!** You earned ${EMOJIS.pokecoin} **${reward.toLocaleString()} PokéCoins**` +
                 `${rematchItem ? ` and **${rematchItem[1]}x ${rematchItem[2]}**` : ''}.`
               : `🏆 **Challenge cleared!** You earned ${EMOJIS.pokecoin} **${reward.toLocaleString()} PokéCoins**.`);
-          const awardedCoins = challenge.invited ? challengerCoins : challenge.volo ? voloCoins : reward;
+          const awardedCoins = challenge.invited
+            ? challengerCoins
+            : challenge.volo
+              ? voloCoins
+              : challenge.npcId
+                ? npcCoins
+                : reward;
           const rewardLines = [];
           if (awardedCoins > 0) {
             rewardLines.push(`${EMOJIS.pokecoin} **${awardedCoins.toLocaleString()} PokéCoins**`);
