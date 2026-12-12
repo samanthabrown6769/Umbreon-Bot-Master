@@ -13,7 +13,7 @@ test('selected Golden base entries use their normal Dex number plus two without 
   const { getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber } = require('../pokemon-dex-numbers');
   const numbers = getPokemonDexNumbers(catalog);
   for (const slug of [
-    'poltchageist', 'sinistcha', 'okidogi', 'munkidori', 'fezandipiti', 'ogerpon', 'gouging-fire', 'pecharunt',
+    'gholdengo', 'poltchageist', 'sinistcha', 'okidogi', 'munkidori', 'fezandipiti', 'ogerpon', 'gouging-fire', 'pecharunt',
   ]) {
     const pokemon = catalog.find((entry) => entry.slug === slug);
     const golden = numbers.get(pokemon.id).dexNumber + 2;
@@ -37,6 +37,29 @@ test('selected Golden base entries use their normal Dex number plus two without 
   }
 });
 
+test('Golden Gholdengo resolves by its new Dex number in the catalog and references', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const { getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber, getPokemonDexNumbers } = require('../pokemon-dex-numbers');
+  const goldenEntries = require('../pokemon-database/golden-dex.json');
+  assert.equal(getGoldenDexNumber(1000), 7942);
+  assert.equal(getGoldenDexNumber(1000, 'gholdengo'), 7942);
+  assert.equal(getGoldenSpeciesId(7942), 1000);
+  assert.equal(isGoldenDexNumber(7942), true);
+  assert.equal(getGoldenSpeciesId(10000), null);
+  assert.equal(goldenEntries.find((entry) => entry.slug === 'gholdengo').dex_number, 7942);
+
+  const indexSource = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+  const start = indexSource.indexOf('function resolvePokemonForm(');
+  const end = indexSource.indexOf('\nfunction getHuntTargetSprite(', start);
+  assert.ok(start >= 0 && end > start);
+  const resolver = vm.createContext({
+    db: { prepare: () => ({ all: () => catalog }) }, getPokemonDexNumbers, getGoldenDexNumber,
+  });
+  vm.runInContext(indexSource.slice(start, end), resolver);
+  assert.equal(resolver.resolvePokemonForm('7942').slug, 'gholdengo');
+  assert.equal(resolver.resolvePokemonForm('10000'), null);
+});
+
 test('dex updates persist by variant across reload and dex regeneration', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pokemon-dex-admin-'));
   try {
@@ -55,6 +78,12 @@ test('dex updates persist by variant across reload and dex regeneration', () => 
     const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
     const gholdengo = catalog.find((entry) => entry.slug === 'gholdengo');
     const initial = dex.getPokemonDexNumbers(catalog).get(gholdengo.id);
+    const initialBuild = spawnSync(process.execPath, [path.join(directory, 'scripts', 'build-pokemon-database.js')], {
+      cwd: directory, encoding: 'utf8',
+    });
+    assert.equal(initialBuild.status, 0, initialBuild.stderr);
+    const initialGolden = JSON.parse(fs.readFileSync(path.join(directory, 'pokemon-database', 'golden-dex.json'), 'utf8'));
+    assert.equal(initialGolden.find((entry) => entry.slug === 'gholdengo').dex_number, 7942);
     database.updatePokemonDexFiles('gholdengo', 'normal', 200001);
     database.updatePokemonDexFiles('gholdengo', 'shiny', 200002);
     database.updatePokemonDexFiles('gholdengo', 'golden', 200003);

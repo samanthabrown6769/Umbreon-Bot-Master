@@ -195,7 +195,148 @@ test('sprite emoji overrides apply by variant and retain built-in fallbacks', ()
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Sprigatito' }), '<:NewSprigatito:123456789012345678>');
   assert.match(context.getPokemonSpriteEmoji({ name: 'Sprigatito', isShiny: true }), /1567588638194409512/);
   assert.equal(context.getPokemonSpriteEmoji({ form_slug: 'iron-bundle', isShiny: true }), '<a:Bundle:123456789012345679>');
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'Iron Bundle' }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Iron Bundle' }), '<:991:1581369347593609226>');
+});
+
+test('new normal sprites cover species 1 to 200 without replacing other variants or forms', () => {
+  const context = vm.createContext({
+    client: { emojis: { cache: [{ name: '001', toString: () => '<:001:111>' }] } },
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  const catalog = require('../data/pokemon-catalog.json')
+    .filter((pokemon) => pokemon.is_default && pokemon.species_id <= 200);
+  assert.equal(catalog.length, 200);
+  for (const pokemon of catalog) {
+    const number = String(pokemon.species_id).padStart(3, '0');
+    assert.match(context.getPokemonSpriteEmoji({ name: pokemon.name, form_slug: pokemon.slug }),
+      new RegExp(`^<:${number}:\\d+>$`), pokemon.name);
+  }
+  for (const [name, expected] of [
+    ['Bulbasaur', '<:001:1581334372668416210>'],
+    ['Nidoran F', '<:029:1581334322101883043>'],
+    ['Graveler', '<:075:1581334213540450406>'],
+    ['Golem', '<:076:1581334210239668355>'],
+    ['Mr Mime', '<:122:1581334112541872169>'],
+    ['Ditto', '<:132:1581334082334363709>'],
+    ['Misdreavus', '<:200:1581333903803813979>'],
+  ]) {
+    assert.equal(context.getPokemonSpriteEmoji({ name }), expected);
+  }
+  assert.notEqual(context.getPokemonSpriteEmoji({ name: 'Bulbasaur', form_slug: 'bulbasaur-special' }),
+    '<:001:1581334372668416210>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard', isShiny: true }), '<:1006:1573352654250184814>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Ivysaur', isGolden: true }), '<:9002:1566263087772991568>');
+  context.refreshPokemonSpriteEmojis([
+    { slug: 'bulbasaur', name: 'Bulbasaur', variant: 'normal', emoji: '<:custom:123456789012345678>' },
+  ]);
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Bulbasaur' }), '<:custom:123456789012345678>');
+});
+
+test('new normal sprites cover the supplied species from 201 to 500', () => {
+  const context = vm.createContext({});
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  const catalog = require('../data/pokemon-catalog.json').filter((pokemon) =>
+    pokemon.is_default && pokemon.species_id >= 201 && pokemon.species_id <= 500
+  );
+  assert.equal(catalog.length, 300);
+  for (const pokemon of catalog) {
+    const expected = new RegExp(`^<:${pokemon.species_id}:158134\\d+>$`);
+    for (const lookup of [
+      { name: pokemon.name },
+      { form_slug: pokemon.slug },
+      { name: pokemon.name, form_slug: pokemon.slug },
+    ]) {
+      assert.match(context.getPokemonSpriteEmoji(lookup), expected, pokemon.name);
+    }
+  }
+  for (const [name, expected] of [
+    ['Unown', '<:201:1581344130884304986>'],
+    ['Ho-Oh', '<:250:1581345002796220558>'],
+    ['Skitty', '<:300:1581348384227336292>'],
+    ['Deoxys', '<:386:1581348155797278790>'],
+    ['Bastiodon', '<:411:1581348079657812149>'],
+    ['Glameow', '<:431:1581348010867171420>'],
+    ['Mime Jr.', '<:439:1581347981922410566>'],
+    ['Giratina', '<:487:1581349016346820688>'],
+    ['Emboar', '<:500:1581348986344968273>'],
+  ]) {
+    assert.equal(context.getPokemonSpriteEmoji({ name }), expected);
+  }
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Deoxys Attack' }), '<:7501:1568037657450389664>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Piplup', isShiny: true }), '<:1393:1573354901101350912>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Piplup', isGolden: true }), '<:9393:1569731123251122196>');
+  context.refreshPokemonSpriteEmojis([
+    { slug: 'piplup', name: 'Piplup', variant: 'normal', emoji: '<:custom:123456789012345678>' },
+  ]);
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Piplup' }), '<:custom:123456789012345678>');
+});
+
+test('sprites 412 to 430 use the supplied IDs without affecting other variants', () => {
+  const context = vm.createContext({});
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  const ids = [
+    '1581348076096848004', '1581348073647509544', '1581348071323996230',
+    '1581348068735852584', '1581348066366328982', '1581348064059326565',
+    '1581348061702258829', '1581348058816585789', '1581348056891134112',
+    '1581348054320152667', '1581348051732144128', '1581348049601695925',
+    '1581348046833193160', '1581348036221739018', '1581348033629786353',
+    '1581348031029059614', '1581348028823117824', '1581348024905498654',
+    '1581348013111246989',
+  ];
+  const forms = require('../data/pokemon-catalog.json').filter((pokemon) =>
+    pokemon.is_default && pokemon.species_id >= 412 && pokemon.species_id <= 430
+  );
+  assert.equal(forms.length, ids.length);
+  for (const pokemon of forms) {
+    const expected = `<:${pokemon.species_id}:${ids[pokemon.species_id - 412]}>`;
+    assert.equal(context.getPokemonSpriteEmoji({ name: pokemon.name }), expected, pokemon.name);
+    assert.equal(context.getPokemonSpriteEmoji({ form_slug: pokemon.slug }), expected, pokemon.name);
+  }
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Wormadam' }), '<:413:1581348073647509544>');
+  assert.notEqual(context.getPokemonSpriteEmoji({ name: 'Wormadam Sandy' }), '<:413:1581348073647509544>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Drifloon', isShiny: true }), '<:1425:1562183820562931813>');
+});
+
+test('new normal sprites cover species 501 to 999 and preserve forms and variants', () => {
+  const context = vm.createContext({});
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  const catalog = require('../data/pokemon-catalog.json').filter((pokemon) =>
+    pokemon.is_default && pokemon.species_id >= 501 && pokemon.species_id <= 999
+  );
+  assert.equal(catalog.length, 499);
+  for (const pokemon of catalog) {
+    const expected = new RegExp(`^<:${pokemon.species_id}:158\\d+>$`);
+    for (const lookup of [
+      { name: pokemon.name },
+      { name: pokemon.species_name },
+      { form_slug: pokemon.slug },
+      { name: pokemon.name, form_slug: pokemon.slug },
+    ]) {
+      assert.match(context.getPokemonSpriteEmoji(lookup), expected, pokemon.name);
+    }
+  }
+  for (const [name, expected] of [
+    ['Oshawott', '<:501:1581366885671239801>'],
+    ['Basculin', '<:550:1581367010372362272>'],
+    ['Keldeo Ordinary', '<:647:1581368339765264579>'],
+    ['Flabebe', '<:669:1581368402251878496>'],
+    ['Type: Null', '<:772:1581368690316681316>'],
+    ["Sirfetch'd", '<:865:1581368973616746596>'],
+    ['Mr. Rime', '<:866:1581368976041316372>'],
+    ['Tatsugiri', '<:978:1581369313204375633>'],
+    ['Dudunsparce', '<:982:1581369323656577134>'],
+    ['Gimmighoul', '<:999:1581369376458801312>'],
+  ]) {
+    assert.equal(context.getPokemonSpriteEmoji({ name }), expected, name);
+  }
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Keldeo Resolute' }), '<:7600:1568037585685577728>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Keldeo Ordinary', isShiny: true }), '<:1647:1562188366391541903>');
+  assert.equal(context.getPokemonSpriteEmoji({ form_slug: 'pumpkaboo-average', isGolden: true }), '<:9710:1566263123948609618>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Litten', isGolden: true }), '<:9725:1569731124777717823>');
+  context.refreshPokemonSpriteEmojis([
+    { slug: 'oshawott', name: 'Oshawott', variant: 'normal', emoji: '<:custom:123456789012345678>' },
+  ]);
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Oshawott' }), '<:custom:123456789012345678>');
 });
 
 test('supplied sprite emojis appear in Dex entries without replacing other variants or forms', () => {
@@ -207,34 +348,34 @@ test('supplied sprite emojis appear in Dex entries without replacing other varia
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
   const sprites = [
-    ['Ivysaur', 2, '<:002:1576986294498893987>'],
-    ['Venusaur', 3, '<:003:1576986292431097857>'],
-    ['Charmeleon', 5, '<:005:1576986289826173069>'],
-    ['Charizard', 6, '<:006:1576986288135872544>'],
-    ['Wartortle', 8, '<:008:1576992214184362044>'],
-    ['Blastoise', 9, '<:009:1576992211927564298>'],
-    ['Caterpie', 10, '<:010:1576992209402863668>'],
-    ['Metapod', 11, '<:011:1576992206886011070>'],
-    ['Butterfree', 12, '<:012:1576992204830933103>'],
-    ['Weedle', 13, '<:013:1576992202305966091>'],
-    ['Kakuna', 14, '<:014:1576992199470481569>'],
-    ['Beedrill', 15, '<:015:1576992197121671401>'],
-    ['Pidgey', 16, '<:016:1576992194529595646>'],
-    ['Pidgeotto', 17, '<:017:1576992192332042491>'],
-    ['Pidgeot', 18, '<:018:1576992190276706314>'],
-    ['Rattata', 19, '<:019:1576992188242591764>'],
-    ['Raticate', 20, '<:020:1576992185386008686>'],
-    ['Gastly', 92, '<:092:1576986276702191616>'],
-    ['Haunter', 93, '<:093:1576986274580144229>'],
-    ['Gengar', 94, '<:094:1576986271895527575>'],
-    ['Dragonair', 148, '<:148:1576986266824876133>'],
-    ['Girafarig', 203, '<:203:1576986269139996724>'],
-    ['Feebas', 349, '<:349:1576986278786896003>'],
-    ['Carbink', 703, '<:703:1576986264459280384>'],
-    ['Toxel', 848, '<:848:1576986262643015710>'],
-    ['Charcadet', 935, '<:935:1576986286030327828>'],
-    ['Armarouge', 936, '<:936:1576986283530522774>'],
-    ['Ceruledge', 937, '<:937:1576986281009746030>'],
+    ['Ivysaur', 2, '<:002:1581334390540083421>'],
+    ['Venusaur', 3, '<:003:1581334381174464532>'],
+    ['Charmeleon', 5, '<:005:1581334376896012438>'],
+    ['Charizard', 6, '<:006:1581334374853509320>'],
+    ['Wartortle', 8, '<:008:1581334368968908930>'],
+    ['Blastoise', 9, '<:009:1581334365387100301>'],
+    ['Caterpie', 10, '<:010:1581334363604254760>'],
+    ['Metapod', 11, '<:011:1581334361524011111>'],
+    ['Butterfree', 12, '<:012:1581334358953033728>'],
+    ['Weedle', 13, '<:013:1581334356918665277>'],
+    ['Kakuna', 14, '<:014:1581334355136090153>'],
+    ['Beedrill', 15, '<:015:1581334352732753920>'],
+    ['Pidgey', 16, '<:016:1581334350346059786>'],
+    ['Pidgeotto', 17, '<:017:1581334348563480708>'],
+    ['Pidgeot', 18, '<:018:1581334346718117978>'],
+    ['Rattata', 19, '<:019:1581334344130232340>'],
+    ['Raticate', 20, '<:020:1581334341982752798>'],
+    ['Gastly', 92, '<:092:1581334175221420073>'],
+    ['Haunter', 93, '<:093:1581334173342507079>'],
+    ['Gengar', 94, '<:094:1581334170494312560>'],
+    ['Dragonair', 148, '<:148:1581334036595482795>'],
+    ['Girafarig', 203, '<:203:1581344125901611179>'],
+    ['Feebas', 349, '<:349:1581348250882150561>'],
+    ['Carbink', 703, '<:703:1581368488927174666>'],
+    ['Toxel', 848, '<:848:1581368911356493966>'],
+    ['Charcadet', 935, '<:935:1581369202000793620>'],
+    ['Armarouge', 936, '<:936:1581369204597063873>'],
+    ['Ceruledge', 937, '<:937:1581369206841151498>'],
   ];
   for (const [name, dex_number, emoji] of sprites) {
     assert.equal(context.getPokemonSpriteEmoji({ name }), emoji, name);
@@ -253,8 +394,8 @@ test('supplied sprite emojis appear in Dex entries without replacing other varia
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Beedrill Mega' }), '');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Rattata Alola' }), '');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Raticate Alola' }), '');
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'Butterfree Gmax' }), '<:7166:1573093935851507742>');
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'Gengar Gmax' }), '<:7151:1562192194914361455>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Butterfree Gmax' }), '<:7166:1581359678917709824>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Gengar Gmax' }), '<:7151:1581359287806992525>');
 });
 
 test('Pokédex entries display rarity before the correct variant sprite', () => {
@@ -274,10 +415,10 @@ test('Pokédex entries display rarity before the correct variant sprite', () => 
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
   for (const [name, shiny, number, expected] of [
-    ['Hatterene Gmax', true, 7239, '[shiny gmax] <:7239:1566263070613839973>'],
-    ['Lapras Gmax', true, 7176, '[shiny gmax] <:7176:1566263068650897459>'],
-    ['Charizard Gmax', true, 7146, '[shiny gmax] <:7146:1566263067334021150>'],
-    ['Gengar Gmax', false, 7151, '[gmax] <:7151:1562192194914361455>'],
+    ['Hatterene Gmax', true, 7239, '[shiny gmax] <:7239:1581359807255027854>'],
+    ['Lapras Gmax', true, 7176, '[shiny gmax] <:7176:1581359694314741780>'],
+    ['Charizard Gmax', true, 7146, '[shiny gmax] <:7146:1581359281809268776>'],
+    ['Gengar Gmax', false, 7151, '[gmax] <:7151:1581359287806992525>'],
   ]) {
     assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Common', is_shiny: shiny, dex_number: number }), expected);
   }
@@ -300,7 +441,7 @@ test('Pokédex entries display rarity before the correct variant sprite', () => 
     return description;
   }`, context);
   assert.equal(context.renderEntries(),
-    '`7239` <:empty:1560342156630167764> [shiny gmax] <:7239:1566263070613839973> **Shiny Hatterene Gmax**');
+    '`7239` <:empty:1560342156630167764> [shiny gmax] <:7239:1581359807255027854> **Shiny Hatterene Gmax**');
 });
 
 test('Primal Groudon migration fixes the old PC override without replacing custom overrides', () => {

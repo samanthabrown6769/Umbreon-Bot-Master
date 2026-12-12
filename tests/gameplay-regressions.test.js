@@ -2524,7 +2524,49 @@ test('Pokédex card displays the selected variant Dex number', () => {
   const dexCard = extract(indexSource, 'const dexCard = (pokemon) => {', '\n      const formRows =');
   assert.match(dexCard, /const dexNumber = goldenEntry[\s\S]*?shinyEntry \? shinyDexNumber : regularDexNumber;/);
   assert.match(dexCard, /\{ name: 'Dex Number', value: `#\$\{dexNumber\}`/);
-  assert.match(dexCard, /Sp\. Atk \$\{pokemon\.base_spa\} • Sp\. Def \$\{pokemon\.base_spdef\}/);
+});
+
+test('Pokédex card lays out variant-adjusted base stats in three columns', () => {
+  const pokemon = {
+    id: 1, species_id: 1, name: 'Bulbasaur', slug: 'bulbasaur', is_default: 1,
+    rarity: 'Common', types: '["grass"]', evolution_stage: 0,
+    base_atk: 75, base_def: 130, base_hp: 75,
+    base_spa: 75, base_spdef: 130, base_spd: 95,
+  };
+  const ctx = vm.createContext({
+    EmbedBuilder, pokemon, goldenEntry: false, shinyEntry: false, userId: 'user',
+    relatedForms: [pokemon],
+    dexNumbersByFormId: new Map([[1, { dexNumber: 1, shinyDexNumber: 1001 }]]),
+    dexIndexOffset: 1000,
+    dexReleases: { goldenFormIds: new Set(), goldenSpeciesIds: new Set([1]) },
+    db: { prepare: () => ({ get: () => ({ count: 0 }) }) },
+    getGoldenDexNumber: () => 9001,
+    getGoldenSpriteUrl: () => 'https://example.com/golden.png',
+    getPokemonShowdownSprite: () => 'https://example.com/sprite.png',
+    isPokemonVariantRemoved: () => false,
+    getRarityColor: () => 0x123456,
+    getPokedexEntryEmojis: () => '',
+    getDisplayRarity: (rarity) => rarity,
+    formatTypes: () => 'Grass',
+    EMOJIS: { shiny: 'shiny', golden: 'golden' },
+    RARITY_COLORS: { golden: 0xffd700 }, PREFIX: '.',
+  });
+  vm.runInContext(extract(indexSource, 'function getVariantAdjustedBaseStats(', '\nconst EVENT_EMBED_COLOR'), ctx);
+  vm.runInContext(`${extract(indexSource, 'const dexCard = (pokemon) => {', '\n      const formRows =')}
+    globalThis.renderDexCard = dexCard;`, ctx);
+  for (const [golden, first, second, total] of [
+    [false, '⚔️ 75 🛡️ 130 💖 75', '💥 75 🔰 130 ⚡ 95', '580'],
+    [true, '⚔️ 95 🛡️ 150 💖 95', '💥 95 🔰 150 ⚡ 115', '700'],
+  ]) {
+    ctx.goldenEntry = golden;
+    const fields = JSON.parse(JSON.stringify(ctx.renderDexCard(pokemon).toJSON().fields));
+    assert.deepEqual(fields.slice(-4), [
+      { name: '\u200b', value: '\u200b', inline: true },
+      { name: 'Atk Def HP', value: first, inline: true },
+      { name: 'SpA SpD SPE', value: second, inline: true },
+      { name: 'Base Stat Total', value: total, inline: true },
+    ]);
+  }
 });
 
 test('sent and claimed gifts display each Pokémon rarity and variant emblem', async () => {
@@ -5964,11 +6006,11 @@ test('Grimer, Muk, and Walking Wake use their supplied sprite emojis', () => {
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Muk', isShiny: true }), '<:1089:1569451543160430724>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake' }), '<:7973:1568037632376569968>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Walking Wake', isShiny: true }), '<:7974:1568037630292140142>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Ditto' }), '<:132:1579561074402001058>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Ditto' }), '<:132:1581334082334363709>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Ditto', isGolden: true }), '<:9132:1579561071868518512>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Skitty' }), '<:300:1579561065660944406>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Skitty' }), '<:300:1581348384227336292>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Skitty', isGolden: true }), '<:9300:1579561063148687461>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gimmighoul' }), '<:999:1579561069934944278>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gimmighoul' }), '<:999:1581369376458801312>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gimmighoul', isGolden: true }), '<:9999:1579561068114747465>');
 });
 
@@ -6053,7 +6095,7 @@ test('requested item, currency, ball, rarity and mega stone emojis are used', ()
   );
   assert.equal(
     spriteContext.getPokemonSpriteEmoji({ name: 'Eternatus Eternamax' }),
-    '<:7244:1562183889303240814>'
+    '<:7244:1581359814397792366>'
   );
 
   const stoneContext = vm.createContext({});

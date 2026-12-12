@@ -448,8 +448,8 @@ test('requested event, Turquoise and Topaz sprite emojis resolve', () => {
     assert.match(ctx.getPokemonSpriteEmoji({ name, isShiny }), new RegExp(`:${id}>$`), name);
   }
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gastly', isShiny: true }), '<:1092:1573347794121523250>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Alcremie Gmax' }), '<:7193:1573093888132907209>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Alcremie Gmax', isShiny: true }), '<:7194:1573093885624848394>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Alcremie Gmax' }), '<:7193:1581359720390725722>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Alcremie Gmax', isShiny: true }), '<:7194:1581359723608014919>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mega Latios' }), '<:7142:1573352703264956536>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Goomy', isGolden: true }), '<:9704:1566263107989282927>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Deerling Winter' }), '<:6329:1575024179567140874>');
@@ -623,21 +623,21 @@ test('requested chamber Pokémon emojis distinguish base, Mega, shiny and Gmax f
     ['Charizard', true, '1573352654250184814'], ['Charmeleon', true, '1573352656779346010'],
     ['Charmander', true, '1573352658972966923'], ['Mega Houndoom', true, '1573352661816840333'],
     ['Houndoom', true, '1573352674177458216'], ['Houndour', true, '1573352676811477042'],
-    ['Mega Houndoom', false, '1573352679285981274'], ['Houndoom', false, '1573352681542656061'],
-    ['Houndour', false, '1573352683509653626'], ['Mega Abomasnow', true, '1573352685300613131'],
+    ['Mega Houndoom', false, '1573352679285981274'], ['Houndoom', false, '1581345064133857523'],
+    ['Houndour', false, '1581345066599850055'], ['Mega Abomasnow', true, '1573352685300613131'],
     ['Mega Abomasnow', false, '1573352687708405942'], ['Abomasnow', true, '1573352689738453122'],
-    ['Abomasnow', false, '1573352692015697930'], ['Snover', true, '1573352694549315684'],
-    ['Snover', false, '1573352698277924984'], ['Mega Latios', true, '1573352701239107654'],
+    ['Abomasnow', false, '1581347921356398633'], ['Snover', true, '1573352694549315684'],
+    ['Snover', false, '1581347925836177478'], ['Mega Latios', true, '1573352701239107654'],
     ['Mega Latios', false, '1573352703264956536'], ['Latios', true, '1573352705169035425'],
-    ['Charmander', false, '1569731185532215349'], ['Latios', false, '1567608114994348102'],
-    ['Charizard Gmax', true, '1566263067334021150'],
-    ['Gardevoir', false, '1580984306174656532'], ['Gardevoir', true, '1580984301003079814'],
+    ['Charmander', false, '1581334379228307496'], ['Latios', false, '1581348168715477073'],
+    ['Charizard Gmax', true, '1581359281809268776'],
+    ['Gardevoir', false, '1581348426824556688'], ['Gardevoir', true, '1580984301003079814'],
     ['Mega Gardevoir', false, '1580984299216175156'], ['Mega Gardevoir', true, '1580984303502884885'],
-    ['Garchomp', false, '1580984297328746659'], ['Garchomp', true, '1580984292648157184'],
+    ['Garchomp', false, '1581347961516990584'], ['Garchomp', true, '1580984292648157184'],
     ['Mega Garchomp', false, '1580984295344971896'], ['Mega Garchomp', true, '1580984290618114048'],
-    ['Blaziken', false, '1580984288793600082'], ['Blaziken', true, '1580984286608101548'],
+    ['Blaziken', false, '1581344985847042129'], ['Blaziken', true, '1580984286608101548'],
     ['Mega Blaziken', false, '1580984281268748480'], ['Mega Blaziken', true, '1580984283613499462'],
-    ['Manectric', false, '1580984277489942660'], ['Manectric', true, '1580984275572887572'],
+    ['Manectric', false, '1581348346017357835'], ['Manectric', true, '1580984275572887572'],
     ['Mega Manectric', false, '1580984279263875135'], ['Mega Manectric', true, '1580984273270210580'],
   ];
   for (const [name, isShiny, id] of variants) {

@@ -656,15 +656,15 @@ test('provided Pokémon emojis map to the correct normal and Golden variants', (
   const context = vm.createContext({});
   vm.runInContext(extract('const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   const normal = {
-    bulbasaur: '1569731188774404146', charmander: '1569731185532215349', squirtle: '1569731183041052754',
-    chikorita: '1569731181480513647', cyndaquil: '1569731179911839846', totodile: '1569731177303113768',
-    treecko: '1569731174816022688', torchic: '1569731171347075092', mudkip: '1569731168088232066',
-    turtwig: '1569731166573957222', chimchar: '1569731164971995176', piplup: '1569731162727776287',
-    snivy: '1569731160832082025', tepig: '1569731158680543344', oshawott: '1569731157006753902',
-    chespin: '1569731154871844944', fennekin: '1569731151688368268', froakie: '1569731145548046506',
-    rowlet: '1569731143824052364', litten: '1569731141785755809', popplio: '1569731140267548782',
-    grookey: '1569731138501611591', scorbunny: '1569731136739876874', sobble: '1569731134701707364',
-    sprigatito: '1569731132793163787', fuecoco: '1569731131551649813', quaxly: '1569731130016407653',
+    bulbasaur: '1581334372668416210', charmander: '1581334379228307496', squirtle: '1581334370726318282',
+    chikorita: '1581334028580298862', cyndaquil: '1581334022108352613', totodile: '1581334016227807503',
+    treecko: '1581344998014582844', torchic: '1581344990720819320', mudkip: '1581344983464808589',
+    turtwig: '1581348153704321155', chimchar: '1581348147140104243', piplup: '1581348139447881820',
+    snivy: '1581348997048700958', tepig: '1581348990417371146', oshawott: '1581366885671239801',
+    chespin: '1581368348351135895', fennekin: '1581368356706066493', froakie: '1581368366969659595',
+    rowlet: '1581368553607532585', litten: '1581368560771661977', popplio: '1581368567641931876',
+    grookey: '1581368808612823070', scorbunny: '1581368815143362560', sobble: '1581368821300854915',
+    sprigatito: '1581369120442814475', fuecoco: '1581369127359086672', quaxly: '1581369135835783189',
   };
   const golden = {
     treecko: '1569731127269392447', litten: '1569731124777717823', piplup: '1569731123251122196',
@@ -688,7 +688,7 @@ test('provided Pokémon emojis map to the correct normal and Golden variants', (
   }
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Espeon', isGolden: true }), '<:9196:1562183880696529027>');
   assert.match(context.getPokemonSpriteEmoji({ name: 'Sprigatito', isShiny: true }), /1567588638194409512/);
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'Smeargle' }), '<:235:1573101965418958899>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Smeargle' }), '<:235:1581345049189417030>');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Smeargle', isShiny: true }), '');
 });
 
@@ -696,11 +696,11 @@ test('updated Legendary and Mythical sprite names retain their variants and form
   const context = vm.createContext({});
   vm.runInContext(extract('const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   const normal = {
-    'tornadus therian': '<:7516:1568037745060872273>', zamazenta: '<:889:1568037685631910068>',
-    eternatus: '<:890:1568037674517012510>', urshifu: '<:892:1568037671908147342>',
-    zarude: '<:893:1568037670318243850>', regieleki: '<:894:1568037668690857984>',
-    regidrago: '<:895:1568037666442973255>', glastrier: '<:896:1568037664203079740>',
-    spectrier: '<:897:1568037661921255625>', enamorus: '<:905:1568037659518050335>',
+    'tornadus therian': '<:7516:1568037745060872273>', zamazenta: '<:889:1581369058975285289>',
+    eternatus: '<:890:1581369061500002314>', urshifu: '<:892:1581369066365395117>',
+    zarude: '<:893:1581369069205201170>', regieleki: '<:894:1581369072011059230>',
+    regidrago: '<:895:1581369074385031200>', glastrier: '<:896:1581369077241225409>',
+    spectrier: '<:897:1581369079569064049>', enamorus: '<:905:1581369117804466176>',
     'deoxys attack': '<:7501:1568037657450389664>', 'deoxys defense': '<:7504:1568037655482990775>',
     'kyurem black': '<:7510:1568037654002540575>',
   };
@@ -714,57 +714,57 @@ test('supplied Dex sprites resolve for default and primal forms without mixing v
   const context = vm.createContext({});
   vm.runInContext(extract('const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   for (const name of ['Keldeo', 'Keldeo Ordinary', 'keldeo-ordinary']) {
-    assert.equal(context.getPokemonSpriteEmoji({ name }), '<:647:1562188368207421610>');
+    assert.equal(context.getPokemonSpriteEmoji({ name }), '<:647:1581368339765264579>');
     assert.equal(context.getPokemonSpriteEmoji({ name, isShiny: true }), '<:1647:1562188366391541903>');
   }
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'Genesect' }), '<:649:1562188364688396308>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Genesect' }), '<:649:1581368344576270556>');
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Genesect', isShiny: true }), '<:1649:1562188362717200465>');
   for (const name of ['Primal Groudon', 'Groudon Primal', 'groudon-primal']) {
     assert.match(context.getPokemonSpriteEmoji({ name }), /:1568037603389739098>$/);
     assert.equal(context.getPokemonSpriteEmoji({ name, isShiny: true }), '<:7574:1562183791110393917>');
   }
-  assert.notEqual(context.getPokemonSpriteEmoji({ name: 'Keldeo Resolute' }), '<:647:1562188368207421610>');
+  assert.notEqual(context.getPokemonSpriteEmoji({ name: 'Keldeo Resolute' }), '<:647:1581368339765264579>');
 });
 
 test('Gigantamax sprite emojis resolve for each form and variant without affecting base forms', () => {
   const context = vm.createContext({});
   vm.runInContext(extract('const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   const forms = [
-    ['charizard', '1573093971868254358', '1566263067334021150'],
-    ['cinderace', '1573093966478573680', '1573093963936833578'],
-    ['gengar', '1562192194914361455', '1573093958874304653'],
-    ['eevee', '1573093956365852772', '1573093954239463444'],
-    ['machamp', '1573093951978610728', '1573093949101572196'],
-    ['blastoise', '1573093946035273769', '1573093943560634369'],
-    ['venusaur', '1573093940557512784', '1573093938154438767'],
-    ['butterfree', '1573093935851507742', '1573093933624590406'],
-    ['pikachu', '1573093930818473984', '1573093928176062645'],
-    ['meowth', '1573093925701296278', '1573093923180777574'],
-    ['lapras', '1573093918277501008', '1566263068650897459'],
-    ['snorlax', '1573093911952621669', '1573093908668485642'],
-    ['kingler', '1573093905354858646', '1573093902951645264'],
-    ['corviknight', '1573093900707438592', '1573093898698494072'],
-    ['melmetal', '1573093896718651494', '1573093894353322004'],
-    ['garbodor', '1573093892121825311', '1573093890268078110'],
-    ['alcremie', '1573093888132907209', '1573093885624848394'],
-    ['toxtricity', '1573093882860802188', '1573093880545681448'],
-    ['toxtricity amped', '1573093882860802188', '1573093880545681448'],
-    ['toxtricity low key', '1573093882860802188', '1573093880545681448'],
-    ['coalossal', '1573093876778930188', '1573093874803417219'],
-    ['grimmsnarl', '1573093872182104154', '1573093869640220852'],
-    ['rillaboom', '1573093866976972800', '1573093864800260168'],
-    ['sandaconda', '1573093863063822547', '1573093860513423492'],
-    ['centiskorch', '1573093857502167081', '1573093854901440553'],
-    ['duraludon', '1573093852833779813', '1573093850195566702'],
-    ['inteleon', '1573093847620132904', '1573093845271580792'],
-    ['orbeetle', '1573093843224629461', '1573093841035333703'],
-    ['drednaw', '1573093838879199322', '1573093837084303481'],
-    ['copperajah', '1573093834898939984', '1573093832621301793'],
-    ['flapple', '1573093830683533477', '1573093828364341298'],
-    ['urshifu single strike', '1573093825923121342', '1573093823238897725'],
-    ['urshifu rapid strike', '1573093820772515920', '1573093818709053511'],
-    ['hatterene', '1573093816473485493', '1566263070613839973'],
-    ['appletun', '1573093810181771375', '1573093807686160394'],
+    ['charizard', '1581359185440940134', '1581359281809268776'],
+    ['cinderace', '1581359283545841764', '1581359285672345770'],
+    ['gengar', '1581359287806992525', '1581359290487406823'],
+    ['eevee', '1581359292982755560', '1581359295562383501'],
+    ['machamp', '1581359297529651283', '1581359299370946590'],
+    ['blastoise', '1581359301375828038', '1581359304320094408'],
+    ['venusaur', '1581359673150275624', '1581359676321439915'],
+    ['butterfree', '1581359678917709824', '1581359680821665832'],
+    ['pikachu', '1581359683040575649', '1581359685376942090'],
+    ['meowth', '1581359687448662167', '1581359689990410400'],
+    ['lapras', '1581359692016390154', '1581359694314741780'],
+    ['snorlax', '1581359696277803078', '1581359698219770091'],
+    ['kingler', '1581359700111392808', '1581359702103556247'],
+    ['corviknight', '1581359705132105758', '1581359707518406736'],
+    ['melmetal', '1581359709548585020', '1581359713298423948'],
+    ['garbodor', '1581359716183973919', '1581359718373392404'],
+    ['alcremie', '1581359720390725722', '1581359723608014919'],
+    ['toxtricity', '1581359726053036163', '1581359728414695445'],
+    ['toxtricity amped', '1581359726053036163', '1581359728414695445'],
+    ['toxtricity low key', '1581359726053036163', '1581359728414695445'],
+    ['coalossal', '1581359730109190325', '1581359732789219428'],
+    ['grimmsnarl', '1581359735406465166', '1581359737457348649'],
+    ['rillaboom', '1581359740024397834', '1581359742729724085'],
+    ['sandaconda', '1581359745481318450', '1573093860513423492'],
+    ['centiskorch', '1581359750082334840', '1581359759871705290'],
+    ['duraludon', '1581359761721532566', '1581359764217004032'],
+    ['inteleon', '1581359767065207044', '1581359769489244210'],
+    ['orbeetle', '1581359771443925032', '1581359773671096451'],
+    ['drednaw', '1581359775789355288', '1581359779463438486'],
+    ['copperajah', '1581359784773558282', '1581359787822547054'],
+    ['flapple', '1581359790184079470', '1581359792155402280'],
+    ['urshifu single strike', '1581359794688761876', '1581359798237266060'],
+    ['urshifu rapid strike', '1581359800489611284', '1581359802435633446'],
+    ['hatterene', '1581359804629127239', '1581359807255027854'],
+    ['appletun', '1581359809788383424', '1581359812250435624'],
   ];
   for (const [name, normal, shiny] of forms) {
     for (const display of [`${name} gmax`, `gmax ${name}`]) {
@@ -794,8 +794,24 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
     if (names[0]) assert.equal(context.getPokemonSpriteEmoji({ name: `${name} gmax` }), `<:${names[0]}:${normal}>`);
     if (names[1]) assert.equal(context.getPokemonSpriteEmoji({ name: `${name} gmax`, is_shiny: 1 }), `<:${names[1]}:${shiny}>`);
   }
-  assert.doesNotMatch(context.getPokemonSpriteEmoji({ name: 'Eevee' }), /1573093956365852772/);
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'shiny rillaboom gmax' }), '<:7206:1573093864800260168>');
+  assert.doesNotMatch(context.getPokemonSpriteEmoji({ name: 'Eevee' }), /1581359292982755560/);
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'shiny rillaboom gmax' }), '<:7206:1581359742729724085>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Eternatus Eternamax' }), '<:7244:1581359814397792366>');
+  assert.equal(context.getPokemonSpriteEmoji({ form_slug: 'eternatus-eternamax', isShiny: true }), '<:7245:1581359816750665729>');
+});
+
+test('numeric sprite lookup prefers the requested available emoji ID over older matching names', () => {
+  const oldEmoji = { name: '7145', available: true, toString: () => '<:7145:1573093971868254358>' };
+  const newEmoji = { name: '7145', available: true, toString: () => '<:7145:1581359185440940134>' };
+  const cache = {
+    get: (id) => id === '1581359185440940134' ? newEmoji : undefined,
+    find: (predicate) => [oldEmoji, newEmoji].find(predicate),
+  };
+  const context = vm.createContext({ client: { emojis: { cache } } });
+  vm.runInContext(extract('const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard Gmax' }), newEmoji.toString());
+  newEmoji.available = false;
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard Gmax' }), oldEmoji.toString());
 });
 
 test('Patreon tiers provide the requested Explore limits and Golden bonus', () => {

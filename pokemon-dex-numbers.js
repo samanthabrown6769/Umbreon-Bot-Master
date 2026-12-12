@@ -150,6 +150,7 @@ const LATE_SPECIES_DEX_NUMBERS = [
   ['pecharunt', 8312],
 ];
 const GOLDEN_BASE_DEX_NUMBER_OVERRIDES = new Map([
+  ['gholdengo', 7942],
   ['poltchageist', 8154],
   ['sinistcha', 8157],
   ['okidogi', 8160],
