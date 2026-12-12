@@ -15,6 +15,8 @@ test('requested late species Dex numbers resolve uniquely without renumbering ot
   const { getPokemonDexNumbers, getGoldenDexNumber } = require('../pokemon-dex-numbers');
   const numbers = getPokemonDexNumbers(catalog);
   for (const [slug, oldNumber, dexNumber, shinyNumber] of [
+    ['archaludon', 8300, 8170, 8171],
+    ['hydrapple', 8302, 8173, 8303],
     ['raging-bolt', 8304, 8179, 8305],
     ['iron-boulder', 8306, 8182, 8307],
     ['iron-crown', 8308, 8185, 8309],

@@ -141,8 +141,8 @@ const SCREENSHOT_GMAX_DEX_NUMBERS = [
   ['eternatus-eternamax', 7244],
 ];
 const LATE_SPECIES_DEX_NUMBERS = [
-  ['archaludon', 8300],
-  ['hydrapple', 8302],
+  ['archaludon', 8170],
+  ['hydrapple', 8173, 8303],
   ['raging-bolt', 8179, 8305],
   ['iron-boulder', 8182, 8307],
   ['iron-crown', 8185, 8309],
