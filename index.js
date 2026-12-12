@@ -1229,7 +1229,7 @@ const NPC_SPECIAL_BATTLES = [
     npcId: 171,
     coinRewardRange: [40000, 80000],
     special: true,
-    iconEmoji: '<:corbeau:1579007284099551272>',
+    iconEmoji: '<:corbeau:1581304418832359474>',
     team: [
       { form_id: 24, level: 100 },
       { form_id: 130, level: 100 },
@@ -1244,7 +1244,7 @@ const NPC_SPECIAL_BATTLES = [
     npcId: 173,
     coinRewardRange: [40000, 80000],
     special: true,
-    iconEmoji: '<:serena:1579003900437074051>',
+    iconEmoji: '<:serena:1581304497064386560>',
     team: [
       { form_id: 655, level: 100 },
       { form_id: 674, level: 100 },
@@ -1258,7 +1258,7 @@ const NPC_SPECIAL_BATTLES = [
     npcId: 172,
     coinRewardRange: [40000, 80000],
     special: true,
-    iconEmoji: '<:lillie:1579004345863905390>',
+    iconEmoji: '<:lillie:1581304446929870898>',
     team: [
       { form_id: 789, level: 100 },
       { form_id: 10103, level: 100 },
@@ -1297,43 +1297,43 @@ const EXP_TRAINING_NPCS = [{
   ],
 }].map((npc) => ({ ...npc, special: true, reward: 0 }));
 const NPC_TRAINER_ICON_EMOJIS = {
-  volo: '<:volo:1561053228131688488>',
+  volo: '<:volo:1581300253905264710>',
   brock: '<:brock:1561053190198132816>',
   misty: '<:misty:1561091268233265232>',
   erika: '<:erika:1561128013142163637>',
-  penny: '<:penny:1561053211102683146>',
-  giacomo: '<:giacomo:1561091482046177330>',
-  mela: '<:mela:1561091314802495539>',
-  atticus: '<:atticus:1561091500010373221>',
-  ortega: '<:ortega:1561091237769908375>',
-  eri: '<:eri:1561091421488816160>',
-  stargruntfemale: '<:stargruntfemale:1561091678759030784>',
-  stargruntmale: '<:stargruntmale:1561091294795800596>',
-  staradmingiacomo: '<:giacomo:1561091482046177330>',
-  staradminmela: '<:mela:1561091314802495539>',
-  staradminatticus: '<:atticus:1561091500010373221>',
-  staradminortega: '<:ortega:1561091237769908375>',
-  staradmineri: '<:eri:1561091421488816160>',
-  plasmaadminn: '<:plasmaadminN:1561371409140162561>',
-  plasmagruntmale: '<:plasmagruntmale:1561371323546996816>',
-  plasmagruntfemale: '<:plasmagruntfemale:1561371357038641212>',
-  plasmaadminshadow: '<:plasmaadminshadow:1561371380937789460>',
-  plasmaleaderghetsis: '<:plasmaleaderghetsis:1561371442153525370>',
-  rocketgruntmale: '<:rocketgruntmale:1561371468162408648>',
-  rocketgruntfemale: '<:rocketgruntfemale:1561371492577574912>',
-  rocketadminariana: '<:rocketadminariana:1561371515050528858>',
-  rocketadminarcher: '<:rocketadminarcher:1561371545971204117>',
-  rocketadminproton: '<:rocketadminproton:1561371568951525488>',
-  rocketadminpretel: '<:rocketadminpretel:1561371591466549450>',
-  rocketleadergiovanni: '<:rocketleadergiovanni:1561371612446457906>',
-  galacticgruntfemale: '<:galaticgruntfemale:1561383627022147614>',
-  galacticgruntmale: '<:galaticgruntmale:1561383594751033444>',
-  galacticadminmars: '<:galacticadminmars:1561383650157666325>',
-  galacticadmincharon: '<:galacticadmincharon:1561383676820852890>',
-  galacticadminjupiter: '<:galacticadminjupiter:1561383705342115940>',
-  galacticadminsaturn: '<:galacticadminsaturn:1561383728519848018>',
-  cyrus: '<:galacticleadercyrus:1561383753832595486>',
-  galacticleadercyrus: '<:galacticleadercyrus:1561383753832595486>',
+  penny: '<:penny:1581300231939555338>',
+  giacomo: '<:giacomo:1581304439036190920>',
+  mela: '<:mela:1581304467872157757>',
+  atticus: '<:atticus:1581304414721802360>',
+  ortega: '<:ortega:1581304469596012634>',
+  eri: '<:eri:1581304420824780840>',
+  stargruntfemale: '<:stargruntfemale:1581304498763210803>',
+  stargruntmale: '<:stargruntmale:1581304501048975400>',
+  staradmingiacomo: '<:giacomo:1581304439036190920>',
+  staradminmela: '<:mela:1581304467872157757>',
+  staradminatticus: '<:atticus:1581304414721802360>',
+  staradminortega: '<:ortega:1581304469596012634>',
+  staradmineri: '<:eri:1581304420824780840>',
+  plasmaadminn: '<:plasmaadminN:1581304471412146289>',
+  plasmagruntmale: '<:plasmagruntmale:1581304477858922537>',
+  plasmagruntfemale: '<:plasmagruntfemale:1581304475992457216>',
+  plasmaadminshadow: '<:plasmaadminshadow:1581304473412698224>',
+  plasmaleaderghetsis: '<:plasmaleaderghetsis:1581304480253878302>',
+  rocketgruntmale: '<:rocketgruntmale:1581304493130260510>',
+  rocketgruntfemale: '<:rocketgruntfemale:1581304490730987650>',
+  rocketadminariana: '<:rocketadminariana:1581304484829724833>',
+  rocketadminarcher: '<:rocketadminarcher:1581304482841628742>',
+  rocketadminproton: '<:rocketadminproton:1581304488709456023>',
+  rocketadminpretel: '<:rocketadminpretel:1581304486578622465>',
+  rocketleadergiovanni: '<:rocketleadergiovanni:1581304495365689384>',
+  galacticgruntfemale: '<:galacticgruntfemale:1581304431297826866>',
+  galacticgruntmale: '<:galacticgruntmale:1581304433353162885>',
+  galacticadminmars: '<:galacticadminmars:1581304426495483915>',
+  galacticadmincharon: '<:galacticadmincharon:1581304422787457135>',
+  galacticadminjupiter: '<:galacticadminjupiter:1581304424809365726>',
+  galacticadminsaturn: '<:galacticadminsaturn:1581304428248694854>',
+  cyrus: '<:galacticleadercyrus:1581304435676815502>',
+  galacticleadercyrus: '<:galacticleadercyrus:1581304435676815502>',
   lysandre: '<:flareleaderlysandre:1561406820529213492>',
   flareleaderlysandre: '<:flareleaderlysandre:1561406820529213492>',
   flareadminfemale: '<:flareadminfemale:1561406822546538599>',
@@ -1350,17 +1350,17 @@ const NPC_TRAINER_ICON_EMOJIS = {
   yelladminmarnie: '<:yelladminmarnie:1561406882047066162>',
   yellgruntfemale: '<:yellgruntfemale:1561406883095650344>',
   yellgruntmale: '<:yellgruntmale:1561406884420919507>',
-  magmagruntmale: '<:magmagruntmale:1561376294648807466>',
-  magmagruntfemale: '<:magmagruntfemale:1561376313472847994>',
-  magmaadmincourtney: '<:magmaadmincourtney:1561376339523674232>',
-  magmaadmintabitha: '<:magmaadmintabitha:1561376360260182066>',
-  magmaleadermaxie: '<:magmaleadermaxie:1561376382016290866>',
-  aquagruntmale: '<:aquagruntmale:1561376172359815168>',
-  aquagruntfemale: '<:aquagruntfemale:1561376198305521674>',
-  aquaadminmatt: '<:aquaadminmatt:1561376222003462295>',
-  aquaadminshelly: '<:aquaadminshelly:1561376248322850867>',
-  aqualeaderarchie: '<:aqualeaderarchie:1561376270883889204>',
-  iono: '<:iono:1561066683488280646>',
+  magmagruntmale: '<:magmagruntmale:1581304462788661248>',
+  magmagruntfemale: '<:magmagruntfemale:1581304460825596095>',
+  magmaadmincourtney: '<:magmaadmincourtney:1581304449152983111>',
+  magmaadmintabitha: '<:magmaadmintabitha:1581304452273676308>',
+  magmaleadermaxie: '<:magmaleadermaxie:1581304465024360488>',
+  aquagruntmale: '<:aquagruntmale:1581304410280296509>',
+  aquagruntfemale: '<:aquagruntfemale:1581304408262709268>',
+  aquaadminmatt: '<:aquaadminmatt:1581304403783061604>',
+  aquaadminshelly: '<:aquaadminshelly:1581304405968425121>',
+  aqualeaderarchie: '<:aqualeaderarchie:1581304412381515937>',
+  iono: '<:iono:1581304445008875620>',
   hop: '<:hop:1561066662315167815>',
 };
 const REGIONAL_NPC_TRAINER_ICON_EMOJIS = {
@@ -1509,9 +1509,9 @@ function getRegionalTrainerIconEmoji(challenge, trainerName) {
 }
 
 const FACTION_NPC_ROLE_EMOJIS = {
-  Grunt: '<:grunt:1560312842039726150>',
-  Admin: '<:admin:1560312876596461578>',
-  Leader: '<:leader:1560312904560025680>',
+  Grunt: '<:factiongrunt:1581300202797793442>',
+  Admin: '<:factionadmin:1581300196636364951>',
+  Leader: '<:factionleader:1581300204643295272>',
 };
 const FACTION_NPC_BATTLE_DEFINITIONS = [
   { factionKey: 'rocket', trainer: 'Rocket Grunt Male', role: 'Grunt', pokemon: ['Raticate', 'Golbat', 'Koffing'], strengthMultiplier: 2 },
@@ -1673,8 +1673,8 @@ const NPC_ICON_ALIASES = {
 };
 const NPC_ICON_DROP_CHANCE = 1 / 500;
 const DEFAULT_TRAINER_ICONS = {
-  brendan: { value: -1, name: 'Brendan', emoji: '<:trainerbrendan:1560314274973352016>' },
-  may: { value: -2, name: 'May', emoji: '<:trainermay:1560314251565076630>' },
+  brendan: { value: -1, name: 'Brendan', emoji: '<:trainerbrendan:1581300247957864519>' },
+  may: { value: -2, name: 'May', emoji: '<:trainermay:1581300250503811192>' },
 };
 
 function getTrainerIconEmoji(userId) {
@@ -1694,12 +1694,12 @@ function getTrainerIconUrl(userId) {
 }
 
 const FACTION_RANK_ICONS = {
-  Recruit: '<:recruit:1560312824729698395>',
-  Grunt: '<:grunt:1560312842039726150>',
-  Captain: '<:captain:1560312861388050525>',
-  Admin: '<:admin:1560312876596461578>',
-  Commander: '<:commander:1560312890861420656>',
-  Leader: '<:leader:1560312904560025680>',
+  Recruit: '<:factionrecruit:1581300206421680289>',
+  Grunt: '<:factiongrunt:1581300202797793442>',
+  Captain: '<:factioncaptain:1581300197986926704>',
+  Admin: '<:factionadmin:1581300196636364951>',
+  Commander: '<:factioncommander:1581300200436277338>',
+  Leader: '<:factionleader:1581300204643295272>',
 };
 
 
@@ -2357,29 +2357,39 @@ const EMOJIS = {
   ultraball: '<:ultraball:1558834597771608125>',
   masterball: '<:masterball:1558834595741307062>',
   premierball: '<:premierball:1558834593757405294>',
-  diveball: '<:diveball:1560438056346198077>',
+  diveball: '<:diveball:1581300190432985228>',
   pokecoin: '<:pokecoin:1558834592067227688>',
-  amuletcoin: '<:amuletcoin:1560318517792870400>',
+  amuletcoin: '<:amuletcoin:1581300181578813592>',
+  trainerbrendan: '<:trainerbrendan:1581300247957864519>',
+  trainermay: '<:trainermay:1581300250503811192>',
+  uncaught: '<:uncaught:1581300252214829056>',
+  worldboss2: '<:worldboss2:1581300255851548792>',
   // Replaced at startup with the server's :incense: emoji when the bot can see it.
-  incense: '🌿',
-  pokeradar: '📡',
-  bosscoin: '<:bosscoin:1560720374575141046>',
-  patreonToken: '<:patreontoken:1560376902374522980>',
-  abilityCapsule: '<:abilitycapsule:1561042642790391848>',
-  cooldownMachine: '<:cooldownmachine:1561042605129863238>',
-  abilityPatch: '<:abilitypatch:1561042622997467386>',
-  dxpticket: '<:dxpticket:1560320022029541446>',
+  incense: '<:incense:1581300212797018123>',
+  pokeradar: '<:pokeradar:1581300238109642864>',
+  bosscoin: '<:bosscoin:1581300183893803118>',
+  patreonToken: '<:patreontoken:1581300228869333003>',
+  abilityCapsule: '<:abilitycapsule:1581304399576305757>',
+  cooldownMachine: '<:cooldownmachine:1581304417020289185>',
+  abilityPatch: '<:abilitypatch:1581304401585504358>',
+  dxpticket: '<:dxpticket:1581300192563437588>',
   eventvoucher: '<:eventvoucher:1565709116670746754>',
-  honey: '<:honey:1560319715002552450>',
-  incubator: '<:incubator:1560319675307397180>',
-  megabracelet: '<:megabracelet:1560318451556421772>',
-  oldrod: '<:oldrod:1560319797265301534>',
-  pokeEgg: '<:poke_egg:1560319652402561124>',
-  superIncubator: '<:superincubator:1560319695482261614>',
-  pokeradar: '<:pokeradar:1560319733960810626>',
-  repel: '<:repel:1560319632898924735>',
-  superRepel: '<:superrepel:1560399770835492995>',
-  maxRepel: '<:maxrepel:1560399980521328672>',
+  honey: '<:honey:1581300211001593897>',
+  incubator: '<:incubator:1581300214780657684>',
+  megabracelet: '<:megabracelet:1581300221672030310>',
+  oldrod: '<:oldrod:1581300226046566430>',
+  pokeEgg: '<:pokeegg:1581300234447753338>',
+  pokeegg: '<:pokeegg:1581300234447753338>',
+  superIncubator: '<:superincubator:1581300244115890336>',
+  repel: '<:repel:1581300241708093470>',
+  superRepel: '<:superrepel:1581300246057582743>',
+  maxRepel: '<:maxrepel:1581300219553775759>',
+  caught: '<:caught:1581300188536905848>',
+  empty: '<:empty:1581300194723631164>',
+  lvlup: '<:lvlup:1581300217544708209>',
+  penny: '<:penny:1581300231939555338>',
+  candycane: '<:candycane:1581300186561642587>',
+  gingrebreadcookie: '<:gingrebreadcookie:1581300209005363362>',
   votecoin: '<:votecoin:1559925066484023366>',
   clanStarter: '🎖️',
   clanBronze: '<:bronzeclan:1558859966109192312>',
@@ -2420,7 +2430,7 @@ const EMOJIS = {
   powerband: '<:powerband:1562495613805789184>',
   poweranklet: '<:poweranklet:1562495609003450521>',
   maxrevive: '<:maxrevive:1562495607405551746>',
-  rarecandy: '<:rarecandy:1560319612845817927>',
+  rarecandy: '<:rarecandy:1581300239971778580>',
   expcandyxs: '<:expcandyxs:1564316648163385465>',
   expcandys: '<:expcandys:1564316646791843870>',
   expcandym: '<:expcandym:1564316645323841546>',
@@ -2430,8 +2440,8 @@ const EMOJIS = {
   goodRod: '<:goodrod:1558856916174766080>',
   superRod: '<:superrod:1558856914094260354>',
   goldenRod: '<:goldenrod:1558856912655876246>',
-  pokeLure: '<:pokelure:1560393207106244670>',
-  mistysLure: '<:mistyslure:1560393225884410049>',
+  pokeLure: '<:pokelure:1581300236381593740>',
+  mistysLure: '<:mistyslure:1581300224066850876>',
   shinyGmax: '<:shinygmax:1558841134061453402>',
   gmax: '<:gmax:1558841134996791387>',
   shinyMega: '<:shinymega:1558844547340177519>',
@@ -3442,7 +3452,7 @@ const BALL_CONFIG = {
   ub: { name: 'Ultraball', column: 'ultraballs', bonus: 35, usageColumn: 'used_ultraballs', emoji: EMOJIS.ultraball, buttonEmoji: { name: 'ultraball', id: '1558834597771608125' }, image: 'ultra-ball.png' },
   mb: { name: 'Masterball', column: 'masterballs', bonus: 100, usageColumn: 'used_masterballs', emoji: EMOJIS.masterball, buttonEmoji: { name: 'masterball', id: '1558834595741307062' }, image: 'master-ball.png' },
   prb: { name: 'Premierball', column: 'premierballs', bonus: 50, usageColumn: 'used_premierballs', emoji: EMOJIS.premierball, buttonEmoji: { name: 'premierball', id: '1558834593757405294' }, image: 'premier-ball.png' },
-  dv: { name: 'Diveball', column: 'diveballs', bonus: 0, usageColumn: null, emoji: EMOJIS.diveball, buttonEmoji: { name: 'diveball', id: '1560438056346198077' }, image: 'dive-ball.png', fishingOnly: true, catchChance: 85 },
+  dv: { name: 'Diveball', column: 'diveballs', bonus: 0, usageColumn: null, emoji: EMOJIS.diveball, buttonEmoji: { name: 'diveball', id: '1581300190432985228' }, image: 'dive-ball.png', fishingOnly: true, catchChance: 85 },
 };
 
 function getTextBallKey(text) {
@@ -5385,7 +5395,7 @@ async function handleWorldBossStats(
         `**Pokémon stats**\n${EMOJIS.gmax} Boss Pokémon received: ${stats.bossPokemon.toLocaleString()}\n` +
         `${EMOJIS.golden} Golden Pokémon received: ${goldenCount.toLocaleString()}\n` +
         `${EMOJIS.shiny} Shiny Pokémon received: ${shinyCount.toLocaleString()}\n` +
-        `<:caught:1560340176713031711> Total Pokémon received: ${pokemonCount.toLocaleString()}\n\n**Pokémon received:**\n` +
+        `<:caught:1581300188536905848> Total Pokémon received: ${pokemonCount.toLocaleString()}\n\n**Pokémon received:**\n` +
         (currentLines.join('\n') || '• None')
       );
     } else {
@@ -5403,7 +5413,7 @@ async function handleWorldBossStats(
     const buttons = [
       new ButtonBuilder().setCustomId('wbstats:basic').setLabel('Basic stats').setEmoji('🏠')
         .setStyle(ButtonStyle.Secondary).setDisabled(disabled || section === 'basic'),
-      new ButtonBuilder().setCustomId('wbstats:pokemon').setLabel('Pokemon').setEmoji('<:caught:1560340176713031711>')
+      new ButtonBuilder().setCustomId('wbstats:pokemon').setLabel('Pokemon').setEmoji('<:caught:1581300188536905848>')
         .setStyle(ButtonStyle.Secondary).setDisabled(disabled || section === 'pokemon'),
       new ButtonBuilder().setCustomId('wbstats:items').setLabel('Items').setEmoji(HELD_ITEM_EMOJI)
         .setStyle(ButtonStyle.Secondary).setDisabled(disabled || section === 'items'),
@@ -8227,9 +8237,9 @@ const FUN_ITEM_EMOJIS = {
   'Chocolate Bar': '🍫',
   Broccoli: '🥦',
   Cupcake: '🧁',
-  'Gingerbread': '<:gingerbread_cookie:1560661577378832545>',
+  'Gingerbread': '<:gingrebreadcookie:1581300209005363362>',
   'Sitrus Berry': EMOJIS.sitrusBerry,
-  'Candy Cane': '<:candy_cane:1560660203572043816>',
+  'Candy Cane': '<:candycane:1581300186561642587>',
   'Black Belt': '<:blackbelt:1561413041525100717>',
   'Black Glasses': '<:blackglasses:1561413040128397425>',
   Charcoal: '<:charcoal:1561413038286839869>',
@@ -9316,7 +9326,7 @@ async function askForBall(
     }
     const experienceMessage = experienceLines.join('\n');
     const levelUpMessage = experienceResult?.levelUps.map((levelUp) =>
-      `<:lvlup:1561369467467071679> • Congratulations, **${catcher.username}**! Your **${levelUp.nickname || levelUp.name}** is now level **${levelUp.to}**.`
+      `<:lvlup:1581300217544708209> • Congratulations, **${catcher.username}**! Your **${levelUp.nickname || levelUp.name}** is now level **${levelUp.to}**.`
     ).join('\n') || '';
     if (inline?.onCatch) inline.onCatch(target, coinsEarned);
     await editEncounter({
@@ -14901,7 +14911,7 @@ async function handleMessageCreate(message) {
       const targetId = targetUser.id;
       const userTier = (await getPatreonTier(targetId, getUser(targetId))).name;
       const user = getUser(targetId);
-      const PT = '<:patreontoken:1560376902374522980>';
+      const PT = '<:patreontoken:1581300228869333003>';
       const baseEmbed = (color) => new EmbedBuilder().setColor(color).setAuthor({
         name: `${targetUser.username}'s perks`,
         iconURL: targetUser.displayAvatarURL(),
@@ -14951,7 +14961,7 @@ async function handleMessageCreate(message) {
             '📱 Exact buddy IV numbers alongside their stars with the IV Checker, including reroll results',
             '🧬 10% fewer Pokémon needed for `.mc` challenges',
             `📥 DM notifications when market listings sell (\`${PREFIX}toggle market\`)`,
-            '<:caught:1560340176713031711> Quick Hands: 10% chance to save balls on successful catches',
+            '<:caught:1581300188536905848> Quick Hands: 10% chance to save balls on successful catches',
             '🔒 +5 more release-lock slots (35 total)',
           ],
         },
@@ -15054,7 +15064,7 @@ async function handleMessageCreate(message) {
         return baseEmbed(0x2b2d31).setDescription(
           `**You are currently ${userTier}**\n\n` +
           `**Boosts**\n` +
-          `• <:caught:1560340176713031711>  **Catch boost:** +${patreonPerks.catchBoost}% catch rate (all ball types)\n` +
+          `• <:caught:1581300188536905848>  **Catch boost:** +${patreonPerks.catchBoost}% catch rate (all ball types)\n` +
           `• ${EMOJIS.shinyCharm}  **Shiny charms [${charms}]:** +${charms * 10}% shiny rate (including events)\n` +
           `• ${EMOJIS.amuletcoin}  **Amulet coins [${amulet.totalEffective}]:** +${amulet.percentBoost}% PokeCoins per catch\n\n` +
           `**Active Clan Perks**\n${clanText}\n\n${patreonText}\n\n` +
@@ -15116,7 +15126,7 @@ async function handleMessageCreate(message) {
         return `${normalSprite}${shinySprite ? ` ${shinySprite}` : ''} ${name}`;
       };
       const ownedItems = new Map(getUserItems(userId).map((item) => [item.item_name, item.amount]));
-      const emptyEmoji = '<:empty:1560342156630167764>';
+      const emptyEmoji = '<:empty:1581300194723631164>';
       const catchableRows = [
         `${hasLegendaryTrio ? '✅' : '❌'} ${pokemonVariantsDisplay('Keldeo')}\n` +
           `${emptyEmoji} You need ${requiredTrio.map((name) => pokemonDisplay(name)).join(' ')} in your box.`,
@@ -15142,8 +15152,8 @@ async function handleMessageCreate(message) {
         .setTitle('🔓 Catch & Hatch Unlockables')
         .setDescription('View catchable, hatch-exclusive, and research-exclusive unlocks.')
         .addFields(
-          { name: '<:caught:1560340176713031711> Catchable', value: catchableRows.join('\n') },
-          { name: '<:poke_egg:1560319652402561124> Hatch Exclusive', value: hatchRows.join('\n') },
+          { name: '<:caught:1581300188536905848> Catchable', value: catchableRows.join('\n') },
+          { name: '<:pokeegg:1581300234447753338> Hatch Exclusive', value: hatchRows.join('\n') },
           { name: `${RESEARCH_POINT_EMOJI} Research Exclusive`, value: researchRows.join('\n') },
         )
         .setFooter({ text: '✅ Checked means UNLOCKED • ❌ X means LOCKED' })
@@ -15563,7 +15573,7 @@ async function handleMessageCreate(message) {
             `\`${PREFIX}egg hatch-incubator <i|si> <slot|all>\` to hatch ready Eggs.\n` +
             `Incubators need 30–130 catches; Super Incubators need half as many.`
           )
-          .setThumbnail('https://cdn.discordapp.com/emojis/1560319652402561124.webp?size=96');
+          .setThumbnail('https://cdn.discordapp.com/emojis/1581300234447753338.webp?size=96');
       };
       const buildEggButtons = (disabled = false) => {
         const toggles = getUser(userId);
@@ -18924,7 +18934,7 @@ async function handleMessageCreate(message) {
         const user = getUser(targetId);
         const balances = [
           `🪙 **${user.coins.toLocaleString()} PokéCoins**`,
-          `<:patreontoken:1560376902374522980> **${user.patreon_tokens.toLocaleString()} Patreon tokens**`,
+          `<:patreontoken:1581300228869333003> **${user.patreon_tokens.toLocaleString()} Patreon tokens**`,
           `${EMOJIS.votecoin} **${user.vote_coins.toLocaleString()} Vote coins**`,
           `${EMOJIS.fishingtoken} **${user.fishing_tokens.toLocaleString()} Fishing tokens**`,
           `🎟️ **${(getUserItems(targetId).find((item) => item.item_name === 'Swap Ticket')?.amount || 0).toLocaleString()} Swap tickets**`,
@@ -19548,8 +19558,8 @@ async function handleMessageCreate(message) {
               `${HELD_ITEM_EMOJI} **Items received (${itemCount}):**\n` +
               (rewardItems.length ? rewardItems.map((item) => `• ${item.amount}x ${itemEmoji(item.name)} **${item.name}**`).join('\n') : '• *None*') + '\n\n' +
               (receivedPokemon.length
-                ? `<:caught:1560340176713031711> **Pokémon received:** ${receivedPokemon.map((name) => `**${name}**`).join(', ')}!\n\n`
-                : '<:caught:1560340176713031711> **Pokémon received:** None this time.\n\n') +
+                ? `<:caught:1581300188536905848> **Pokémon received:** ${receivedPokemon.map((name) => `**${name}**`).join(', ')}!\n\n`
+                : '<:caught:1581300188536905848> **Pokémon received:** None this time.\n\n') +
               `${EMOJIS.pokecoin} **PokéCoins earned:** ${record.coins.toLocaleString()}\n\n` +
               (factionPoints ? `**Faction points earned:** ${factionPoints.toLocaleString()}\n\n` : '') +
               `🎖️ **You placed ${record.rank} / ${record.total_players} players in DMG!**\n` +
@@ -20022,7 +20032,7 @@ async function handleMessageCreate(message) {
           currentPage = Math.min(currentPage, pageCount - 1);
           const periodLabel = `${period[0].toUpperCase()}${period.slice(1)}`;
           const formatActivityStats = (values) => [
-            `<:caught:1560340176713031711>  ${values.catches.toLocaleString()}`,
+            `<:caught:1581300188536905848>  ${values.catches.toLocaleString()}`,
             `${EMOJIS.oldrod}  ${values.fishes.toLocaleString()}`,
             `${EMOJIS.pokeEgg}  ${values.hatches.toLocaleString()}`,
             `${categoryInfo.swaps.emoji}  ${values.swaps.toLocaleString()}`,
@@ -20154,7 +20164,7 @@ async function handleMessageCreate(message) {
             .map((member, index) => {
               const role = member.user_id === memberClan.leader_id ? ' 👑' : '';
               return `**${currentPage * pageSize + index + 1}.** <@${member.user_id}>${role} — ` +
-                `<:caught:1560340176713031711> **${member.total.toLocaleString()}**`;
+                `<:caught:1581300188536905848> **${member.total.toLocaleString()}**`;
             });
           const embed = new EmbedBuilder()
             .setColor(0x3498db)
@@ -20216,7 +20226,7 @@ async function handleMessageCreate(message) {
             .map((clan) => {
               const rankEmoji = CLAN_RANK_EMOJIS[clan.clan_rank] || CLAN_RANK_EMOJIS.starter;
               return `**${clan.rank}** ${rankEmoji} **${clan.name}** ` +
-                `<:caught:1560340176713031711> **${clan.score.toLocaleString()}** ` +
+                `<:caught:1581300188536905848> **${clan.score.toLocaleString()}** ` +
                 `👥 **${clan.member_count}**`;
             });
           const buttons = new ActionRowBuilder().addComponents(
@@ -20934,7 +20944,7 @@ async function handleMessageCreate(message) {
       const joinedTimestamp = clanMember ? dateTimestamp(clanMember.joined_at) : null;
       const personalContribution = clanMember
         ? `\n\nYour personal contributions to ${clan.name}\n` +
-          `<:caught:1560340176713031711> ${clanMember.catches.toLocaleString()} • ` +
+          `<:caught:1581300188536905848> ${clanMember.catches.toLocaleString()} • ` +
           `${EMOJIS.pokeEgg} ${clanMember.hatches.toLocaleString()} • 🎟️ ${clanMember.swaps.toLocaleString()} • ` +
           `🤖 ${clanMember.catchbot.toLocaleString()} • ${EMOJIS.oldrod} ${clanMember.fishes.toLocaleString()}\n` +
           `💵 Donated: ${EMOJIS.pokecoin} ${clanMember.donated_coins.toLocaleString()}\n` +
@@ -20963,7 +20973,7 @@ async function handleMessageCreate(message) {
           `${rankProgress}\n` +
           `🏦 Treasury: ${EMOJIS.pokecoin} ${clan.treasury.toLocaleString()}\n` +
           `📅 ${clanCreated ? `${clan.name} was created on <t:${clanCreated}:D>` : 'Creation date unavailable'}\n` +
-          `<:caught:1560340176713031711> Clan catches: ${totalCatches.toLocaleString()} • ` +
+          `<:caught:1581300188536905848> Clan catches: ${totalCatches.toLocaleString()} • ` +
           `${EMOJIS.pokeEgg} Hatches: ${totalHatches.toLocaleString()}\n` +
           `${client.emojis.cache.find((emoji) => emoji.name === 'tickets')?.toString() || '🎟️'} Clan swaps: ${totalSwaps.toLocaleString()} • 🤖 Catchbot: ${totalCatchbot.toLocaleString()}\n` +
           `${EMOJIS.oldrod} Fish caught: ${totalFishes.toLocaleString()} • ⚔️ Battles: ${totalBattles.toLocaleString()}\n\n` +
@@ -21096,8 +21106,8 @@ async function handleMessageCreate(message) {
         { source: 'explore', category: 'legendary', label: 'Legendary spawn', rarity: 'Legendary' },
       ];
       const sourceEmojis = {
-        pokemon: '<:caught:1560340176713031711>',
-        fishing: '<:oldrod:1560319797265301534>',
+        pokemon: '<:caught:1581300188536905848>',
+        fishing: '<:oldrod:1581300226046566430>',
         explore: '<:magnifyingglass:1569838771791466546>',
       };
       const displayRows = rows.map(({ source, category, label, rarity }) => {
@@ -21147,8 +21157,8 @@ async function handleMessageCreate(message) {
         .setColor(0x5865f2)
         .setTitle(`${message.author.username}'s Counters`)
         .setDescription(
-          '<:caught:1560340176713031711> - Pokémon Counters\n' +
-          '<:oldrod:1560319797265301534> - Fishing Counters\n' +
+          '<:caught:1581300188536905848> - Pokémon Counters\n' +
+          '<:oldrod:1581300226046566430> - Fishing Counters\n' +
           '<:magnifyingglass:1569838771791466546> - Explore Counters\n' +
           'Pokémon, Fishing, and Explore counters track only their own source; Event tracks Pokémon catches since the last event catch.\n' +
           'Battle icons count eligible campaign and Mega Chamber wins. Tracking starts with this update and resets when you unlock a new icon.'
@@ -21568,10 +21578,10 @@ async function handleMessageCreate(message) {
           const marker = (pokemon.is_form
             ? caughtForms.has(`${pokemon.id}:${pokemon.is_shiny}`)
             : caughtByEntry.has(variantKey))
-            ? '<:caught:1560340176713031711>'
+            ? '<:caught:1581300188536905848>'
             : seenEntries.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
-              ? '<:uncaught:1560340193108566177>'
-              : '<:empty:1560342156630167764>';
+              ? '<:uncaught:1581300252214829056>'
+              : '<:empty:1581300194723631164>';
           const entryEmojis = getPokedexEntryEmojis(pokemon);
           const displayName = pokemon.is_golden ? `Golden ${pokemon.name}` : pokemon.is_shiny ? `Shiny ${pokemon.name}` : pokemon.name;
           return `\`${String(pokemon.dex_number).padStart(4, '0')}\` ${marker} ${entryEmojis} **${displayName}**`;
@@ -21938,8 +21948,8 @@ async function handleMessageCreate(message) {
             WHERE catches.user_id = ? AND catches.pokemon_id = ? AND catches.is_shiny = ? AND catches.is_golden = 0
           `).get(userId, pokemon.id, shinyEntry ? 1 : 0).count;
         const caughtStatusEmojiId = ownedCount > 0
-          ? '1560340176713031711'
-          : '1560340193108566177';
+          ? '1581300188536905848'
+          : '1581300252214829056';
         const dexIcon = `https://raw.githubusercontent.com/msikma/pokesprite/master/icons/pokemon/regular/${pokemon.slug}.png`;
         const sprite = goldenEntry
           ? getGoldenSpriteUrl(pokemon.species_id, pokemon.slug)
@@ -24207,7 +24217,7 @@ async function handleMessageCreate(message) {
           return text || 'None';
         };
         const summary = `\n🧭 Your Explore session has ended! You took **${sessionSteps}** steps, for a total of **${steps}** today.` +
-          `\n<:caught:1560340176713031711> Pokémon caught (${caughtCount}): ${summarize(caught)}` +
+          `\n<:caught:1581300188536905848> Pokémon caught (${caughtCount}): ${summarize(caught)}` +
           `\n${CHEST_EMOJI} Items found (${foundItemCount}): ${summarize(foundItems)}` +
           `\n${EMOJIS.pokecoin} Coins earned: **${sessionCoins.toLocaleString()}**`;
         const existingImage = displayedMapKey === getMapImageKey(finished)
@@ -25231,7 +25241,7 @@ async function handleMessageCreate(message) {
       const balanceItems = new Map(getUserItems(userId).map((item) => [item.item_name, item.amount]));
       const balances = [
         `🪙 **${user.coins.toLocaleString()} PokéCoins**`,
-        `<:patreontoken:1560376902374522980> **${user.patreon_tokens.toLocaleString()} Patreon tokens**`,
+        `<:patreontoken:1581300228869333003> **${user.patreon_tokens.toLocaleString()} Patreon tokens**`,
         `${EMOJIS.votecoin} **${user.vote_coins.toLocaleString()} Vote coins**`,
         `${EMOJIS.fishingtoken} **${user.fishing_tokens.toLocaleString()} Fishing tokens**`,
         `${EMOJIS.crystalCluster} **${(balanceItems.get('Crystal Chunk') || 0).toLocaleString()} Crystal Chunks**`,
@@ -29668,7 +29678,7 @@ async function handleMessageCreate(message) {
         const embed = new EmbedBuilder()
           .setColor(0x5865f2)
           .setTitle(`🪙 Patreon Token Market — ${view === 'info' ? 'Information' : view === 'orders' ? 'Your orders' : `${view === 'buy' ? 'Buy' : 'Sell'} orders`}`)
-          .setThumbnail('https://cdn.discordapp.com/emojis/1560376902374522980.png')
+          .setThumbnail('https://cdn.discordapp.com/emojis/1581300228869333003.png')
           .addFields({
             name: `📊 Total tokens traded in ${monthName}`,
             value: `${EMOJIS.patreonToken} ${stats.volume.toLocaleString()}\n• Average price: ${EMOJIS.pokecoin} ${Math.round(stats.average_price).toLocaleString()} per token`,
