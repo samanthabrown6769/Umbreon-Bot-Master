@@ -170,6 +170,47 @@ test('Golden Happiny is only eligible during its scheduled promo dates', () => {
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
 });
 
+test('held and incubator Egg hatches count as seen and owned', () => {
+  const saveCalls = [];
+  const db = {
+    transaction: (fn) => ({ immediate: fn }),
+    prepare: (sql) => ({
+      get: () => sql.includes('FROM egg_incubators')
+        ? { progress: 100, target: 100 }
+        : sql.includes('FROM users')
+          ? { held_egg_target: 100, held_egg_progress: 100 }
+          : null,
+      run: () => ({ changes: 1 }),
+    }),
+  };
+  const context = vm.createContext({
+    db,
+    assertUserId: () => {},
+    EGG_INCUBATOR_LIMITS: { incubator: 2 },
+    incrementUser: () => {},
+    getUser: () => ({ held_egg_target: 100, held_egg_progress: 100 }),
+    saveCatch: (userId, pokemon, isShiny, recordSeen, isGolden) => {
+      saveCalls.push({ userId, pokemon, isShiny, recordSeen, isGolden });
+      return saveCalls.length;
+    },
+    trackClanActivity: () => {},
+  });
+  vm.runInContext(
+    extract(dbSource, 'function hatchEggFromIncubator(', '\nfunction holdEgg(')
+    + '\n' + extract(dbSource, 'function hatchEgg(', '\nfunction saveGoldenCatch('),
+    context
+  );
+
+  context.hatchEggFromIncubator('trainer', 'incubator', 1, { id: 1, name: 'Shiny Hatch' }, { isShiny: true });
+  context.hatchEgg('trainer', { id: 2, name: 'Golden Hatch' }, { isGolden: true });
+
+  assert.equal(saveCalls.length, 2);
+  assert.equal(saveCalls[0].recordSeen, true);
+  assert.equal(saveCalls[0].isShiny, true);
+  assert.equal(saveCalls[1].recordSeen, true);
+  assert.equal(saveCalls[1].isGolden, true);
+});
+
 test('Egg hatches skip removed choices without repeatedly selecting the same one', () => {
   const context = vm.createContext({
     HARD_RARITY_USER_IDS: new Set(),

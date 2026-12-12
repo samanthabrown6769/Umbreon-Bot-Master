@@ -4301,9 +4301,13 @@ function hatchEggFromIncubator(userId, incubatorType, slot, pokemon, { isShiny =
       WHERE user_id = ? AND incubator_type = ? AND slot = ?
     `).run(userId, incubatorType, slot);
     incrementUser(userId, { eggs_hatched: 1 });
-    const catchId = isGolden
-      ? saveGoldenCatch(userId, pokemon)
-      : saveCatch(userId, pokemon, isShiny);
+    const catchId = saveCatch(
+      userId,
+      isGolden ? { ...pokemon, rarity: 'Golden' } : pokemon,
+      isShiny,
+      true,
+      isGolden
+    );
     trackClanActivity(userId, 'hatch');
     return { catchId, pokemon, isShiny, isGolden };
   }).immediate();
@@ -4346,9 +4350,13 @@ function hatchEgg(userId, pokemon, { isShiny = false, isGolden = false } = {}) {
       SET held_egg_progress = 0, held_egg_target = 0, eggs_hatched = eggs_hatched + 1
       WHERE id = ?
     `).run(userId);
-    const catchId = isGolden
-      ? saveGoldenCatch(userId, pokemon)
-      : saveCatch(userId, pokemon, isShiny);
+    const catchId = saveCatch(
+      userId,
+      isGolden ? { ...pokemon, rarity: 'Golden' } : pokemon,
+      isShiny,
+      true,
+      isGolden
+    );
     trackClanActivity(userId, 'hatch');
     return { catchId, pokemon, isShiny, isGolden };
   }).immediate();
