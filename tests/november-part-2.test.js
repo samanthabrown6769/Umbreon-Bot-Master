@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const Database = require('better-sqlite3');
-const { EmbedBuilder } = require('discord.js');
+const { Collection, EmbedBuilder } = require('discord.js');
 const catalog = require('../data/pokemon-catalog.json');
 const rarities = require('../data/pokemon-rarities.json');
 const referenceForms = require('../pokemon-database/formes.json');
@@ -299,9 +299,18 @@ test('the final missing event checklist Pokémon remains eligible for all users'
 });
 
 test('event checklist displays the requested Patreon and fishing labels with progress', async () => {
+  const db = catalogDatabase();
+  const emojis = [
+    ['1741', '1573347784462172321'],
+    ['7973', '1568037632376569968'],
+    ['1092', '1573347794121523250'],
+  ];
+  const cache = new Collection(emojis.map(([name, id]) => [id, {
+    name, guildId: 'home', available: true, toString: () => `<:${name}:${id}>`,
+  }]));
   const ctx = vm.createContext({
-    halloweenEvent: event, EmbedBuilder, EVENT_EMBED_COLOR: 0x123456,
-    client: { user: { displayAvatarURL: () => 'https://example.com/avatar.png' } },
+    db, halloweenEvent: event, EmbedBuilder, EVENT_EMBED_COLOR: 0x123456,
+    client: { emojis: { cache }, user: { displayAvatarURL: () => 'https://example.com/avatar.png' } },
     getUser: () => ({ event_ticket: 1, event_gold_claimed: 0 }),
     getUserEventProgress: () => new Set(['s_oricorio', 'walking_wake']),
     getUserEventCatchCounts: () => new Map([['s_oricorio', 1], ['walking_wake', 2]]),
@@ -311,13 +320,55 @@ test('event checklist displays the requested Patreon and fishing labels with pro
     extract(indexSource, 'function getEventChecklistTitle(', '\nlet eventChecklistAnnouncementInProgress'),
     ctx
   );
+  vm.runInContext(extract(dbSource, 'function findPokemonForms(', '\nconst SPECIAL_SPAWN_RESERVED_SPECIES'), ctx);
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
   vm.runInContext(extract(indexSource, 'async function handleEventCommand(', '\nasync function getUsernameById('), ctx);
-  const payload = await ctx.handleEventCommand({ reply: (value) => value }, 'user', ['cl']);
+  const payload = await ctx.handleEventCommand({ channel: { guildId: 'home' }, reply: (value) => value }, 'user', ['cl']);
   const description = payload.embeds[0].toJSON().description;
   assert.ok(description.includes('✅ <:1741:1573347784462172321> Shiny Oricorio <:patreonlogo:1573357109058470039> — **1** caught'));
   assert.ok(description.includes('✅ <:7973:1568037632376569968> Walking Wake (`.fish`) — **2** caught'));
   assert.ok(description.includes('<:1092:1573347794121523250> Shiny Gastly — **0** caught'));
+  db.close();
+});
+
+test('event checklist uses the dex form sprite and admin override instead of stale display emojis', async () => {
+  const db = catalogDatabase();
+  try {
+    const cache = new Collection([
+      ['111', { name: 'custom', guildId: 'home', available: true, toString: () => '<:custom:111>' }],
+      ['222', { name: '1778', guildId: 'home', available: true, toString: () => '<:1778:222>' }],
+    ]);
+    const numbers = getPokemonDexNumbers(catalog);
+    const ctx = vm.createContext({
+      db, halloweenEvent: nextEvent, EmbedBuilder, EVENT_EMBED_COLOR: 0x123456,
+      client: { emojis: { cache }, user: { displayAvatarURL: () => 'https://example.com/avatar.png' } },
+      getUser: () => ({ event_ticket: 1, event_gold_claimed: 0 }),
+      getUserEventProgress: () => new Set(['s_smeargle']),
+      getUserEventCatchCounts: () => new Map([['s_smeargle', 2]]),
+      isEventOpen: () => true, createEventLinkRow: () => null,
+      getPokemonSpriteDexNumber: (pokemon, shiny) => shiny
+        ? numbers.get(pokemon.pokemon_id)?.shinyDexNumber : numbers.get(pokemon.pokemon_id)?.dexNumber,
+    });
+    vm.runInContext(extract(dbSource, 'function findPokemonForms(', '\nconst SPECIAL_SPAWN_RESERVED_SPECIES'), ctx);
+    vm.runInContext(extract(indexSource, 'function getEventChecklistTitle(', '\nlet eventChecklistAnnouncementInProgress'), ctx);
+    vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
+    vm.runInContext(extract(indexSource, 'async function handleEventCommand(', '\nasync function getUsernameById('), ctx);
+    ctx.refreshPokemonSpriteEmojis([
+      { slug: 'smeargle', name: 'Smeargle', variant: 'shiny', emoji: '<:custom:111>' },
+    ]);
+    const message = { channel: { guildId: 'home' }, reply: (value) => value };
+    const description = (await ctx.handleEventCommand(message, 'user', ['cl'])).embeds[0].toJSON().description;
+    assert.ok(description.includes('✅ <:custom:111> Shiny Smeargle <:patreonlogo:1573357109058470039> — **2** caught'));
+    assert.ok(description.includes('<:1778:222> Shiny Mimikyu — **0** caught'));
+    assert.ok(description.includes('Floette Eternal (`egg hatch`) — **0** caught'));
+    assert.ok(!description.includes('<:8191:1580946074573733958>'));
+    cache.get('222').available = false;
+    const unavailable = (await ctx.handleEventCommand(message, 'user', ['cl'])).embeds[0].toJSON().description;
+    assert.ok(unavailable.includes('Shiny Mimikyu — **0** caught'));
+    assert.ok(!unavailable.includes('<:1778:222>'));
+  } finally {
+    db.close();
+  }
 });
 
 test('the full checklist grants one Gem Turquoise Rookidee only after all 12 catches', async () => {

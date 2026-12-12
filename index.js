@@ -13750,15 +13750,25 @@ async function handleEventCommand(message, userId, args, checklistOnly = false) 
     const shinyKeys = new Set(halloweenEvent.shinyChecklistKeys);
     const shinies = halloweenEvent.pokemon.filter((pokemon) => shinyKeys.has(pokemon.key));
     const exclusives = halloweenEvent.pokemon.filter((pokemon) => !shinyKeys.has(pokemon.key));
+    const normalizeEventFormName = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
     const formatChecklist = (pokemon) => {
       const icon = eventProgress.has(pokemon.key)
         ? halloweenEvent.emojis.complete
         : halloweenEvent.emojis.incomplete;
       const caught = eventCatchCounts.get(pokemon.key) || 0;
-      const sprite = getPokemonSpriteEmoji({ name: pokemon.name, isShiny: Boolean(pokemon.shiny) });
+      const names = new Set(pokemon.matchNames.map(normalizeEventFormName));
+      const form = pokemon.matchNames.flatMap((name) => findPokemonForms(name, 50))
+        .find((candidate) => names.has(normalizeEventFormName(candidate.name)));
+      const sprite = getPokemonSpriteEmoji({
+        name: form?.name || pokemon.name,
+        form_slug: form?.slug,
+        pokemon_id: form?.id,
+        isShiny: Boolean(pokemon.shiny),
+      }, message.channel, { requireUsable: true });
       const display = pokemon.checklistDisplay
-        || `${sprite ? `${sprite} ` : ''}${pokemon.name}${pokemon.tag ? ` ${pokemon.tag}` : ''}`;
-      return `${icon} ${display} — **${caught}** caught`;
+        ? pokemon.checklistDisplay.replace(/^<a?:[a-zA-Z0-9_]+:\d+>\s*/, '')
+        : `${pokemon.name}${pokemon.tag ? ` ${pokemon.tag}` : ''}`;
+      return `${icon} ${sprite ? `${sprite} ` : ''}${display} — **${caught}** caught`;
     };
     const regularReward = halloweenEvent.rewards.regular;
     const description =
