@@ -543,6 +543,7 @@ test('lottery draw selects all winners from ticket-weighted entries', () => {
     db.exec(`
       CREATE TABLE lottery_state (id INTEGER PRIMARY KEY, jackpot INTEGER, ends_at INTEGER);
       CREATE TABLE lottery_tickets (user_id TEXT PRIMARY KEY, ticket_count INTEGER);
+      CREATE TABLE lottery_golden_prize_history (species_id INTEGER PRIMARY KEY);
       CREATE TABLE lottery_user_stats (user_id TEXT PRIMARY KEY, wins_first INTEGER DEFAULT 0,
         wins_second INTEGER DEFAULT 0, wins_third INTEGER DEFAULT 0, lifetime_winnings INTEGER DEFAULT 0,
         lifetime_tickets INTEGER DEFAULT 0);
@@ -592,6 +593,7 @@ test('lottery draw selects all winners from ticket-weighted entries', () => {
     assert.equal(result.goldenPrize.name, 'Golden Eevee');
     assert.equal(result.scheduledAt, endsAt);
     assert.deepEqual(state.saved, [smallTicketHolderId]);
+    assert.equal(state.db.prepare('SELECT species_id FROM lottery_golden_prize_history').get().species_id, 133);
     assert.equal(state.db.prepare('SELECT wins_first FROM lottery_user_stats WHERE user_id = ?').get(smallTicketHolderId).wins_first, 1);
     assert.equal(state.db.prepare('SELECT COUNT(*) AS n FROM lottery_tickets').get().n, 0);
     assert.equal(state.warnings.length, 0);
@@ -2445,6 +2447,7 @@ test('daily swap tickets are announced at the start of the swap response', async
     getNextDailyReset: () => 0,
     getUserItems: () => [],
     getPatreonPerks: () => ({ swapDiscount: 0 }),
+    SWAP_GOLDEN_EXCLUSIVE: 'Goomy',
     PREFIX: '.',
     EMOJIS: { golden: '✨', pokecoin: '🪙' },
     EmbedBuilder,

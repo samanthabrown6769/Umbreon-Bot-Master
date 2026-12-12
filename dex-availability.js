@@ -1,3 +1,5 @@
+const { isGoldenFormSupported } = require('./pokemon-dex-numbers');
+
 function normalizeDexName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -9,6 +11,8 @@ function getDexReleaseAllowlist({
   pastPromos = [],
   factionTeams = [],
   distributedGoldenForms = [],
+  lotteryGoldenSpeciesIds = [],
+  releasedGoldenNames = [],
 }) {
   const formsByName = new Map();
   for (const form of forms) {
@@ -50,7 +54,8 @@ function getDexReleaseAllowlist({
   }
 
   for (const promo of promos) {
-    addGoldenSpecies(promo.speciesId);
+    const form = formsByName.get(normalizeDexName(promo.name).replace(/^golden/, ''));
+    if (!form || form.is_default) addGoldenSpecies(promo.speciesId);
     addReleasedForm(promo.name, true);
   }
   for (const promo of pastPromos) {
@@ -59,10 +64,36 @@ function getDexReleaseAllowlist({
     if (form?.is_default) addGoldenSpecies(form.species_id);
   }
   for (const team of factionTeams) addReleasedForm(team.goldenPokemon, true);
+  for (const name of releasedGoldenNames) addReleasedForm(name, true);
+  for (const speciesId of lotteryGoldenSpeciesIds) addGoldenSpecies(speciesId);
   for (const form of distributedGoldenForms) {
     if (form.is_default) addGoldenSpecies(form.species_id);
     else formIds.add(form.id);
     goldenFormIds.add(form.id);
+  }
+
+  const releasedChains = new Set(forms
+    .filter((form) => form.is_default && goldenSpeciesIds.has(form.species_id))
+    .map((form) => form.evolution_chain_id)
+    .filter((chainId) => Number.isSafeInteger(chainId)));
+  const releasedRegionalChains = new Set(forms
+    .filter((form) => !form.is_default && goldenFormIds.has(form.id))
+    .map((form) => {
+      const region = form.slug.match(/-(alola|galar|hisui|paldea)$/)?.[1];
+      return region && Number.isSafeInteger(form.evolution_chain_id)
+        ? `${form.evolution_chain_id}:${region}` : null;
+    })
+    .filter(Boolean));
+  for (const form of forms) {
+    if (form.is_default && releasedChains.has(form.evolution_chain_id)) {
+      goldenSpeciesIds.add(form.species_id);
+    } else if (!form.is_default) {
+      const region = form.slug.match(/-(alola|galar|hisui|paldea)$/)?.[1];
+      if (region && releasedRegionalChains.has(`${form.evolution_chain_id}:${region}`)
+          && isGoldenFormSupported(form.species_id, form.slug, false)) {
+        goldenFormIds.add(form.id);
+      }
+    }
   }
 
   return { formIds, goldenFormIds, goldenSpeciesIds };

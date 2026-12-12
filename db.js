@@ -1846,6 +1846,9 @@ db.exec(`
     guild_id TEXT PRIMARY KEY,
     channel_id TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS lottery_golden_prize_history (
+    species_id INTEGER PRIMARY KEY
+  );
 `);
 
 // Backfill the Stats counter from recorded placements (idempotent: only raises it).
@@ -10627,6 +10630,7 @@ const LOTTERY_SCHEDULE = {
   4: { name: 'Golden Skitty', speciesId: 300 }, // Thursday
   5: null, // Friday
 };
+const LOTTERY_PAST_GOLDEN_PRIZES = [133, 570]; // Eevee and Zorua
 
 // Next Tue/Thu/Fri/Sun at 8:00 PM fixed EST (01:00 UTC).
 function getNextLotteryDrawTime(now = Date.now()) {
@@ -10767,6 +10771,8 @@ function drawLottery(now = Date.now()) {
           baseDef: form.base_def,
           baseSpd: form.base_spd,
         });
+        db.prepare('INSERT OR IGNORE INTO lottery_golden_prize_history (species_id) VALUES (?)')
+          .run(goldenPrize.speciesId);
       }
     }
     const ticketCountByUser = new Map(tickets.map((entry) => [entry.user_id, entry.ticket_count]));
@@ -12221,6 +12227,8 @@ module.exports = {
   getAutoSpawnChannel,
   getAllAutoSpawnChannels,
   LOTTERY_SCHEDULE,
+  LOTTERY_PAST_GOLDEN_PRIZES,
+  WORLD_BOSS_BONUS_POKEMON,
   LOTTERY_MAX_TICKETS_PER_USER,
   buyLotteryTickets,
   drawLottery,
