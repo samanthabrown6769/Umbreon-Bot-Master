@@ -4,9 +4,46 @@ function normalizeDexName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+function getAvailableMegaFormIds({ forms, events = [], chambers = [], ownedFormIds = [], now = Date.now() }) {
+  const megaForms = forms.filter((form) => !form.is_default && isMega(form));
+  const bySlug = new Map(megaForms.map((form) => [form.slug, form]));
+  const nextStart = Math.min(...events
+    .map((event) => Date.parse(event.startsAt))
+    .filter((start) => Number.isFinite(start) && start > now));
+  const available = new Set(ownedFormIds.filter((id) => megaForms.some((form) => form.id === id)));
+  for (const chamber of chambers) {
+    const event = chamber.eventId && events.find((entry) => entry.id === chamber.eventId);
+    if (chamber.eventId && !event) throw new Error(`Unknown Mega Chamber event: ${chamber.eventId}`);
+    if (event && Date.parse(event.startsAt) > nextStart) continue;
+    const form = chamber.megaSlug
+      ? bySlug.get(chamber.megaSlug)
+      : megaForms.find((entry) => entry.species_id === chamber.pokemonId && /-mega$/i.test(entry.slug));
+    if (form) available.add(form.id);
+  }
+  for (const event of events) {
+    if (Date.parse(event.startsAt) > nextStart) continue;
+    for (const entry of event.pokemon || []) {
+      for (const name of entry.matchNames || [entry.name]) {
+        const key = normalizeDexName(name).replace(/^(golden|shiny)/, '');
+        const form = megaForms.find((candidate) =>
+          [candidate.name, candidate.slug].some((value) => normalizeDexName(value) === key)
+        );
+        if (form) available.add(form.id);
+      }
+    }
+    for (const reward of Object.values(event.rewards || {})) {
+      const form = bySlug.get(reward.pokemonSlug);
+      if (form) available.add(form.id);
+    }
+  }
+  return available;
+}
+
 function getDexReleaseAllowlist({
   forms,
   events = [],
+  chambers = [],
+  ownedMegaFormIds = [],
   promos = [],
   pastPromos = [],
   factionTeams = [],
@@ -21,16 +58,17 @@ function getDexReleaseAllowlist({
     }
   }
 
-  const formIds = new Set();
+  const availableMegaFormIds = getAvailableMegaFormIds({ forms, events, chambers, ownedFormIds: ownedMegaFormIds });
+  const formIds = new Set(availableMegaFormIds);
   for (const form of forms) {
-    if (!form.is_default && (isMega(form) || isGmax(form)
+    if (!form.is_default && (isGmax(form)
         || /^(silver|shadow)$/i.test(form.rarity || ''))) formIds.add(form.id);
   }
   const goldenFormIds = new Set();
   const goldenSpeciesIds = new Set();
   const addReleasedForm = (name, isGolden = false) => {
     const form = formsByName.get(normalizeDexName(name).replace(/^(golden|shiny)/, ''));
-    if (!form) return;
+    if (!form || (isMega(form) && !availableMegaFormIds.has(form.id))) return;
     if (!form.is_default) formIds.add(form.id);
     if (isGolden) {
       goldenFormIds.add(form.id);
@@ -75,6 +113,7 @@ function getDexReleaseAllowlist({
   for (const name of releasedGoldenNames) addReleasedForm(name, true);
   for (const speciesId of lotteryGoldenSpeciesIds) addGoldenSpecies(speciesId);
   for (const form of distributedGoldenForms) {
+    if (isMega(form) && !availableMegaFormIds.has(form.id)) continue;
     if (form.is_default) addGoldenSpecies(form.species_id);
     else formIds.add(form.id);
     goldenFormIds.add(form.id);
@@ -107,4 +146,4 @@ function getDexReleaseAllowlist({
   return { formIds, goldenFormIds, goldenSpeciesIds };
 }
 
-module.exports = { getDexReleaseAllowlist };
+module.exports = { getDexReleaseAllowlist, getAvailableMegaFormIds };

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { getDexReleaseAllowlist } = require('../dex-availability');
+const { getDexReleaseAllowlist, getAvailableMegaFormIds } = require('../dex-availability');
 const {
   getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber, isGoldenFormSupported,
 } = require('../pokemon-dex-numbers');
@@ -40,24 +40,93 @@ test('only checklist or reward forms are released into the dex', () => {
   assert.deepEqual([...releases.formIds], [2]);
 });
 
-test('all catalog Mega and Gmax forms are released without unlocking other forms or Goldens', () => {
+test('only configured and owned Mega forms are released; Gmax forms remain available', () => {
   const catalog = require('../data/pokemon-catalog.json');
-  const megaAndGmax = catalog.filter((form) =>
-    !form.is_default && /(?:^|-)(?:mega|gmax|gigantamax|eternamax)(?:-|$)/i.test(form.slug)
-  );
-  assert.ok(megaAndGmax.some((form) => form.slug === 'charizard-mega-x'));
-  assert.ok(megaAndGmax.some((form) => form.slug === 'charizard-gmax'));
-  assert.ok(megaAndGmax.some((form) => form.slug === 'eternatus-eternamax'));
-  const releases = getDexReleaseAllowlist({ forms: catalog });
+  const bySlug = (slug) => catalog.find((form) => form.slug === slug);
+  const events = [
+    { id: 'past', startsAt: '2020-01-01T00:00:00Z' },
+    { id: 'next', startsAt: '2099-01-01T00:00:00Z', pokemon: [{ name: 'Sceptile Mega' }] },
+    { id: 'later', startsAt: '2999-01-01T00:00:00Z',
+      pokemon: [{ name: 'Golden Blaziken Mega', golden: true }] },
+  ];
+  const chambers = [
+    { pokemonId: 302 },
+    { pokemonId: 6, megaSlug: 'charizard-mega-x', eventId: 'past' },
+    { pokemonId: 282, megaSlug: 'gardevoir-mega', eventId: 'next' },
+    { pokemonId: 257, megaSlug: 'blaziken-mega', eventId: 'later' },
+  ];
+  const releases = getDexReleaseAllowlist({
+    forms: catalog, events, chambers, ownedMegaFormIds: [bySlug('metagross-mega').id],
+  });
   const numbers = getPokemonDexNumbers(catalog);
-  for (const form of megaAndGmax) {
-    assert.ok(releases.formIds.has(form.id), form.slug);
-    assert.ok(numbers.get(form.id)?.dexNumber, form.slug);
-    assert.ok(numbers.get(form.id)?.shinyDexNumber, form.slug);
-    assert.equal(releases.goldenFormIds.has(form.id), false, form.slug);
+  for (const slug of ['sableye-mega', 'charizard-mega-x', 'gardevoir-mega', 'sceptile-mega',
+    'metagross-mega', 'charizard-gmax', 'eternatus-eternamax']) {
+    const form = bySlug(slug);
+    assert.ok(releases.formIds.has(form.id), slug);
+    assert.ok(numbers.get(form.id)?.dexNumber, slug);
+    assert.ok(numbers.get(form.id)?.shinyDexNumber, slug);
+    assert.equal(releases.goldenFormIds.has(form.id), false, slug);
   }
+  assert.equal(releases.formIds.has(bySlug('blaziken-mega').id), false);
+  assert.equal(releases.goldenFormIds.has(bySlug('blaziken-mega').id), false);
+  assert.equal(releases.formIds.has(bySlug('charizard-mega-y').id), false);
   assert.equal(releases.formIds.has(catalog.find((form) => form.slug === 'pikachu-cosplay').id), false);
   assert.equal(releases.goldenSpeciesIds.size, 0);
+});
+
+test('unreleased Mega sprite entries are hidden globally while owned and listed forms retain them', () => {
+  const Database = require('better-sqlite3');
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE pokemon_forms (id INTEGER, species_id INTEGER, name TEXT, slug TEXT, is_default INTEGER);
+      CREATE TABLE catches (pokemon_id INTEGER);
+      CREATE TABLE market (pokemon_id INTEGER, amount INTEGER);
+      CREATE TABLE pokemon_gifts (pokemon_id INTEGER);
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+      INSERT INTO pokemon_forms VALUES
+        (1, 6, 'Mega Charizard X', 'charizard-mega-x', 0),
+        (2, 6, 'Mega Charizard Y', 'charizard-mega-y', 0),
+        (3, 376, 'Mega Metagross', 'metagross-mega', 0);
+      INSERT INTO catches VALUES (3);
+      INSERT INTO pokemon_admin_emojis VALUES
+        ('charizard-mega-x', 'normal', '<:7004:123456789012345679>'),
+        ('charizard-mega-y', 'normal', '<:7007:123456789012345678>'),
+        ('pikachu', 'normal', '<:025:123456789012345677>');
+    `);
+    const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    const start = source.indexOf('const POKEMON_SPRITE_EMOJIS =');
+    const end = source.indexOf('\nfunction formatFactionFavorites(', start);
+    const megaStart = source.indexOf('function getCurrentMegaForms(');
+    const megaEnd = source.indexOf('\nfunction getCurrentDexReleases(', megaStart);
+    assert.ok(start >= 0 && end > start && megaStart >= 0 && megaEnd > megaStart);
+    const context = vm.createContext({
+      db, getAvailableMegaFormIds, ALL_EVENTS: [],
+      CHAMBER_CONFIG: { charizardx: { pokemonId: 6, megaSlug: 'charizard-mega-x' } },
+      getPokemonSpriteEmojiOverrides: () => db.prepare(`
+        SELECT e.slug, f.name, e.variant, e.emoji FROM pokemon_admin_emojis e
+        JOIN pokemon_forms f ON f.slug = e.slug
+      `).all(),
+    });
+    vm.runInContext(`${source.slice(start, end)}\n${source.slice(megaStart, megaEnd)}`, context);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM pokemon_admin_emojis WHERE slug = 'charizard-mega-y'").get().n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM pokemon_admin_emojis WHERE slug = 'pikachu'").get().n, 1);
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Metagross', isShiny: true }), '<:7137:1573354926606917753>');
+    context.removeUnavailableMegaEmojiOverrides();
+    context.refreshPokemonSpriteEmojis([
+      { slug: 'charizard-mega-y', name: 'Mega Charizard Y', variant: 'normal', emoji: '<:7007:123456789012345678>' },
+    ]);
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard X' }), '<:7004:1573352645047885824>');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard Y' }), '');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard Mega Y', isShiny: true }), '');
+    db.exec('INSERT INTO market VALUES (2, 1)');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard Y' }), '<:7007:123456789012345678>');
+    db.exec('DELETE FROM market; INSERT INTO catches VALUES (2)');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard Y' }), '<:7007:123456789012345678>');
+  } finally {
+    db.close();
+  }
 });
 
 test('Pokédex lists forms once and filters Mega, Gmax, Golden, Silver and Shadow', async () => {
@@ -68,6 +137,7 @@ test('Pokédex lists forms once and filters Mega, Gmax, Golden, Silver and Shado
   const [base, mega, gmax, regional, ...specialForms] = selected;
   const releases = getDexReleaseAllowlist({
     forms: selected,
+    chambers: [{ pokemonId: 6, megaSlug: 'charizard-mega-x' }],
     events: [{ pokemon: [{ name: regional.name, golden: true }] }],
   });
   const handlers = {};
@@ -307,6 +377,8 @@ test('dex release calculation uses the live lottery schedule and recorded prize 
   const context = vm.createContext({
     ...schedule,
     getDexReleaseAllowlist,
+    CHAMBER_CONFIG: {},
+    getCurrentMegaForms: () => [],
     ALL_EVENTS: [{ ...require('../events/december-2026'), startsAt: '2999-01-01T00:00:00Z' }],
     FACTION_TEAMS: {},
     getDexPromos: () => require('../promo').getDexPromos(),

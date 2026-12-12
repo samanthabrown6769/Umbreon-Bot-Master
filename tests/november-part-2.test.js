@@ -615,11 +615,10 @@ test('chamber battles accept their displayed numbers and full multiword names', 
 });
 
 test('requested chamber Pokémon emojis distinguish base, Mega, shiny and Gmax forms', () => {
-  const ctx = vm.createContext({});
+  const ctx = vm.createContext({ isAvailableMegaSprite: () => true });
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
   const variants = [
-    ['Mega Charizard X', false, '1573352645047885824'], ['Mega Charizard Y', false, '1573352647149228163'],
-    ['Mega Charizard Y', true, '1573352649477193900'], ['Mega Charizard X', true, '1573352651763097740'],
+    ['Mega Charizard X', false, '1573352645047885824'], ['Mega Charizard X', true, '1573352651763097740'],
     ['Charizard', true, '1573352654250184814'], ['Charmeleon', true, '1573352656779346010'],
     ['Charmander', true, '1573352658972966923'], ['Mega Houndoom', true, '1573352661816840333'],
     ['Houndoom', true, '1573352674177458216'], ['Houndour', true, '1573352676811477042'],

@@ -514,7 +514,7 @@ const {
 const { loadPokemonDatabase, updatePokemonDexFiles } = require('./pokemon-database');
 const { pokemonInfoName } = require('./pokemon-names');
 const { getPokedexRegion, isPokemonInPokedexRegion } = require('./pokemon-regions');
-const { getDexReleaseAllowlist } = require('./dex-availability');
+const { getDexReleaseAllowlist, getAvailableMegaFormIds } = require('./dex-availability');
 const { getPokemonShowdownSprite } = require('./pokemon-sprites');
 const battleFx = require('./battle-effects');
 const { runTurn, runSwitchTurn, onSwitchIn, chooseEnemyMove, buildEnemyMoves } = battleFx;
@@ -3243,9 +3243,6 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   'mega charizard x': { normal: '<:7004:1573352645047885824>', shiny: '<:7005:1573352651763097740>' },
   'charizard mega x': { normal: '<:7004:1573352645047885824>', shiny: '<:7005:1573352651763097740>' },
   'charizard x mega': { normal: '<:7004:1573352645047885824>', shiny: '<:7005:1573352651763097740>' },
-  'mega charizard y': { normal: '<:7007:1573352647149228163>', shiny: '<:7008:1573352649477193900>' },
-  'charizard mega y': { normal: '<:7007:1573352647149228163>', shiny: '<:7008:1573352649477193900>' },
-  'charizard y mega': { normal: '<:7007:1573352647149228163>', shiny: '<:7008:1573352649477193900>' },
   magby: { shiny: '<:1240:1573354894289674260>' },
   staraptor: { shiny: '<:1398:1573354902917222510>' },
   bronzor: { shiny: '<:1436:1573354905098256424>' },
@@ -3263,8 +3260,6 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   },
   gimmighoul: { normal: '<:999:1579561069934944278>', golden: '<:9999:1579561068114747465>' },
   minun: { shiny: '<:1312:1573354924526403737>' },
-  'mega metagross': { shiny: '<:7137:1573354926606917753>' },
-  'metagross mega': { shiny: '<:7137:1573354926606917753>' },
   metagross: { shiny: '<:1376:1573354928511131749>' },
   metang: { shiny: '<:1375:1573354930540904589>' },
   beldum: { shiny: '<:1374:1573354932822741022>' },
@@ -3276,8 +3271,6 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   'hakamo o': { shiny: '<:1783:1573354945867026432>' },
   wynaut: { golden: '<:9360:1573354947771371601>' },
   frogadier: { normal: '<:657:1573354950073786438>' },
-  'mega zygarde': { normal: '<:7335:1567575569783193640>' },
-  'zygarde mega': { normal: '<:7335:1567575569783193640>' },
   ...Object.fromEntries([
     ['charizard', '<:7145:1581359185440940134>', '<:7146:1581359281809268776>'],
     ['cinderace', '<:7148:1581359283545841764>', '<:7149:1581359285672345770>'],
@@ -3302,7 +3295,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
     ['coalossal', '<:7199:1581359730109190325>', '<:7200:1581359732789219428>'],
     ['grimmsnarl', '<:7202:1581359735406465166>', '<:7203:1581359737457348649>'],
     ['rillaboom', '<:7205:1581359740024397834>', '<:7206:1581359742729724085>'],
-    ['sandaconda', '<:7208:1581359745481318450>', '<:7209:1573093860513423492>'],
+    ['sandaconda', '<:7208:1581359745481318450>', '<:7209:1581359747834187947>'],
     ['centiskorch', '<:7211:1581359750082334840>', '<:7212:1581359759871705290>'],
     ['duraludon', '<:7214:1581359761721532566>', '<:7215:1581359764217004032>'],
     ['inteleon', '<:7217:1581359767065207044>', '<:7218:1581359769489244210>'],
@@ -4438,6 +4431,8 @@ function getPokemonSpriteEmoji(pokemon, channel = null) {
   const rawNames = [pokemon?.name, pokemon?.form_name, pokemon?.form_slug?.replace(/-/g, ' ')]
     .map((value) => String(value || '').trim())
     .filter(Boolean);
+  if (rawNames.some((name) => /(?:^|[\s-])mega(?:$|[\s-])/i.test(name))
+      && !isAvailableMegaSprite(rawNames)) return '';
   const isShiny = Boolean(pokemon?.isShiny ?? pokemon?.is_shiny) || rawNames.some((raw) => /^shiny\s+/i.test(raw));
   const isGolden = Boolean(pokemon?.isGolden ?? pokemon?.is_golden) || rawNames.some((raw) => /^golden\s+/i.test(raw));
   const variant = isGolden ? 'golden' : isShiny ? 'shiny' : 'normal';
@@ -4524,7 +4519,66 @@ function formatFactionFavorites(factionKey) {
     .join(' ')}`;
 }
 
+function getCurrentMegaForms() {
+  return db.prepare(`
+    SELECT forms.id, forms.species_id, forms.name, forms.slug, forms.is_default,
+      (EXISTS (SELECT 1 FROM catches WHERE pokemon_id = forms.id)
+        OR EXISTS (SELECT 1 FROM market WHERE pokemon_id = forms.id AND amount > 0)
+        OR EXISTS (SELECT 1 FROM pokemon_gifts WHERE pokemon_id = forms.id)) AS owned
+    FROM pokemon_forms AS forms
+    WHERE forms.is_default = 0 AND
+      (lower(forms.slug) LIKE '%mega%' OR lower(forms.name) LIKE '%mega%')
+  `).all();
+}
+
+function removeUnavailableMegaEmojiOverrides() {
+  const migration = 'remove_unavailable_mega_emojis';
+  db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const forms = getCurrentMegaForms();
+    const available = getAvailableMegaFormIds({
+      forms, events: ALL_EVENTS, chambers: Object.values(CHAMBER_CONFIG),
+      ownedFormIds: forms.filter((form) => form.owned).map((form) => form.id),
+    });
+    const remove = db.prepare('DELETE FROM pokemon_admin_emojis WHERE slug = ?');
+    for (const form of forms) {
+      if (!available.has(form.id)) remove.run(form.slug);
+    }
+
+    // Preserve previously built-in emojis if these forms are already owned or released.
+    const legacy = [
+      ['charizard-mega-y', 'normal', '<:7007:1573352647149228163>'],
+      ['charizard-mega-y', 'shiny', '<:7008:1573352649477193900>'],
+      ['metagross-mega', 'shiny', '<:7137:1573354926606917753>'],
+      ['zygarde-mega', 'normal', '<:7335:1567575569783193640>'],
+    ];
+    const insert = db.prepare('INSERT OR IGNORE INTO pokemon_admin_emojis (slug, variant, emoji) VALUES (?, ?, ?)');
+    for (const [slug, variant, emoji] of legacy) {
+      const form = forms.find((entry) => entry.slug === slug);
+      if (form && available.has(form.id)) insert.run(slug, variant, emoji);
+    }
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  })();
+}
+
+removeUnavailableMegaEmojiOverrides();
 refreshPokemonSpriteEmojis(getPokemonSpriteEmojiOverrides());
+
+function isAvailableMegaSprite(rawNames) {
+  const forms = getCurrentMegaForms();
+  const available = getAvailableMegaFormIds({
+    forms, events: ALL_EVENTS, chambers: Object.values(CHAMBER_CONFIG),
+    ownedFormIds: forms.filter((form) => form.owned).map((form) => form.id),
+  });
+  const normalize = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const names = rawNames.map((name) => normalize(name.replace(/^(?:shiny|golden)\s+/i, '')));
+  return forms.some((form) => {
+    if (!available.has(form.id)) return false;
+    const [base, variant = ''] = form.slug.split('-mega');
+    const keys = [form.name, form.slug, `mega-${base}${variant}`, `${base}${variant}-mega`].map(normalize);
+    return names.some((name) => keys.includes(name));
+  });
+}
 
 function getCurrentDexReleases(forms) {
   const lotteryHistory = db.prepare('SELECT species_id FROM lottery_golden_prize_history').all();
@@ -4536,6 +4590,8 @@ function getCurrentDexReleases(forms) {
   return getDexReleaseAllowlist({
     forms,
     events: ALL_EVENTS,
+    chambers: Object.values(CHAMBER_CONFIG),
+    ownedMegaFormIds: getCurrentMegaForms().filter((form) => form.owned).map((form) => form.id),
     promos: getDexPromos(),
     pastPromos: getPastPromos(),
     factionTeams: Object.values(FACTION_TEAMS),

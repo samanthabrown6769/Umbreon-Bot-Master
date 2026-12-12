@@ -298,8 +298,8 @@ test('provided World Boss reward sprite emojis preserve variant and form distinc
     '<:7176:1581359694314741780>');
 });
 
-test('new Pokémon sprite emojis preserve existing variants and distinguish Mega Metagross', () => {
-  const ctx = vm.createContext({});
+test('new Pokémon sprite emojis preserve existing variants', () => {
+  const ctx = vm.createContext({ isAvailableMegaSprite: () => true });
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
   const shiny = {
     Magby: '<:1240:1573354894289674260>', Mudkip: '<:1258:1573354896286163114>',
@@ -309,8 +309,6 @@ test('new Pokémon sprite emojis preserve existing variants and distinguish Mega
     Galvantula: '<:1596:1573354913436799096>', Joltik: '<:1595:1573354915529756833>',
     Shelmet: '<:1616:1573354917760868473>', Larvesta: '<:1636:1573354920055275601>',
     Skitty: '<:1300:1573354922215215246>', Minun: '<:1312:1573354924526403737>',
-    'Mega Metagross': '<:7137:1573354926606917753>',
-    'Metagross Mega': '<:7137:1573354926606917753>',
     Metagross: '<:1376:1573354928511131749>', Metang: '<:1375:1573354930540904589>',
     Beldum: '<:1374:1573354932822741022>', Pancham: '<:1674:1573354935033266236>',
     Buizel: '<:1418:1573354937386012712>', Swadloon: '<:1541:1573354939340689538>',
