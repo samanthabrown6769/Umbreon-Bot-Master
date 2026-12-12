@@ -22791,6 +22791,7 @@ async function handleMessageCreate(message) {
       const formEntryRows = alternateForms.filter((pokemon) => dexReleases.formIds.has(pokemon.id)
         && (/gmax|gigantamax|eternamax|\bmega\b/i.test(`${pokemon.name} ${pokemon.form_slug}`)
           || /^(silver|shadow)$/i.test(pokemon.rarity)
+          || dexReleases.checklistFormIds.has(pokemon.id)
           || ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug)));
       for (const pokemon of formEntryRows) {
         const numbers = dexNumberByFormId.get(pokemon.id);

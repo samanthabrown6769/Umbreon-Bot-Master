@@ -209,7 +209,7 @@ test('Pokédex lists forms once and filters Mega, Gmax, Golden, Silver and Shado
   assert.doesNotMatch(description, /Shiny Charizard Gmax/);
   assert.match(description, /Silver Lapras/);
   assert.match(description, /Shadow Groudon/);
-  assert.match(initial.embeds[0].data.footer.text, /Total: 9 • Unique: 2\/9/);
+  assert.match(initial.embeds[0].data.footer.text, /Total: 11 • Unique: 2\/11/);
   const buttons = initial.components.flatMap((row) => row.toJSON().components);
   for (const [rarity, id] of [['golden', '123456789012345671'], ['silver', '123456789012345672'], ['shadow', '123456789012345673']]) {
     assert.equal(buttons.find((button) => button.custom_id === `pokedex:rarity:${rarity}`).emoji.id, id);
@@ -232,19 +232,102 @@ test('Pokédex lists forms once and filters Mega, Gmax, Golden, Silver and Shado
   }
 });
 
-test('future event checklists do not release forms early', () => {
+test('all next event checklist entries resolve to available dex forms', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const event = require('../events/december-2026');
+  const numbers = getPokemonDexNumbers(catalog);
   const releases = getDexReleaseAllowlist({
-    forms,
-    events: [{
-      startsAt: '2999-01-01T00:00:00.000Z',
-      pokemon: [{ name: 'Pikachu Cosplay', matchNames: ['Pikachu Cosplay'] }],
-    }],
+    forms: catalog, events: require('../events').EVENTS, now: Date.parse('2026-12-12T00:00:00Z'),
   });
-
-  assert.deepEqual([...releases.formIds], []);
+  const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  for (const entry of event.pokemon) {
+    const names = new Set(entry.matchNames.map(normalize));
+    const form = catalog.find((candidate) => names.has(normalize(candidate.name)) || names.has(normalize(candidate.slug)));
+    assert.ok(form, entry.name);
+    assert.ok(form.is_default || releases.checklistFormIds.has(form.id), entry.name);
+    assert.ok(form.is_default || releases.formIds.has(form.id), entry.name);
+    assert.ok(numbers.get(form.id)?.dexNumber, entry.name);
+    if (entry.shiny) assert.ok(numbers.get(form.id)?.shinyDexNumber, entry.name);
+  }
 });
 
-test('upcoming event Golden and Silver/Shadow rewards are visible without releasing other forms', () => {
+test('upcoming checklist forms appear in the Pokédex and their normal and shiny rarity filters', async () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const bySlug = (slug) => catalog.find((form) => form.slug === slug);
+  const base = bySlug('scream-tail');
+  const alternates = ['floette-eternal', 'kyogre-primal', 'articuno-galar', 'necrozma-ultra',
+    'arceus-water', 'greninja-ash'].map(bySlug);
+  const selected = [base, ...alternates];
+  const releases = getDexReleaseAllowlist({
+    forms: selected, events: require('../events').EVENTS, now: Date.parse('2026-12-12T00:00:00Z'),
+  });
+  const handlers = {};
+  const edits = [];
+  let initial;
+  const user = { id: 'trainer', username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const context = vm.createContext({
+    command: 'pokedex', args: [], requestedDexRegion: null,
+    message: {
+      author: user, channel: {}, mentions: { users: { first: () => null } },
+      reply: async (payload) => {
+        initial = payload;
+        return {
+          edit: async (value) => edits.push(value),
+          createMessageComponentCollector: () => ({ on: (event, callback) => { handlers[event] = callback; } }),
+        };
+      },
+    },
+    db: { prepare: (sql) => ({ all: () => {
+      if (sql.includes('pokemon_user_seen_counts') || sql.includes('FROM catches')) return [];
+      if (sql.includes('WHERE is_default = 1')) return [{ ...base, form_slug: base.slug }];
+      if (sql.includes('WHERE is_default = 0')) return alternates.map((form) => ({ ...form, form_slug: form.slug }));
+      return selected;
+    } }) },
+    getCurrentDexReleases: () => releases, getPokemonDexNumbers, getGoldenDexNumber, isGoldenFormSupported,
+    isPokemonVariantRemoved: () => false,
+    getDisplayRarity: (rarity, _name, shiny) => shiny ? 'Shiny' : rarity,
+    getPokedexEntryEmojis: () => '', isPokemonInPokedexRegion: () => true,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, RARITY_EMOJIS: {}, console,
+  });
+  const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf("    if (\n      command === 'pokedex'");
+  const end = source.indexOf("\n    if (command === 'balldex'", start);
+  assert.ok(start >= 0 && end > start);
+  await vm.runInContext(`(async () => { ${source.slice(start, end)} })()`, context);
+  for (const form of selected) assert.ok(initial.embeds[0].data.description.includes(form.name), form.slug);
+  const click = async (rarity) => {
+    await handlers.collect({ user, customId: `pokedex:rarity:${rarity}`, deferUpdate: async () => {} });
+    return edits.at(-1).embeds[0].data.description;
+  };
+  const rare = await click('rare');
+  assert.match(rare, /Floette Eternal/);
+  assert.doesNotMatch(rare, /Shiny Floette Eternal|Kyogre Primal/);
+  const legendary = await click('legendary');
+  for (const slug of ['kyogre-primal', 'articuno-galar', 'necrozma-ultra', 'arceus-water']) {
+    assert.ok(legendary.includes(bySlug(slug).name), slug);
+  }
+  assert.doesNotMatch(legendary, /Shiny /);
+  assert.match(await click('super rare'), /Greninja Ash/);
+  const shiny = await click('shiny');
+  assert.match(shiny, /Shiny Greninja Ash/);
+  assert.match(shiny, /Shiny Floette Eternal/);
+});
+
+test('only the next upcoming checklist releases forms, which remain listed afterward', () => {
+  const laterForm = { id: 4, species_id: 25, name: 'Pikachu Costume', slug: 'pikachu-costume', is_default: 0 };
+  const events = [
+    { startsAt: '2027-01-01T00:00:00Z', pokemon: [{ name: 'Pikachu Cosplay' }] },
+    { startsAt: '2028-01-01T00:00:00Z', pokemon: [{ name: 'Pikachu Costume' }] },
+  ];
+  const options = { forms: [...forms, laterForm], events };
+  const upcoming = getDexReleaseAllowlist({ ...options, now: Date.parse('2026-12-12T00:00:00Z') });
+  assert.deepEqual([...upcoming.formIds], [2]);
+  assert.deepEqual([...upcoming.checklistFormIds], [2]);
+  const active = getDexReleaseAllowlist({ ...options, now: Date.parse('2027-01-01T00:00:00Z') });
+  assert.deepEqual([...active.checklistFormIds], [2, 4]);
+});
+
+test('upcoming event Golden and Silver/Shadow rewards remain visible alongside next checklist forms', () => {
   const catalog = require('../data/pokemon-catalog.json');
   const bySlug = (slug) => catalog.find((form) => form.slug === slug);
   const releases = getDexReleaseAllowlist({
@@ -265,7 +348,8 @@ test('upcoming event Golden and Silver/Shadow rewards are visible without releas
   for (const slug of ['silver-lapras', 'shadow-groudon', 'shadow-kyogre', 'shadow-lugia']) {
     assert.ok(releases.formIds.has(bySlug(slug).id), slug);
   }
-  assert.equal(releases.formIds.has(bySlug('pikachu-cosplay').id), false);
+  assert.equal(releases.formIds.has(bySlug('pikachu-cosplay').id), true);
+  assert.equal(releases.checklistFormIds.has(bySlug('pikachu-cosplay').id), true);
 });
 
 test('dex promos include configured promotions independently of their schedule', () => {
@@ -278,6 +362,8 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
   const numbers = getPokemonDexNumbers(catalog);
   const releases = getDexReleaseAllowlist({
     forms: catalog,
+    events: require('../events').EVENTS,
+    now: Date.parse('2026-12-12T00:00:00Z'),
     promos: require('../promo').getDexPromos(),
     releasedGoldenNames: ['Happiny'],
   });
@@ -307,11 +393,15 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
     ['happiny', ['golden', 'happiny']],
     ['silver-lapras', [String(numbers.get(catalog.find((form) => form.slug === 'silver-lapras').id).dexNumber)]],
     ['shadow-groudon', ['shadow', 'groudon']],
+    ['floette-eternal', ['floette', 'eternal']],
+    ['kyogre-primal', [String(numbers.get(catalog.find((form) => form.slug === 'kyogre-primal').id).dexNumber)]],
+    ['greninja-ash', ['shiny', 'greninja', 'ash']],
   ]) {
     context.args = args;
     const result = await context.search();
     assert.equal(result.selectedPokemon.slug, slug);
     if (['groudon', 'delibird', 'happiny'].includes(slug)) assert.equal(result.goldenEntry, true);
+    if (slug === 'greninja-ash') assert.equal(result.shinyEntry, true);
   }
   context.args = ['shiny', 'silver', 'lapras'];
   assert.match(await context.search(), /No Pokémon or form found/);

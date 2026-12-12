@@ -50,6 +50,7 @@ function getDexReleaseAllowlist({
   distributedGoldenForms = [],
   lotteryGoldenSpeciesIds = [],
   releasedGoldenNames = [],
+  now = Date.now(),
 }) {
   const formsByName = new Map();
   for (const form of forms) {
@@ -58,18 +59,25 @@ function getDexReleaseAllowlist({
     }
   }
 
-  const availableMegaFormIds = getAvailableMegaFormIds({ forms, events, chambers, ownedFormIds: ownedMegaFormIds });
+  const availableMegaFormIds = getAvailableMegaFormIds({ forms, events, chambers, ownedFormIds: ownedMegaFormIds, now });
   const formIds = new Set(availableMegaFormIds);
+  const checklistFormIds = new Set();
+  const nextEventStart = Math.min(...events
+    .map((event) => Date.parse(event.startsAt))
+    .filter((start) => Number.isFinite(start) && start > now));
   for (const form of forms) {
     if (!form.is_default && (isGmax(form)
         || /^(silver|shadow)$/i.test(form.rarity || ''))) formIds.add(form.id);
   }
   const goldenFormIds = new Set();
   const goldenSpeciesIds = new Set();
-  const addReleasedForm = (name, isGolden = false) => {
+  const addReleasedForm = (name, isGolden = false, isChecklist = false) => {
     const form = formsByName.get(normalizeDexName(name).replace(/^(golden|shiny)/, ''));
     if (!form || (isMega(form) && !availableMegaFormIds.has(form.id))) return;
-    if (!form.is_default) formIds.add(form.id);
+    if (!form.is_default) {
+      formIds.add(form.id);
+      if (isChecklist) checklistFormIds.add(form.id);
+    }
     if (isGolden) {
       goldenFormIds.add(form.id);
       if (form.is_default) goldenSpeciesIds.add(form.species_id);
@@ -80,12 +88,14 @@ function getDexReleaseAllowlist({
   };
 
   for (const event of events) {
-    const future = event.startsAt && Date.parse(event.startsAt) > Date.now();
+    const startsAt = Date.parse(event.startsAt);
+    const future = Number.isFinite(startsAt) && startsAt > now;
+    const checklistEligible = !future || startsAt === nextEventStart;
     for (const entry of event.pokemon || []) {
       const golden = Boolean(entry.golden || entry.isGolden || /^golden\s/i.test(entry.name || ''));
-      if (future && !golden) continue;
+      if (!checklistEligible && !golden) continue;
       for (const name of entry.matchNames || [entry.name]) {
-        addReleasedForm(name, golden);
+        addReleasedForm(name, golden, checklistEligible);
       }
     }
     for (const reward of Object.values(event.rewards || {})) {
@@ -143,7 +153,7 @@ function getDexReleaseAllowlist({
     }
   }
 
-  return { formIds, goldenFormIds, goldenSpeciesIds };
+  return { formIds, checklistFormIds, goldenFormIds, goldenSpeciesIds };
 }
 
 module.exports = { getDexReleaseAllowlist, getAvailableMegaFormIds };
