@@ -8,6 +8,32 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 
+test('requested late species Dex numbers resolve uniquely without renumbering other variants', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const rarities = require('../data/pokemon-rarities.json');
+  const baseEntries = require('../pokemon-database/base-dex.json');
+  const { getPokemonDexNumbers, getGoldenDexNumber } = require('../pokemon-dex-numbers');
+  const numbers = getPokemonDexNumbers(catalog);
+  for (const [slug, oldNumber, dexNumber, shinyNumber] of [
+    ['raging-bolt', 8304, 8179, 8305],
+    ['iron-boulder', 8306, 8182, 8307],
+    ['iron-crown', 8308, 8185, 8309],
+    ['terapagos', 8310, 8188, 8311],
+  ]) {
+    const pokemon = catalog.find((entry) => entry.slug === slug);
+    assert.deepEqual(numbers.get(pokemon.id), { dexNumber, shinyDexNumber: shinyNumber });
+    assert.equal(getGoldenDexNumber(pokemon.species_id, slug), 9000 + pokemon.species_id);
+    assert.equal(rarities.find((entry) => entry.id === pokemon.id).dex_number, dexNumber);
+    assert.equal(baseEntries.find((entry) => entry.slug === slug).dex_number, dexNumber);
+    assert.deepEqual(catalog.filter((entry) => {
+      const dex = numbers.get(entry.id);
+      return dex.dexNumber === dexNumber || dex.shinyDexNumber === dexNumber
+        || getGoldenDexNumber(entry.species_id, entry.slug) === dexNumber;
+    }).map((entry) => entry.slug), [slug]);
+    assert.equal([...numbers.values()].some((dex) => dex.dexNumber === oldNumber || dex.shinyDexNumber === oldNumber), false);
+  }
+});
+
 test('selected Golden base entries use their normal Dex number plus two without collisions', () => {
   const catalog = require('../data/pokemon-catalog.json');
   const { getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber } = require('../pokemon-dex-numbers');

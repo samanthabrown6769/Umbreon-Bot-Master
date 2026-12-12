@@ -25559,7 +25559,7 @@
     "base_spdef": 89,
     "animated_sprite": "https://assets.pokestats.gg/pokeapi/v1/pokemon/other/showdown/1021.gif",
     "shiny_animated_sprite": "https://assets.pokestats.gg/pokeapi/v1/pokemon/other/showdown/shiny/1021.gif",
-    "dex_number": 8304
+    "dex_number": 8179
   },
   {
     "id": 1022,
@@ -25584,7 +25584,7 @@
     "generation": "generation-ix",
     "base_spa": 68,
     "base_spdef": 108,
-    "dex_number": 8306
+    "dex_number": 8182
   },
   {
     "id": 1023,
@@ -25609,7 +25609,7 @@
     "generation": "generation-ix",
     "base_spa": 122,
     "base_spdef": 108,
-    "dex_number": 8308
+    "dex_number": 8185
   },
   {
     "id": 1024,
@@ -25636,7 +25636,7 @@
     "base_spdef": 85,
     "animated_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1792508785/terapagos-ezgif.com-resize.webp",
     "shiny_animated_sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1792508785/terapagosshiny-ezgif.com-resize.webp",
-    "dex_number": 8310
+    "dex_number": 8188
   },
   {
     "id": 1025,

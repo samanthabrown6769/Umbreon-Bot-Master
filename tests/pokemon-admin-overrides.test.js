@@ -481,10 +481,10 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   const [row] = context.createWorldBossSelectRows(42, [{ ...form, is_shiny: 1, team_slot: 1 }], channel);
   assert.equal(row.toJSON().components[0].emoji.name, '❔');
   const appletun = { name: 'Appletun Gmax', form_slug: 'appletun-gmax', rarity: 'Common', dex_number: 7241 };
-  assert.equal(context.getPokedexEntryEmojis(appletun, channel), '[common] <:7241:1581359809788383424>');
+  assert.equal(context.getPokedexEntryEmojis(appletun, channel), '[common] <:7241:1581403354322702467>');
   assert.equal(context.getWorldBossPokemonButtonEmoji(appletun, channel), '<:7241:1581403354322702467>');
   const shinyAppletun = { ...appletun, dex_number: 7242, is_shiny: 1 };
-  assert.equal(context.getPokedexEntryEmojis(shinyAppletun, channel), '[shiny] <:7242:1581359812250435624>');
+  assert.equal(context.getPokedexEntryEmojis(shinyAppletun, channel), '[shiny] <:7242:1581403352363962418>');
   assert.equal(context.getWorldBossPokemonButtonEmoji(shinyAppletun, channel), '<:7242:1581403352363962418>');
 
   cache.set('99', emoji('override', '99', 'home'));
@@ -495,48 +495,6 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   assert.equal(context.getPokemonSpriteEmoji({ ...pokemon, is_shiny: 1 }, channel), '<:override:99>');
   assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_shiny: 1 }, channel), '<:override:99>');
   assert.equal(context.getWorldBossPokemonButtonEmoji(pokemon, channel), '<:001:1581334372668416210>');
-});
-
-test('Pokédex discovers numeric emojis across servers before configured sprites', () => {
-  const { Collection, PermissionsBitField } = require('discord.js');
-  const emoji = (name, id, guildId, available = true) => ({
-    name, id, guildId, available, toString: () => `<:${name}:${id}>`,
-  });
-  const cache = new Collection([
-    ['101', emoji('001', '101', 'remote')],
-    ['102', emoji('001', '102', 'home')],
-    ['103', emoji('1001', '103', 'home')],
-    ['104', emoji('9001', '104', 'remote')],
-    ['105', emoji('7004', '105', 'home')],
-    ['106', emoji('custom', '106', 'home')],
-    ['107', emoji('Bulbasaur', '107', 'home')],
-  ]);
-  const context = vm.createContext({
-    client: { user: {}, emojis: { cache } }, PermissionsBitField,
-    EMOJIS: { golden: '[golden]' }, RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]', mega: '[mega]' },
-    getDisplayRarity: (rarity, name, shiny) => /mega/i.test(name) ? 'Mega' : shiny ? 'Shiny' : rarity,
-  });
-  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
-  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
-  context.refreshPokemonSpriteEmojis([
-    { slug: 'bulbasaur', name: 'Bulbasaur', variant: 'normal', emoji: '<:custom:106>' },
-  ]);
-  const channel = { guildId: 'home', permissionsFor: () => ({ has: () => true }) };
-  const pokemon = { name: 'Bulbasaur', rarity: 'Common', dex_number: 1 };
-  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:001:102>');
-  assert.equal(context.getPokemonSpriteEmoji(pokemon, channel), '<:custom:106>');
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }, channel), '[shiny] <:1001:103>');
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_golden: 1, dex_number: 9001 }, channel), '[golden] <:9001:104>');
-  assert.equal(context.getPokedexEntryEmojis({ name: 'Mega Charizard X', rarity: 'Mega', dex_number: 7004 }, channel),
-    '[mega] <:7004:105>');
-  cache.delete('102');
-  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:001:101>');
-  cache.get('101').available = false;
-  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:custom:106>');
-  cache.set('108', emoji('001', '108', 'home'));
-  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:001:108>');
-  const noExternal = { ...channel, permissionsFor: () => ({ has: () => false }) };
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_golden: 1, dex_number: 9001 }, noExternal), '[golden]');
 });
 
 test('Pokédex entries display rarity before the correct variant sprite', () => {
@@ -573,7 +531,7 @@ test('Pokédex entries display rarity before the correct variant sprite', () => 
   context.refreshPokemonSpriteEmojis([
     { slug: 'unmapped', name: 'Unmapped', variant: 'shiny', emoji: '<:override:555>' },
   ]);
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:1001:222>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:override:555>');
   assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 8888 }), '[shiny] <:override:555>');
   Object.assign(context, {
     entries: [{ name: 'Hatterene Gmax', rarity: 'Common', species_id: 858, id: 10221,

@@ -143,10 +143,10 @@ const SCREENSHOT_GMAX_DEX_NUMBERS = [
 const LATE_SPECIES_DEX_NUMBERS = [
   ['archaludon', 8300],
   ['hydrapple', 8302],
-  ['raging-bolt', 8304],
-  ['iron-boulder', 8306],
-  ['iron-crown', 8308],
-  ['terapagos', 8310],
+  ['raging-bolt', 8179, 8305],
+  ['iron-boulder', 8182, 8307],
+  ['iron-crown', 8185, 8309],
+  ['terapagos', 8188, 8311],
   ['pecharunt', 8312],
 ];
 const GOLDEN_BASE_DEX_NUMBER_OVERRIDES = new Map([
@@ -293,7 +293,7 @@ const SHINY_DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
   ['greninja-ash', 7541],
   ...[...SCREENSHOT_MEGA_DEX_NUMBERS, ...SCREENSHOT_GMAX_DEX_NUMBERS]
     .map(([slug, dexNumber]) => [slug, dexNumber + 1]),
-  ...LATE_SPECIES_DEX_NUMBERS.map(([slug, dexNumber]) => [slug, dexNumber + 1]),
+  ...LATE_SPECIES_DEX_NUMBERS.map(([slug, dexNumber, shinyDexNumber]) => [slug, shinyDexNumber ?? dexNumber + 1]),
   ['archaludon', 8171],
 ]);
 const DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
