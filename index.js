@@ -1702,6 +1702,19 @@ const FACTION_RANK_ICONS = {
   Leader: '<:factionleader:1581300204643295272>',
 };
 
+const FACTION_EMOJI_GUILD_ID = '1560102297198006274';
+
+function getFactionServerEmoji(name) {
+  return client.guilds.cache.get(FACTION_EMOJI_GUILD_ID)?.emojis.cache.find((emoji) => emoji.name === name)
+    || client.emojis.cache.find((emoji) => emoji.name === name);
+}
+
+function getFactionRankIcon(rank) {
+  return getFactionServerEmoji(`faction${rank.toLowerCase()}`)?.toString()
+    || FACTION_RANK_ICONS[rank]
+    || '';
+}
+
 
 function getTrainerIconLabel(userId) {
   const selected = getSelectedBattleIcon(userId);
@@ -3310,6 +3323,15 @@ function refreshPokemonSpriteEmojis(rows) {
   }
 }
 
+function resolveFactionServerEmoji(emoji) {
+  const match = emoji.match(/^<(a?):([a-zA-Z0-9_]+):(\d+)>$/);
+  if (!match || typeof client === 'undefined') return emoji;
+  const guildEmoji = client.guilds?.cache?.get('1560102297198006274')?.emojis?.cache
+    ?.find((candidate) => candidate.name === match[2]);
+  const cachedEmoji = guildEmoji || client.emojis?.cache?.find((candidate) => candidate.name === match[2]);
+  return cachedEmoji?.toString() || emoji;
+}
+
 function getPokemonSpriteEmoji(pokemon) {
   const rawNames = [pokemon?.name, pokemon?.form_name, pokemon?.form_slug?.replace(/-/g, ' ')]
     .map((value) => String(value || '').trim())
@@ -3320,7 +3342,7 @@ function getPokemonSpriteEmoji(pokemon) {
   for (const raw of rawNames) {
     const name = raw.replace(/^(?:shiny|golden)\s+/i, '').toLowerCase().replace(/-/g, ' ');
     const override = pokemonSpriteEmojiOverrides.get(name)?.[variant];
-    if (override) return override;
+    if (override) return resolveFactionServerEmoji(override);
   }
   let species = null;
   // Try every available name (display name, form name, slug) and keep the most specific match.
@@ -3337,9 +3359,9 @@ function getPokemonSpriteEmoji(pokemon) {
   }
   if (!species) return '';
   const variants = POKEMON_SPRITE_EMOJIS[species];
-  if (isGolden) return variants.golden || '';
-  if (isShiny) return variants.shiny || '';
-  return variants.normal || '';
+  if (isGolden) return resolveFactionServerEmoji(variants.golden || '');
+  if (isShiny) return resolveFactionServerEmoji(variants.shiny || '');
+  return resolveFactionServerEmoji(variants.normal || '');
 }
 
 function formatFactionFavorites(factionKey) {
@@ -12590,7 +12612,7 @@ async function handleStatsCommand(message, args) {
   const relativeDate = `<t:${Math.floor(joinedTimestamp / 1000)}:R>`;
   const targetFaction = getUserFaction(target.id);
   const factionLabel = targetFaction
-    ? `${targetFaction.team.emoji} ${targetFaction.team.name} — ${FACTION_RANK_ICONS[targetFaction.rank] || ''} ${targetFaction.rank}`
+    ? `${targetFaction.team.emoji} ${targetFaction.team.name} — ${getFactionRankIcon(targetFaction.rank)} ${targetFaction.rank}`
     : 'None';
   const targetClan = user.clan ? getPlayerClan(target.id) : null;
   const clanRole = !targetClan
@@ -23570,9 +23592,8 @@ async function handleMessageCreate(message) {
         const promoted = promotions.map((p) =>
           `🎉 **PROMOTION!** You ranked up from **${p.from}** to **${p.to}**! \`${p.cost.toLocaleString()}\` points were consumed.`
         ).join('\n');
-        const rankIcons = FACTION_RANK_ICONS;
         const progress = rankInfo.next
-          ? `Next rank: ${rankIcons[rankInfo.next] || ''} ${rankInfo.next}\nProgress: ${team.emoji} ${faction.points.toLocaleString()} / ${rankInfo.cost.toLocaleString()} points`
+          ? `Next rank: ${getFactionRankIcon(rankInfo.next)} ${rankInfo.next}\nProgress: ${team.emoji} ${faction.points.toLocaleString()} / ${rankInfo.cost.toLocaleString()} points`
           : 'MAX RANK ACHIEVED (Leader)';
         const leaders = getFactionLeaders(faction.faction_key);
         const nameCache = new Map();
@@ -23589,7 +23610,7 @@ async function handleMessageCreate(message) {
             lines.push(`**${await nameOf(entry.userId)}**\n${entry.points.toLocaleString()} points`);
           }
           leaderFields.push({
-            name: `${rankIcons[rankName] || ''} ${rankName} (${info.count.toLocaleString()})`,
+            name: `${getFactionRankIcon(rankName)} ${rankName} (${info.count.toLocaleString()})`,
             value: lines.length ? lines.join('\n\n') : '*No members*',
             inline: true,
           });
@@ -23604,7 +23625,7 @@ async function handleMessageCreate(message) {
           .setDescription(
             (promoted ? `${promoted}\n\n` : '') +
             `Member: ${getTrainerIconEmoji(userId)} ${message.author.username}\n` +
-            `Rank: ${rankIcons[faction.rank] || ''} ${faction.rank}\n` +
+            `Rank: ${getFactionRankIcon(faction.rank)} ${faction.rank}\n` +
             `Points: ${team.emoji} ${faction.points.toLocaleString()}\n\n` +
             `${progress}\n\n` +
             `**${team.name} Information**\n` +
@@ -23635,7 +23656,7 @@ async function handleMessageCreate(message) {
               `\n\n${Object.keys(FACTION_RANKS).map((rank) => {
                 const entries = Object.entries(FACTION_SHOP_ITEMS).filter(([, item]) => item.rank === rank);
                 if (!entries.length) return '';
-                return `${FACTION_RANK_ICONS[rank] || ''} **${rank} buyables**${rank === 'Admin' ? ' (Admin rank or higher)' : ''}\n` +
+                return `${getFactionRankIcon(rank)} **${rank} buyables**${rank === 'Admin' ? ' (Admin rank or higher)' : ''}\n` +
                   entries.map(([id, item]) =>
                     `\`ID: ${id}\` ${EMOJIS[item.name.replace(/\s+/g, '').toLowerCase()] || ''} ${item.name}` +
                     `${item.evStat ? ` (${FACTION_BERRY_EV_LABELS[item.evStat]})` : ''}: ` +
