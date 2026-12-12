@@ -299,7 +299,7 @@ test('provided World Boss reward sprite emojis preserve variant and form distinc
 });
 
 test('new Pokémon sprite emojis preserve existing variants', () => {
-  const ctx = vm.createContext({ isAvailableMegaSprite: () => true });
+  const ctx = vm.createContext({});
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
   const shiny = {
     Magby: '<:1240:1573354894289674260>', Mudkip: '<:1258:1573354896286163114>',

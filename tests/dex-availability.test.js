@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { getDexReleaseAllowlist, getAvailableMegaFormIds } = require('../dex-availability');
+const { getDexReleaseAllowlist } = require('../dex-availability');
 const {
-  getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber, isGoldenFormSupported,
+  getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber, isGoldenFormSupported, isMega,
 } = require('../pokemon-dex-numbers');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder } = require('discord.js');
 
@@ -74,7 +74,7 @@ test('only configured and owned Mega forms are released; Gmax forms remain avail
   assert.equal(releases.goldenSpeciesIds.size, 0);
 });
 
-test('unreleased Mega sprite entries are hidden globally while owned and listed forms retain them', () => {
+test('Mega sprite overrides are removed and cannot appear through cache or listing fallbacks', () => {
   const Database = require('better-sqlite3');
   const db = new Database(':memory:');
   try {
@@ -89,10 +89,11 @@ test('unreleased Mega sprite entries are hidden globally while owned and listed 
         (1, 6, 'Mega Charizard X', 'charizard-mega-x', 0),
         (2, 6, 'Mega Charizard Y', 'charizard-mega-y', 0),
         (3, 376, 'Mega Metagross', 'metagross-mega', 0);
-      INSERT INTO catches VALUES (3);
+      INSERT INTO catches VALUES (1), (3);
       INSERT INTO pokemon_admin_emojis VALUES
         ('charizard-mega-x', 'normal', '<:7004:123456789012345679>'),
         ('charizard-mega-y', 'normal', '<:7007:123456789012345678>'),
+        ('metagross-mega', 'shiny', '<:7137:123456789012345676>'),
         ('pikachu', 'normal', '<:025:123456789012345677>');
     `);
     const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
@@ -102,28 +103,47 @@ test('unreleased Mega sprite entries are hidden globally while owned and listed 
     const megaEnd = source.indexOf('\nfunction getCurrentDexReleases(', megaStart);
     assert.ok(start >= 0 && end > start && megaStart >= 0 && megaEnd > megaStart);
     const context = vm.createContext({
-      db, getAvailableMegaFormIds, ALL_EVENTS: [],
-      CHAMBER_CONFIG: { charizardx: { pokemonId: 6, megaSlug: 'charizard-mega-x' } },
+      db, isMega,
       getPokemonSpriteEmojiOverrides: () => db.prepare(`
         SELECT e.slug, f.name, e.variant, e.emoji FROM pokemon_admin_emojis e
         JOIN pokemon_forms f ON f.slug = e.slug
       `).all(),
     });
     vm.runInContext(`${source.slice(start, end)}\n${source.slice(megaStart, megaEnd)}`, context);
-    assert.equal(db.prepare("SELECT count(*) AS n FROM pokemon_admin_emojis WHERE slug = 'charizard-mega-y'").get().n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM pokemon_admin_emojis WHERE slug LIKE '%-mega%'").get().n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM pokemon_admin_emojis WHERE slug = 'pikachu'").get().n, 1);
-    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Metagross', isShiny: true }), '<:7137:1573354926606917753>');
-    context.removeUnavailableMegaEmojiOverrides();
+    assert.equal(db.prepare("SELECT count(*) AS n FROM migration_flags WHERE name = 'remove_all_mega_sprite_emojis'").get().n, 1);
+    context.removeMegaEmojiOverrides();
     context.refreshPokemonSpriteEmojis([
+      { slug: 'charizard-mega-x', name: 'Mega Charizard X', variant: 'normal', emoji: '<:7004:123456789012345679>' },
       { slug: 'charizard-mega-y', name: 'Mega Charizard Y', variant: 'normal', emoji: '<:7007:123456789012345678>' },
     ]);
-    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard X' }), '<:7004:1573352645047885824>');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard X' }), '');
     assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard Y' }), '');
     assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard Mega Y', isShiny: true }), '');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Nickname', slug: 'charizard-mega-x' }), '');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Metagross', isShiny: true }), '');
+    assert.notEqual(context.getPokemonSpriteEmoji({ name: 'Yanmega' }), '');
     db.exec('INSERT INTO market VALUES (2, 1)');
-    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard Y' }), '<:7007:123456789012345678>');
-    db.exec('DELETE FROM market; INSERT INTO catches VALUES (2)');
-    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard Y' }), '<:7007:123456789012345678>');
+    assert.equal(context.getPokemonSpriteEmoji({ name: 'Mega Charizard Y' }), '');
+
+    Object.assign(context, {
+      getDexNumbersByFormId: () => new Map([[1, { dexNumber: 7004 }]]),
+      getDisplayRarity: (rarity) => rarity,
+      RARITY_EMOJIS: { mega: 'M', common: 'C' }, EMOJIS: {},
+      MEGA_SPECIES_EMOJIS: { gengar: 'G' },
+      client: { emojis: { cache: { find: () => ({ toString: () => 'cached' }) } } },
+    });
+    const marketStart = source.indexOf('function getMarketListingEmojis(');
+    const marketEnd = source.indexOf('\nfunction getCollectionDexNumber(', marketStart);
+    vm.runInContext(source.slice(marketStart, marketEnd), context);
+    assert.equal(context.getMarketListingEmojis({ pokemon_id: 1, name: 'Mega Gengar', rarity: 'Mega' }), 'M ');
+    const pcStart = source.indexOf('      const lineFor = (pokemon) => {');
+    const pcEnd = source.indexOf('\n      const pageEmbed =', pcStart);
+    vm.runInContext(`function renderPcLine(pokemon) { ${source.slice(pcStart, pcEnd)} return lineFor(pokemon); }`, context);
+    context.getPokemonSpriteEmoji = () => '';
+    assert.doesNotMatch(context.renderPcLine({ dex_number: 7004, name: 'Mega Gengar', rarity: 'Mega' }), / M G /);
+    assert.match(context.renderPcLine({ dex_number: 94, name: 'Gengar', rarity: 'Common' }), / C G /);
   } finally {
     db.close();
   }

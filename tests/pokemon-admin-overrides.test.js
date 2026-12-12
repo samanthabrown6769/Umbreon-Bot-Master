@@ -465,11 +465,11 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_golden: 1 }, channel),
     '<:9001:1562255800372699228>');
   const form = { pokemon_id: 10001, name: 'Unknown Mega', form_slug: 'bulbasaur-mega' };
-  assert.equal(context.getWorldBossPokemonButtonEmoji(form, channel), '<:7001:14>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji(form, channel), '❔');
   assert.equal(context.getWorldBossPokemonButtonEmoji({ ...form, is_shiny: 1 }, channel), '❔');
   cache.set('1580000000000000016', emoji('7002', '1580000000000000016', 'home'));
   const [row] = context.createWorldBossSelectRows(42, [{ ...form, is_shiny: 1, team_slot: 1 }], channel);
-  assert.equal(row.toJSON().components[0].emoji.id, '1580000000000000016');
+  assert.equal(row.toJSON().components[0].emoji.name, '❔');
   const appletun = { name: 'Appletun Gmax', form_slug: 'appletun-gmax', rarity: 'Common', dex_number: 7241 };
   assert.equal(context.getPokedexEntryEmojis(appletun, channel), '[common] <:7241:1581403354322702467>');
   assert.equal(context.getWorldBossPokemonButtonEmoji(appletun, channel), '<:7241:1581403354322702467>');
@@ -855,7 +855,9 @@ test('admin emoji command resolves names, variants, and dex numbers', async () =
   const context = vm.createContext({
     command: 'admin', PREFIX: '.', args: [],
     message: { reply: async (value) => { replies.push(value); return value; } },
-    resolvePokemonForm: (query) => ['Iron Bundle', '991', '1991', '9991'].includes(query) ? form : null,
+    resolvePokemonForm: (query) => query === 'Mega Gengar' ? { id: 2, name: 'Mega Gengar', slug: 'gengar-mega' }
+      : ['Iron Bundle', '991', '1991', '9991'].includes(query) ? form : null,
+    isMega: require('../pokemon-dex-numbers').isMega,
     getDexQueryMarketVariant: (_form, query) => query === '991' ? 'normal' : query === '1991' ? 'shiny' : query === '9991' ? 'golden' : null,
     setPokemonSpriteEmoji: (id, variant, emoji) => { writes.push({ id, variant, emoji }); return form; },
     getPokemonSpriteEmojiOverrides: () => [],
@@ -880,6 +882,9 @@ test('admin emoji command resolves names, variants, and dex numbers', async () =
     assert.equal(writes.at(-1).variant, variant);
   }
   const count = writes.length;
+  context.args = ['Mega', 'Gengar', 'emoji', emoji];
+  await context.run();
+  assert.match(replies.at(-1), /do not use sprite emojis/);
   context.args = ['golden', '1991', 'emoji', emoji];
   await context.run();
   assert.match(replies.at(-1), /does not match/);

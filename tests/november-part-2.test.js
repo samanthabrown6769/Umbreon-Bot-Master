@@ -614,38 +614,25 @@ test('chamber battles accept their displayed numbers and full multiword names', 
   assert.match(await ctx.runChamber(['battle', 'invalid']), /9\|10\|11\|12/);
 });
 
-test('requested chamber Pokémon emojis distinguish base, Mega, shiny and Gmax forms', () => {
-  const ctx = vm.createContext({ isAvailableMegaSprite: () => true });
+test('requested chamber Pokémon emojis preserve base, shiny and Gmax forms', () => {
+  const ctx = vm.createContext({});
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
   const variants = [
-    ['Mega Charizard X', false, '1573352645047885824'], ['Mega Charizard X', true, '1573352651763097740'],
     ['Charizard', true, '1573352654250184814'], ['Charmeleon', true, '1573352656779346010'],
-    ['Charmander', true, '1573352658972966923'], ['Mega Houndoom', true, '1573352661816840333'],
+    ['Charmander', true, '1573352658972966923'],
     ['Houndoom', true, '1573352674177458216'], ['Houndour', true, '1573352676811477042'],
-    ['Mega Houndoom', false, '1573352679285981274'], ['Houndoom', false, '1581345064133857523'],
-    ['Houndour', false, '1581345066599850055'], ['Mega Abomasnow', true, '1573352685300613131'],
-    ['Mega Abomasnow', false, '1573352687708405942'], ['Abomasnow', true, '1573352689738453122'],
+    ['Houndoom', false, '1581345064133857523'],
+    ['Houndour', false, '1581345066599850055'], ['Abomasnow', true, '1573352689738453122'],
     ['Abomasnow', false, '1581347921356398633'], ['Snover', true, '1573352694549315684'],
-    ['Snover', false, '1581347925836177478'], ['Mega Latios', true, '1573352701239107654'],
-    ['Mega Latios', false, '1573352703264956536'], ['Latios', true, '1573352705169035425'],
+    ['Snover', false, '1581347925836177478'], ['Latios', true, '1573352705169035425'],
     ['Charmander', false, '1581334379228307496'], ['Latios', false, '1581348168715477073'],
     ['Charizard Gmax', true, '1581359281809268776'],
     ['Gardevoir', false, '1581348426824556688'], ['Gardevoir', true, '1580984301003079814'],
-    ['Mega Gardevoir', false, '1580984299216175156'], ['Mega Gardevoir', true, '1580984303502884885'],
     ['Garchomp', false, '1581347961516990584'], ['Garchomp', true, '1580984292648157184'],
-    ['Mega Garchomp', false, '1580984295344971896'], ['Mega Garchomp', true, '1580984290618114048'],
     ['Blaziken', false, '1581344985847042129'], ['Blaziken', true, '1580984286608101548'],
-    ['Mega Blaziken', false, '1580984281268748480'], ['Mega Blaziken', true, '1580984283613499462'],
     ['Manectric', false, '1581348346017357835'], ['Manectric', true, '1580984275572887572'],
-    ['Mega Manectric', false, '1580984279263875135'], ['Mega Manectric', true, '1580984273270210580'],
   ];
   for (const [name, isShiny, id] of variants) {
     assert.match(ctx.getPokemonSpriteEmoji({ name, isShiny }), new RegExp(`:${id}>$`), name);
-    if (name.startsWith('Mega ')) {
-      const suffix = name.slice(5);
-      const [species, variant] = suffix.split(' ');
-      const catalogName = `${species} Mega${variant ? ` ${variant}` : ''}`;
-      assert.match(ctx.getPokemonSpriteEmoji({ name: catalogName, isShiny }), new RegExp(`:${id}>$`), catalogName);
-    }
   }
 });
