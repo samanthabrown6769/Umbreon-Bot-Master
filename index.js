@@ -2836,7 +2836,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   ivysaur: { normal: '<:002:1576986294498893987>', golden: '<:9002:1566263087772991568>' },
   venusaur: { normal: '<:003:1576986292431097857>', golden: '<:9003:1566263089467498536>' },
   weedle: { normal: '<:013:1576992202305966091>', golden: '<:9013:1566263091010871337>', shiny: '<:1013:1573347791672184894>' },
-  porygon: { golden: '<:9137:1566263092726202469>' },
+  porygon: { golden: '<:9137:1581409645631897762>' },
   lairon: { golden: '<:9305:1566263094328561775>' },
   aggron: { golden: '<:9306:1566263096455200798>' },
   swablu: { golden: '<:9333:1566263098396901426>' },
@@ -4374,6 +4374,7 @@ const DEFAULT_SPRITE_FORM_ALIASES = {
 };
 
 const pokemonSpriteEmojiOverrides = new Map();
+const reportedUnavailablePokemonEmojis = new Set();
 const pokemonSpriteKeys = [...new Set([
   ...Object.keys(POKEMON_SPRITE_EMOJIS),
   ...Object.keys(KANTO_JOHTO_NORMAL_SPRITES),
@@ -4418,6 +4419,18 @@ function resolveFactionServerEmoji(emoji, channel = null) {
   return cachedEmoji?.toString() || emoji;
 }
 
+function resolveConfiguredPokemonEmoji(emoji, channel = null) {
+  const match = emoji.match(/^<a?:(\d+):(\d+)>$/);
+  if (!match || typeof client === 'undefined') return resolveFactionServerEmoji(emoji, channel);
+  const exactEmoji = client.emojis?.cache?.get?.(match[2]);
+  if (canUseCachedEmoji(exactEmoji, channel)) return exactEmoji.toString();
+  if (client.isReady?.() && !reportedUnavailablePokemonEmojis.has(match[2])) {
+    reportedUnavailablePokemonEmojis.add(match[2]);
+    console.warn(`Pokémon emoji ${emoji} is unavailable in this channel; check the emoji server and external emoji permissions.`);
+  }
+  return emoji;
+}
+
 function getPokemonSpriteEmoji(pokemon, channel = null) {
   const rawNames = [pokemon?.name, pokemon?.form_name, pokemon?.form_slug?.replace(/-/g, ' ')]
     .map((value) => String(value || '').trim())
@@ -4428,7 +4441,7 @@ function getPokemonSpriteEmoji(pokemon, channel = null) {
   for (const raw of rawNames) {
     const name = raw.replace(/^(?:shiny|golden)\s+/i, '').toLowerCase().replace(/-/g, ' ');
     const override = pokemonSpriteEmojiOverrides.get(name)?.[variant];
-    if (override) return resolveFactionServerEmoji(override, channel);
+    if (override) return resolveConfiguredPokemonEmoji(override, channel);
   }
   const findUploadedSprite = () => {
     let number = pokemon?.dex_number;
@@ -4447,6 +4460,7 @@ function getPokemonSpriteEmoji(pokemon, channel = null) {
   };
   const resolveSprite = (sprite) => {
     if (!sprite) return findUploadedSprite();
+    if (/^<a?:\d+:\d+>$/.test(sprite)) return resolveConfiguredPokemonEmoji(sprite, channel);
     const resolved = resolveFactionServerEmoji(sprite, channel);
     const match = resolved.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
     if (match && typeof client !== 'undefined' && client.emojis?.cache?.get

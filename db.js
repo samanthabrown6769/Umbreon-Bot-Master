@@ -2508,6 +2508,21 @@ function migrateReportedDexSpriteEmojis() {
 }
 migrateReportedDexSpriteEmojis();
 
+function migrateAdditionalReportedDexSpriteEmojis() {
+  db.transaction(() => {
+    const migration = 'additional_reported_dex_sprite_emojis_20261212';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const update = db.prepare(`
+      UPDATE pokemon_admin_emojis SET emoji = ?
+      WHERE slug = ? AND variant = 'normal' AND emoji = ?
+    `);
+    update.run('<:596:1581367152869511331>', 'galvantula', '<:596:1575290595142926566>');
+    update.run('<:885:1581369048900440165>', 'dreepy', '<:885:1577235645812842528>');
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
+}
+migrateAdditionalReportedDexSpriteEmojis();
+
 if (!db.prepare("SELECT 1 FROM migration_flags WHERE name = 'clan_perks_user_profile'").get()) {
   db.transaction(() => {
     db.prepare(`

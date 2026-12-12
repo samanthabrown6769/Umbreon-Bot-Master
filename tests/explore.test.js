@@ -800,7 +800,7 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
   assert.equal(context.getPokemonSpriteEmoji({ form_slug: 'eternatus-eternamax', isShiny: true }), '<:7245:1581359816750665729>');
 });
 
-test('numeric sprite lookup prefers the requested available emoji ID over older matching names', () => {
+test('numeric sprite lookup retains the requested emoji ID over matching names', () => {
   const oldEmoji = { name: '7145', available: true, toString: () => '<:7145:1573093971868254358>' };
   const newEmoji = { name: '7145', available: true, toString: () => '<:7145:1581359185440940134>' };
   const cache = {
@@ -811,7 +811,7 @@ test('numeric sprite lookup prefers the requested available emoji ID over older 
   vm.runInContext(extract('const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard Gmax' }), newEmoji.toString());
   newEmoji.available = false;
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard Gmax' }), oldEmoji.toString());
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Charizard Gmax' }), newEmoji.toString());
 });
 
 test('Patreon tiers provide the requested Explore limits and Golden bonus', () => {

@@ -424,9 +424,9 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   });
   const cache = new Collection([
     ['10', emoji('001', '10', 'other')],
-    ['11', emoji('001', '11', 'home')],
+    ['1581334372668416210', emoji('001', '1581334372668416210', 'home')],
     ['12', emoji('1001', '12', 'home')],
-    ['13', emoji('9001', '13', 'home')],
+    ['1562255800372699228', emoji('9001', '1562255800372699228', 'home')],
     ['14', emoji('7001', '14', 'home')],
     ['15', emoji('7002', '15', 'home', false)],
     ['1581359809788383424', emoji('7241', '1581359809788383424', 'home')],
@@ -458,10 +458,12 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   vm.runInContext(extract(indexSource, 'function getWorldBossPokemonButtonEmoji(', '\nfunction createWorldBossPlayerMoveRows('), context);
 
   const pokemon = { pokemon_id: 1, name: 'Bulbasaur', form_slug: 'bulbasaur', rarity: 'Common', team_slot: 1 };
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, dex_number: 1 }, channel), '[common] <:001:11>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, dex_number: 1 }, channel),
+    '[common] <:001:1581334372668416210>');
   assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }, channel), '[shiny] <:1001:12>');
   assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_shiny: 1 }, channel), '<:1001:12>');
-  assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_golden: 1 }, channel), '<:9001:13>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_golden: 1 }, channel),
+    '<:9001:1562255800372699228>');
   const form = { pokemon_id: 10001, name: 'Unknown Mega', form_slug: 'bulbasaur-mega' };
   assert.equal(context.getWorldBossPokemonButtonEmoji(form, channel), '<:7001:14>');
   assert.equal(context.getWorldBossPokemonButtonEmoji({ ...form, is_shiny: 1 }, channel), '❔');
@@ -606,7 +608,7 @@ test('reported Dex sprite migration replaces only known old normal overrides', (
   }
 });
 
-test('Mew and Golden Gholdengo use their supplied Dex sprite emojis', () => {
+test('Mew, Golden Gholdengo and Golden Porygon use their supplied Dex sprite emojis', () => {
   const ctx = vm.createContext({
     client: { emojis: { cache: [] } },
     getDisplayRarity: (rarity) => rarity,
@@ -618,6 +620,71 @@ test('Mew and Golden Gholdengo use their supplied Dex sprite emojis', () => {
     '[common] <:151:1581334030593433710>');
   assert.equal(ctx.getPokedexEntryEmojis({ name: 'Gholdengo', form_slug: 'gholdengo', is_golden: 1, dex_number: 7942 }),
     '[golden] <:7942:1581395818630484000>');
+  assert.equal(ctx.getPokedexEntryEmojis({ name: 'Porygon', form_slug: 'porygon', is_golden: 1, dex_number: 9137 }),
+    '[golden] <:9137:1581409645631897762>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Porygon', form_slug: 'porygon' }), '<:137:1581334063816638515>');
+});
+
+test('additional reported Dex sprite migration preserves unrelated overrides', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+      INSERT INTO pokemon_admin_emojis VALUES
+        ('galvantula', 'normal', '<:596:1575290595142926566>'),
+        ('dreepy', 'normal', '<:885:1577235645812842528>'),
+        ('dreepy', 'shiny', '<:custom:123456789012345678>');
+    `);
+    const ctx = vm.createContext({ db });
+    vm.runInContext(extract(dbSource, 'function migrateAdditionalReportedDexSpriteEmojis()', '\nmigrateAdditionalReportedDexSpriteEmojis();'), ctx);
+    ctx.migrateAdditionalReportedDexSpriteEmojis();
+    const get = db.prepare('SELECT emoji FROM pokemon_admin_emojis WHERE slug = ? AND variant = ?');
+    assert.equal(get.get('galvantula', 'normal').emoji, '<:596:1581367152869511331>');
+    assert.equal(get.get('dreepy', 'normal').emoji, '<:885:1581369048900440165>');
+    assert.equal(get.get('dreepy', 'shiny').emoji, '<:custom:123456789012345678>');
+    db.prepare("UPDATE pokemon_admin_emojis SET emoji = ? WHERE slug = 'dreepy' AND variant = 'normal'")
+      .run('<:newcustom:123456789012345679>');
+    ctx.migrateAdditionalReportedDexSpriteEmojis();
+    assert.equal(get.get('dreepy', 'normal').emoji, '<:newcustom:123456789012345679>');
+  } finally {
+    db.close();
+  }
+});
+
+test('reported Dex entries retain their supplied normal sprite IDs', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
+  for (const [name, number, id] of [
+    ['Mew', '151', '1581334030593433710'],
+    ['Galvantula', '596', '1581367152869511331'],
+    ['Zorua', '570', '1581367088256123033'],
+    ['Amaura', '698', '1581368474356285642'],
+    ['Goomy', '704', '1581368491204939928'],
+    ['Dreepy', '885', '1581369048900440165'],
+    ['Farigiraf', '981', '1581369321081536573'],
+  ]) {
+    assert.equal(ctx.getPokemonSpriteEmoji({ name, dex_number: Number(number) }), `<:${number}:${id}>`);
+  }
+});
+
+test('Mew never substitutes another emoji named 151 when its configured ID is unavailable', () => {
+  const { Collection, PermissionsBitField } = require('discord.js');
+  const wrong = { name: '151', guildId: 'home', available: true, toString: () => '<:151:1567608125257941102>' };
+  const warnings = [];
+  const ctx = vm.createContext({
+    client: { user: {}, isReady: () => true, emojis: { cache: new Collection([['1567608125257941102', wrong]]) } },
+    PermissionsBitField,
+    console: { warn: (message) => warnings.push(message) },
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
+  const channel = { guildId: 'home' };
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mew', dex_number: 151 }, channel),
+    '<:151:1581334030593433710>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mew', dex_number: 151 }, channel),
+    '<:151:1581334030593433710>');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /1581334030593433710/);
 });
 
 test('admin factionpoints adds and removes points without overdrawing', async () => {
