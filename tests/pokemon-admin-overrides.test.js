@@ -720,6 +720,50 @@ test('late species sprite migration replaces only known old normal overrides', (
   }
 });
 
+test('saved late species overrides migrate to supplied emojis without replacing custom variants', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+    `);
+    const entries = [
+      ['munkidori', '8161', '1576861775117287594', '<:8161:1581438656156012635>'],
+      ['fezandipiti', '8164', '1576861823880274030', '<:8164:1581438676284612688>'],
+      ['ogerpon', '8167', '1576861869376012299', '<:8167:1581438701328932966>'],
+      ['gouging-fire', '8176', '1576861891014430760', '<:8176:1581438727446864012>'],
+      ['raging-bolt', '8304', '1576120082680127649', '<:8179:1581438746279153796>'],
+      ['iron-boulder', '8306', '1576984136210579627', '<:8182:1581438795830792255>'],
+      ['iron-crown', '8308', '1576866790523277416', '<:8185:1581438828579782696>'],
+    ];
+    const insert = db.prepare('INSERT INTO pokemon_admin_emojis VALUES (?, ?, ?)');
+    for (const [slug, number, oldId] of entries) insert.run(slug, 'normal', `<:${number}:${oldId}>`);
+    insert.run('munkidori', 'shiny', '<:custom:123456789012345678>');
+    insert.run('terapagos', 'normal', '<:custom:123456789012345679>');
+    const context = vm.createContext({ db });
+    vm.runInContext(extract(dbSource, 'function migrateLateSpeciesSavedSpriteEmojis()', '\nmigrateLateSpeciesSavedSpriteEmojis();'), context);
+    context.migrateLateSpeciesSavedSpriteEmojis();
+    const get = db.prepare('SELECT emoji FROM pokemon_admin_emojis WHERE slug = ? AND variant = ?');
+    vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+    context.refreshPokemonSpriteEmojis(entries.map(([slug]) => ({
+      slug, name: slug.replace(/-/g, ' '), variant: 'normal', emoji: get.get(slug, 'normal').emoji,
+    })));
+    for (const [slug, , , emoji] of entries) {
+      assert.equal(get.get(slug, 'normal').emoji, emoji);
+      assert.equal(context.getPokemonSpriteEmoji({ name: slug.replace(/-/g, ' ') }), emoji);
+    }
+    assert.equal(get.get('munkidori', 'shiny').emoji, '<:custom:123456789012345678>');
+    assert.equal(get.get('terapagos', 'normal').emoji, '<:custom:123456789012345679>');
+    db.prepare("UPDATE pokemon_admin_emojis SET emoji = ? WHERE slug = 'munkidori' AND variant = 'normal'")
+      .run('<:custom:123456789012345680>');
+    db.exec('DELETE FROM migration_flags');
+    context.migrateLateSpeciesSavedSpriteEmojis();
+    assert.equal(get.get('munkidori', 'normal').emoji, '<:custom:123456789012345680>');
+  } finally {
+    db.close();
+  }
+});
+
 test('Mew, Golden Gholdengo and Golden Porygon use their supplied Dex sprite emojis', () => {
   const cache = new (require('discord.js').Collection)();
   for (const emoji of ['<:151:1581334030593433710>', '<:7942:1581395818630484000>',

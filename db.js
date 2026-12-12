@@ -2580,6 +2580,28 @@ function migrateLateSpeciesSpriteEmojis() {
 }
 migrateLateSpeciesSpriteEmojis();
 
+function migrateLateSpeciesSavedSpriteEmojis() {
+  db.transaction(() => {
+    const migration = 'late_species_saved_sprite_emojis_20261212';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const update = db.prepare(`
+      UPDATE pokemon_admin_emojis SET emoji = ?
+      WHERE slug = ? AND variant = 'normal' AND emoji LIKE ?
+    `);
+    for (const [slug, emoji, oldId] of [
+      ['munkidori', '<:8161:1581438656156012635>', '1576861775117287594'],
+      ['fezandipiti', '<:8164:1581438676284612688>', '1576861823880274030'],
+      ['ogerpon', '<:8167:1581438701328932966>', '1576861869376012299'],
+      ['gouging-fire', '<:8176:1581438727446864012>', '1576861891014430760'],
+      ['raging-bolt', '<:8179:1581438746279153796>', '1576120082680127649'],
+      ['iron-boulder', '<:8182:1581438795830792255>', '1576984136210579627'],
+      ['iron-crown', '<:8185:1581438828579782696>', '1576866790523277416'],
+    ]) update.run(emoji, slug, `%:${oldId}>`);
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
+}
+migrateLateSpeciesSavedSpriteEmojis();
+
 if (!db.prepare("SELECT 1 FROM migration_flags WHERE name = 'clan_perks_user_profile'").get()) {
   db.transaction(() => {
     db.prepare(`
