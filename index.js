@@ -4436,7 +4436,7 @@ function getMegaSpriteEmoji(pokemon, rawNames, isShiny, channel) {
   return emoji ? emoji.toString() : '';
 }
 
-function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false } = {}) {
+function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false, preferDiscovered = false } = {}) {
   const rawNames = [pokemon?.name, pokemon?.form_name, pokemon?.form_slug?.replace(/-/g, ' '),
     pokemon?.slug?.replace(/-/g, ' ')]
     .map((value) => String(value || '').trim())
@@ -4452,18 +4452,6 @@ function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false 
     const match = emoji.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
     return !match || (typeof client !== 'undefined' && canUseCachedEmoji(client.emojis?.cache?.get?.(match[1]), channel));
   };
-  for (const raw of rawNames) {
-    if (hasMegaName && !/\bmega\b/i.test(raw)) continue;
-    const name = raw.replace(/^(?:shiny|golden)\s+/i, '').toLowerCase().replace(/-/g, ' ');
-    const override = pokemonSpriteEmojiOverrides.get(name)?.[variant];
-    if (override) {
-      const resolved = resolveConfiguredPokemonEmoji(override, channel);
-      if (isUsable(resolved)) return resolved;
-    }
-  }
-  if (isMegaPokemon) {
-    return isGolden ? '' : getMegaSpriteEmoji(pokemon, rawNames, isShiny, channel);
-  }
   const findUploadedSprite = () => {
     let number = pokemon?.dex_number;
     if (!Number.isSafeInteger(number) && Number.isSafeInteger(pokemon?.pokemon_id)
@@ -4477,8 +4465,24 @@ function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false 
       emoji.guildId === channel.guildId && available(emoji)
     );
     const cached = local || client.emojis?.cache?.find?.(available);
-    return cached ? resolveFactionServerEmoji(cached.toString(), channel) : '';
+    return cached ? cached.toString() : '';
   };
+  if (preferDiscovered) {
+    const discovered = findUploadedSprite();
+    if (discovered) return discovered;
+  }
+  for (const raw of rawNames) {
+    if (hasMegaName && !/\bmega\b/i.test(raw)) continue;
+    const name = raw.replace(/^(?:shiny|golden)\s+/i, '').toLowerCase().replace(/-/g, ' ');
+    const override = pokemonSpriteEmojiOverrides.get(name)?.[variant];
+    if (override) {
+      const resolved = resolveConfiguredPokemonEmoji(override, channel);
+      if (isUsable(resolved)) return resolved;
+    }
+  }
+  if (isMegaPokemon) {
+    return isGolden ? '' : getMegaSpriteEmoji(pokemon, rawNames, isShiny, channel);
+  }
   const resolveSprite = (sprite) => {
     if (!sprite) return findUploadedSprite();
     if (/^<a?:\d+:\d+>$/.test(sprite)) {
@@ -4599,7 +4603,7 @@ function getPokedexEntryEmojis(pokemon, channel = null) {
   const rarity = pokemon.is_golden
     ? EMOJIS.golden
     : RARITY_EMOJIS[getDisplayRarity(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny)).toLowerCase()] || '';
-  const sprite = getPokemonSpriteEmoji(pokemon, channel);
+  const sprite = getPokemonSpriteEmoji(pokemon, channel, { preferDiscovered: true, requireUsable: true });
   return [rarity, sprite].filter(Boolean).join(' ');
 }
 

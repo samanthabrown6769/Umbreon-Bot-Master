@@ -16,6 +16,11 @@ function extract(source, start, end) {
   return source.slice(first, last);
 }
 
+function cacheSpriteEmoji(cache, raw) {
+  const [, name, id] = raw.match(/^<:([^:]+):(\d+)>$/);
+  cache.set(id, { id, name, available: true, toString: () => raw });
+}
+
 test('Iron Bundle uses the requested normal and shiny sprite URLs', () => {
   const record = require('../pokemon-database').loadPokemonDatabase().get('iron-bundle');
   const normal = 'https://res.cloudinary.com/apffqia5/image/upload/v1794260477/ezgif.com-resize_2.webp';
@@ -338,8 +343,9 @@ test('new normal sprites cover species 501 to 999 and preserve forms and variant
 });
 
 test('supplied sprite emojis appear in Dex entries without replacing other variants or forms', () => {
+  const cache = new (require('discord.js').Collection)();
   const context = vm.createContext({
-    client: { emojis: { cache: [] } },
+    client: { emojis: { cache } },
     EMOJIS: { golden: '[golden]' }, RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]' },
     getDisplayRarity: (_rarity, _name, shiny) => shiny ? 'Shiny' : 'Common',
   });
@@ -375,6 +381,8 @@ test('supplied sprite emojis appear in Dex entries without replacing other varia
     ['Armarouge', 936, '<:936:1581369204597063873>'],
     ['Ceruledge', 937, '<:937:1581369206841151498>'],
   ];
+  for (const [, , emoji] of sprites) cacheSpriteEmoji(cache, emoji);
+  cacheSpriteEmoji(cache, '<:1148:1576986260751515781>');
   for (const [name, dex_number, emoji] of sprites) {
     assert.equal(context.getPokemonSpriteEmoji({ name }), emoji, name);
     assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Common', dex_number }), `[common] ${emoji}`, name);
@@ -397,8 +405,9 @@ test('supplied sprite emojis appear in Dex entries without replacing other varia
 });
 
 test('Dex entries retain supplied sprites when names have multiple aliases', () => {
+  const cache = new (require('discord.js').Collection)();
   const context = vm.createContext({
-    client: { emojis: { cache: [] } },
+    client: { emojis: { cache } },
     EMOJIS: { golden: '[golden]' },
     RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]' },
     getDisplayRarity: (rarity, name, shiny) => shiny ? 'Shiny' : rarity,
@@ -412,6 +421,7 @@ test('Dex entries retain supplied sprites when names have multiple aliases', () 
     ['Greninja Ash', true, '<:7541:1580946063097860146>'],
     ['Ash Greninja', true, '<:7541:1580946063097860146>'],
   ]) {
+    cacheSpriteEmoji(cache, expected);
     const rarity = shiny ? '[shiny]' : '[common]';
     assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Common', is_shiny: shiny }), `${rarity} ${expected}`);
   }
@@ -471,10 +481,10 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   const [row] = context.createWorldBossSelectRows(42, [{ ...form, is_shiny: 1, team_slot: 1 }], channel);
   assert.equal(row.toJSON().components[0].emoji.name, '❔');
   const appletun = { name: 'Appletun Gmax', form_slug: 'appletun-gmax', rarity: 'Common', dex_number: 7241 };
-  assert.equal(context.getPokedexEntryEmojis(appletun, channel), '[common] <:7241:1581403354322702467>');
+  assert.equal(context.getPokedexEntryEmojis(appletun, channel), '[common] <:7241:1581359809788383424>');
   assert.equal(context.getWorldBossPokemonButtonEmoji(appletun, channel), '<:7241:1581403354322702467>');
   const shinyAppletun = { ...appletun, dex_number: 7242, is_shiny: 1 };
-  assert.equal(context.getPokedexEntryEmojis(shinyAppletun, channel), '[shiny] <:7242:1581403352363962418>');
+  assert.equal(context.getPokedexEntryEmojis(shinyAppletun, channel), '[shiny] <:7242:1581359812250435624>');
   assert.equal(context.getWorldBossPokemonButtonEmoji(shinyAppletun, channel), '<:7242:1581403352363962418>');
 
   cache.set('99', emoji('override', '99', 'home'));
@@ -487,13 +497,57 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   assert.equal(context.getWorldBossPokemonButtonEmoji(pokemon, channel), '<:001:1581334372668416210>');
 });
 
+test('Pokédex discovers numeric emojis across servers before configured sprites', () => {
+  const { Collection, PermissionsBitField } = require('discord.js');
+  const emoji = (name, id, guildId, available = true) => ({
+    name, id, guildId, available, toString: () => `<:${name}:${id}>`,
+  });
+  const cache = new Collection([
+    ['101', emoji('001', '101', 'remote')],
+    ['102', emoji('001', '102', 'home')],
+    ['103', emoji('1001', '103', 'home')],
+    ['104', emoji('9001', '104', 'remote')],
+    ['105', emoji('7004', '105', 'home')],
+    ['106', emoji('custom', '106', 'home')],
+    ['107', emoji('Bulbasaur', '107', 'home')],
+  ]);
+  const context = vm.createContext({
+    client: { user: {}, emojis: { cache } }, PermissionsBitField,
+    EMOJIS: { golden: '[golden]' }, RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]', mega: '[mega]' },
+    getDisplayRarity: (rarity, name, shiny) => /mega/i.test(name) ? 'Mega' : shiny ? 'Shiny' : rarity,
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
+  context.refreshPokemonSpriteEmojis([
+    { slug: 'bulbasaur', name: 'Bulbasaur', variant: 'normal', emoji: '<:custom:106>' },
+  ]);
+  const channel = { guildId: 'home', permissionsFor: () => ({ has: () => true }) };
+  const pokemon = { name: 'Bulbasaur', rarity: 'Common', dex_number: 1 };
+  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:001:102>');
+  assert.equal(context.getPokemonSpriteEmoji(pokemon, channel), '<:custom:106>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }, channel), '[shiny] <:1001:103>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_golden: 1, dex_number: 9001 }, channel), '[golden] <:9001:104>');
+  assert.equal(context.getPokedexEntryEmojis({ name: 'Mega Charizard X', rarity: 'Mega', dex_number: 7004 }, channel),
+    '[mega] <:7004:105>');
+  cache.delete('102');
+  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:001:101>');
+  cache.get('101').available = false;
+  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:custom:106>');
+  cache.set('108', emoji('001', '108', 'home'));
+  assert.equal(context.getPokedexEntryEmojis(pokemon, channel), '[common] <:001:108>');
+  const noExternal = { ...channel, permissionsFor: () => ({ has: () => false }) };
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_golden: 1, dex_number: 9001 }, noExternal), '[golden]');
+});
+
 test('Pokédex entries display rarity before the correct variant sprite', () => {
-  const cachedEmojis = [
-    { name: '001', available: true, toString: () => '<:001:111>' },
-    { name: '1001', available: true, toString: () => '<:1001:222>' },
-    { name: '9001', available: true, toString: () => '<:9001:333>' },
-    { name: '9999', available: false, toString: () => '<:9999:444>' },
-  ];
+  const { Collection } = require('discord.js');
+  const cachedEmojis = new Collection([
+    ['001', '111'], ['1001', '222'], ['9001', '333'], ['9999', '444'],
+    ['override', '555'], ['7239', '1581359807255027854'], ['7176', '1581359694314741780'],
+    ['7146', '1581359281809268776'], ['7151', '1581359287806992525'],
+  ].map(([name, id]) => [id, {
+    name, id, available: name !== '9999', toString: () => `<:${name}:${id}>`,
+  }]));
   const context = vm.createContext({
     client: { emojis: { cache: cachedEmojis } },
     EMOJIS: { golden: '[golden]' },
@@ -519,18 +573,20 @@ test('Pokédex entries display rarity before the correct variant sprite', () => 
   context.refreshPokemonSpriteEmojis([
     { slug: 'unmapped', name: 'Unmapped', variant: 'shiny', emoji: '<:override:555>' },
   ]);
-  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:override:555>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }), '[shiny] <:1001:222>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 8888 }), '[shiny] <:override:555>');
   Object.assign(context, {
     entries: [{ name: 'Hatterene Gmax', rarity: 'Common', species_id: 858, id: 10221,
       is_form: 1, is_shiny: 1, dex_number: 7239 }],
-    caughtForms: new Set(), caughtByEntry: new Map(), seenBySpecies: new Set(),
+    caughtForms: new Set(), caughtByEntry: new Map(), seenEntries: new Set(),
+    message: { channel: null },
   });
   vm.runInContext(`function renderEntries() {
-    ${extract(indexSource, '        const description = entries.map((pokemon) => {', '\n        const uniqueCount =')}
+    ${extract(indexSource, '        const description = entries.map((pokemon) => {', '\n        const completionEntries =')}
     return description;
   }`, context);
   assert.equal(context.renderEntries(),
-    '`7239` <:empty:1560342156630167764> [shiny gmax] <:7239:1581359807255027854> **Shiny Hatterene Gmax**');
+    '`7239` <:empty:1581300194723631164> [shiny gmax] <:7239:1581359807255027854> **Shiny Hatterene Gmax**');
 });
 
 test('Primal Groudon migration fixes the old PC override without replacing custom overrides', () => {
@@ -651,8 +707,11 @@ test('Topaz and Turquoise sprite migration replaces only the previous emoji IDs'
 });
 
 test('Mew, Golden Gholdengo and Golden Porygon use their supplied Dex sprite emojis', () => {
+  const cache = new (require('discord.js').Collection)();
+  for (const emoji of ['<:151:1581334030593433710>', '<:7942:1581395818630484000>',
+    '<:9137:1581409645631897762>']) cacheSpriteEmoji(cache, emoji);
   const ctx = vm.createContext({
-    client: { emojis: { cache: [] } },
+    client: { emojis: { cache } },
     getDisplayRarity: (rarity) => rarity,
     EMOJIS: { golden: '[golden]' }, RARITY_EMOJIS: { common: '[common]' },
   });
