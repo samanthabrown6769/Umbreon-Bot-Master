@@ -2864,7 +2864,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   croagunk: { golden: '<:9453:1562202540521558026>' },
   varoom: { golden: '<:9965:1562203391835381840>', shiny: '<:1965:1567588759824764968>' },
   aron: { golden: '<:9304:1562208128618209310>', shiny: '<:1304:1573354898869981304>' },
-  terapagos: { normal: '<:8310:1562208130325151744>' },
+  terapagos: { normal: '<:8188:1581441180758188173>' },
   mewtwo: {
     normal: '<:150:1562183882885955674>',
     shiny: '<:1150:1562192202782871722>',
@@ -2988,7 +2988,8 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   arboliva: { shiny: '<:1930:1567588742963798087>' },
   bramblin: { shiny: '<:1946:1567588751994265651>' },
   brambleghast: { shiny: '<:1947:1567588749532078191>' },
-  'iron boulder': { normal: '<:8306:1567600534184001680>', shiny: '<:8307:1567600532833706005>' },
+  'iron boulder': { normal: '<:8182:1581438795830792255>', shiny: '<:8307:1567600532833706005>' },
+  'iron crown': { normal: '<:8185:1581438828579782696>' },
   'hisuian sliggoo': { shiny: '<:8203:1567588765235421184>' },
   'sliggoo hisui': { shiny: '<:8203:1567588765235421184>' },
   'hisuian qwilfish': { shiny: '<:7932:1567588763566350558>' },
@@ -3144,9 +3145,13 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   'arceus rock': { normal: '<:7594:1568037588755812452>' },
   'arceus ground': { normal: '<:7597:1568037587283738664>' },
   okidogi: { normal: '<:8158:1568037634528383006>' },
+  munkidori: { normal: '<:8161:1581438656156012635>' },
+  fezandipiti: { normal: '<:8164:1581438676284612688>' },
+  ogerpon: { normal: '<:8167:1581438701328932966>' },
+  'gouging fire': { normal: '<:8176:1581438727446864012>' },
   'walking wake': { normal: '<:7973:1568037632376569968>', shiny: '<:7974:1568037630292140142>' },
   swalot: { shiny: '<:1317:1568037640970702879>' },
-  'raging bolt': { normal: '<:8304:1568037638592663633>', shiny: '<:8305:1568037636113965236>' },
+  'raging bolt': { normal: '<:8179:1581438746279153796>', shiny: '<:8305:1568037636113965236>' },
   spheal: { shiny: '<:1363:1568037642665459904>' },
   zarude: { normal: '<:893:1568037670318243850>' },
   regieleki: { normal: '<:894:1568037668690857984>' },
@@ -4294,7 +4299,7 @@ const EXACT_ONLY_SPRITE_KEYS = new Set([
   'necrozma', 'deoxys', 'shaymin', 'arceus', 'tornadus', 'thundurus', 'landorus', 'kyurem', 'keldeo',
   'meloetta', 'genesect', 'xerneas', 'yveltal', 'zygarde', 'hoopa', 'giratina', 'dialga', 'palkia',
   'kyogre', 'groudon', 'solgaleo', 'lunala', 'zacian', 'melmetal', 'mew', 'latias', 'latios',
-  'venusaur', 'gengar', 'blastoise', 'butterfree', 'beedrill', 'pidgeot', 'rattata', 'raticate',
+  'venusaur', 'gengar', 'blastoise', 'butterfree', 'beedrill', 'pidgeot', 'rattata', 'raticate', 'ogerpon',
 ]);
 
 const DEFAULT_SPRITE_FORM_ALIASES = {

@@ -2562,6 +2562,24 @@ function migrateTopazTurquoiseSpriteEmojis() {
 }
 migrateTopazTurquoiseSpriteEmojis();
 
+function migrateLateSpeciesSpriteEmojis() {
+  db.transaction(() => {
+    const migration = 'late_species_sprite_emojis_20261212';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const update = db.prepare(`
+      UPDATE pokemon_admin_emojis SET emoji = ?
+      WHERE slug = ? AND variant = 'normal' AND emoji LIKE ?
+    `);
+    for (const [slug, emoji, oldId] of [
+      ['raging-bolt', '<:8179:1581438746279153796>', '1568037638592663633'],
+      ['iron-boulder', '<:8182:1581438795830792255>', '1567600534184001680'],
+      ['terapagos', '<:8188:1581441180758188173>', '1562208130325151744'],
+    ]) update.run(emoji, slug, `%:${oldId}>`);
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
+}
+migrateLateSpeciesSpriteEmojis();
+
 if (!db.prepare("SELECT 1 FROM migration_flags WHERE name = 'clan_perks_user_profile'").get()) {
   db.transaction(() => {
     db.prepare(`

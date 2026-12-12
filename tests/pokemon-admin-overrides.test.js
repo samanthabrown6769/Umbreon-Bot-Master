@@ -664,6 +664,62 @@ test('Topaz and Turquoise sprite migration replaces only the previous emoji IDs'
   }
 });
 
+test('new late species sprites resolve without changing other variants or Ogerpon forms', () => {
+  const context = vm.createContext({
+    EMOJIS: { golden: '[golden]' }, RARITY_EMOJIS: { legendary: '[legendary]' },
+    getDisplayRarity: (rarity) => rarity,
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
+  for (const [name, number, emoji] of [
+    ['Munkidori', 8161, '<:8161:1581438656156012635>'],
+    ['Fezandipiti', 8164, '<:8164:1581438676284612688>'],
+    ['Ogerpon', 8167, '<:8167:1581438701328932966>'],
+    ['Gouging Fire', 8176, '<:8176:1581438727446864012>'],
+    ['Raging Bolt', 8179, '<:8179:1581438746279153796>'],
+    ['Iron Boulder', 8182, '<:8182:1581438795830792255>'],
+    ['Iron Crown', 8185, '<:8185:1581438828579782696>'],
+    ['Terapagos', 8188, '<:8188:1581441180758188173>'],
+  ]) {
+    assert.equal(context.getPokemonSpriteEmoji({ name }), emoji);
+    assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Legendary', dex_number: number }), `[legendary] ${emoji}`);
+  }
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Raging Bolt', is_shiny: 1 }), '<:8305:1568037636113965236>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Iron Boulder', is_shiny: 1 }), '<:8307:1567600532833706005>');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Ogerpon Wellspring Mask' }), '');
+});
+
+test('late species sprite migration replaces only known old normal overrides', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+      INSERT INTO pokemon_admin_emojis VALUES
+        ('raging-bolt', 'normal', '<:old:1568037638592663633>'),
+        ('iron-boulder', 'normal', '<:8306:1567600534184001680>'),
+        ('terapagos', 'normal', '<:8310:1562208130325151744>'),
+        ('raging-bolt', 'shiny', '<:old:1568037638592663633>'),
+        ('iron-crown', 'normal', '<:custom:123456789012345678>');
+    `);
+    const context = vm.createContext({ db });
+    vm.runInContext(extract(dbSource, 'function migrateLateSpeciesSpriteEmojis()', '\nmigrateLateSpeciesSpriteEmojis();'), context);
+    context.migrateLateSpeciesSpriteEmojis();
+    const get = db.prepare('SELECT emoji FROM pokemon_admin_emojis WHERE slug = ? AND variant = ?');
+    assert.equal(get.get('raging-bolt', 'normal').emoji, '<:8179:1581438746279153796>');
+    assert.equal(get.get('iron-boulder', 'normal').emoji, '<:8182:1581438795830792255>');
+    assert.equal(get.get('terapagos', 'normal').emoji, '<:8188:1581441180758188173>');
+    assert.equal(get.get('raging-bolt', 'shiny').emoji, '<:old:1568037638592663633>');
+    assert.equal(get.get('iron-crown', 'normal').emoji, '<:custom:123456789012345678>');
+    db.prepare("UPDATE pokemon_admin_emojis SET emoji = ? WHERE slug = 'terapagos' AND variant = 'normal'")
+      .run('<:custom:123456789012345679>');
+    context.migrateLateSpeciesSpriteEmojis();
+    assert.equal(get.get('terapagos', 'normal').emoji, '<:custom:123456789012345679>');
+  } finally {
+    db.close();
+  }
+});
+
 test('Mew, Golden Gholdengo and Golden Porygon use their supplied Dex sprite emojis', () => {
   const cache = new (require('discord.js').Collection)();
   for (const emoji of ['<:151:1581334030593433710>', '<:7942:1581395818630484000>',
