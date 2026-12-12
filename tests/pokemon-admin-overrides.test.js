@@ -668,6 +668,47 @@ test('reported Dex entries retain their supplied normal sprite IDs', () => {
   }
 });
 
+test('remaining reported Dex sprite migration replaces only the four normal overrides', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+      INSERT INTO pokemon_admin_emojis VALUES
+        ('zorua', 'normal', '<:old:123456789012345670>'),
+        ('amaura', 'normal', '<:old:123456789012345671>'),
+        ('goomy', 'normal', '<:old:123456789012345672>'),
+        ('farigiraf', 'normal', '<:farigiraf:1578850525397389454>'),
+        ('farigiraf', 'shiny', '<:custom:123456789012345678>'),
+        ('porygon', 'normal', '<:custom:123456789012345678>');
+    `);
+    const ctx = vm.createContext({ db });
+    vm.runInContext(extract(dbSource, 'function migrateRemainingReportedDexSpriteEmojis()', '\nmigrateRemainingReportedDexSpriteEmojis();'), ctx);
+    ctx.migrateRemainingReportedDexSpriteEmojis();
+    const get = db.prepare('SELECT emoji FROM pokemon_admin_emojis WHERE slug = ? AND variant = ?');
+    assert.equal(get.get('zorua', 'normal').emoji, '<:570:1581367088256123033>');
+    assert.equal(get.get('amaura', 'normal').emoji, '<:698:1581368474356285642>');
+    assert.equal(get.get('goomy', 'normal').emoji, '<:704:1581368491204939928>');
+    assert.equal(get.get('farigiraf', 'normal').emoji, '<:981:1581369321081536573>');
+    assert.equal(get.get('farigiraf', 'shiny').emoji, '<:custom:123456789012345678>');
+    assert.equal(get.get('porygon', 'normal').emoji, '<:custom:123456789012345678>');
+    vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
+    ctx.refreshPokemonSpriteEmojis(db.prepare('SELECT slug, slug AS name, variant, emoji FROM pokemon_admin_emojis').all());
+    for (const [slug, expected] of [
+      ['zorua', '<:570:1581367088256123033>'],
+      ['amaura', '<:698:1581368474356285642>'],
+      ['goomy', '<:704:1581368491204939928>'],
+      ['farigiraf', '<:981:1581369321081536573>'],
+    ]) assert.equal(ctx.getPokemonSpriteEmoji({ name: slug, form_slug: slug }), expected);
+    db.prepare("UPDATE pokemon_admin_emojis SET emoji = ? WHERE slug = 'farigiraf' AND variant = 'normal'")
+      .run('<:newcustom:123456789012345679>');
+    ctx.migrateRemainingReportedDexSpriteEmojis();
+    assert.equal(get.get('farigiraf', 'normal').emoji, '<:newcustom:123456789012345679>');
+  } finally {
+    db.close();
+  }
+});
+
 test('Mew never substitutes another emoji named 151 when its configured ID is unavailable', () => {
   const { Collection, PermissionsBitField } = require('discord.js');
   const wrong = { name: '151', guildId: 'home', available: true, toString: () => '<:151:1567608125257941102>' };
