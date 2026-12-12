@@ -199,9 +199,7 @@ test('sprite emoji overrides apply by variant and retain built-in fallbacks', ()
 });
 
 test('new normal sprites cover species 1 to 200 without replacing other variants or forms', () => {
-  const context = vm.createContext({
-    client: { emojis: { cache: [{ name: '001', toString: () => '<:001:111>' }] } },
-  });
+  const context = vm.createContext({});
   vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
   const catalog = require('../data/pokemon-catalog.json')
     .filter((pokemon) => pokemon.is_default && pokemon.species_id <= 200);
@@ -417,6 +415,70 @@ test('Dex entries retain supplied sprites when names have multiple aliases', () 
     const rarity = shiny ? '[shiny]' : '[common]';
     assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Common', is_shiny: shiny }), `${rarity} ${expected}`);
   }
+});
+
+test('Dex and World Boss resolve uploaded sprites by variant and prefer usable local emojis', () => {
+  const { Collection, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require('discord.js');
+  const emoji = (name, id, guildId, available = true) => ({
+    name, id, guildId, available, toString: () => `<:${name}:${id}>`,
+  });
+  const cache = new Collection([
+    ['10', emoji('001', '10', 'other')],
+    ['11', emoji('001', '11', 'home')],
+    ['12', emoji('1001', '12', 'home')],
+    ['13', emoji('9001', '13', 'home')],
+    ['14', emoji('7001', '14', 'home')],
+    ['15', emoji('7002', '15', 'home', false)],
+    ['1581359809788383424', emoji('7241', '1581359809788383424', 'home')],
+    ['1581359812250435624', emoji('7242', '1581359812250435624', 'home')],
+    ['1581403354322702467', emoji('7241', '1581403354322702467', 'home')],
+    ['1581403352363962418', emoji('7242', '1581403352363962418', 'home')],
+  ]);
+  const channel = { guildId: 'home', permissionsFor: () => ({ has: () => false }) };
+  const context = vm.createContext({
+    client: { user: {}, emojis: { cache } },
+    PermissionsBitField, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+    EMOJIS: { golden: '[golden]' },
+    RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]' },
+    getDisplayRarity: (rarity, name, shiny) => shiny ? 'Shiny' : rarity,
+    getPokemonDexNumbers: () => new Map([
+      [1, { dexNumber: 1, shinyDexNumber: 1001 }],
+      [10001, { dexNumber: 7001, shinyDexNumber: 7002 }],
+    ]),
+    getGoldenDexNumber: (speciesId, slug) => speciesId === 1 && slug === 'bulbasaur' ? 9001 : null,
+    db: { prepare: (sql) => sql.includes('WHERE id = ?')
+      ? { get: (id) => id === 1 ? { species_id: 1, slug: 'bulbasaur' } : { species_id: 1, slug: 'bulbasaur-mega' } }
+      : { all: () => [] } },
+    getItemEmoji: () => '',
+    isWorldBossTeamFainted: () => false,
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
+  vm.runInContext(extract(indexSource, 'let marketDexNumbersByFormId =', '\nfunction getMarketListingEmojis('), context);
+  vm.runInContext(extract(indexSource, 'function getWorldBossPokemonButtonEmoji(', '\nfunction createWorldBossPlayerMoveRows('), context);
+
+  const pokemon = { pokemon_id: 1, name: 'Bulbasaur', form_slug: 'bulbasaur', rarity: 'Common', team_slot: 1 };
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, dex_number: 1 }, channel), '[common] <:001:11>');
+  assert.equal(context.getPokedexEntryEmojis({ ...pokemon, is_shiny: 1, dex_number: 1001 }, channel), '[shiny] <:1001:12>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_shiny: 1 }, channel), '<:1001:12>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_golden: 1 }, channel), '<:9001:13>');
+  const form = { pokemon_id: 10001, name: 'Unknown Mega', form_slug: 'bulbasaur-mega' };
+  assert.equal(context.getWorldBossPokemonButtonEmoji(form, channel), '<:7001:14>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji({ ...form, is_shiny: 1 }, channel), '❔');
+  cache.set('1580000000000000016', emoji('7002', '1580000000000000016', 'home'));
+  const [row] = context.createWorldBossSelectRows(42, [{ ...form, is_shiny: 1, team_slot: 1 }], channel);
+  assert.equal(row.toJSON().components[0].emoji.id, '1580000000000000016');
+  const appletun = { name: 'Appletun Gmax', form_slug: 'appletun-gmax', rarity: 'Common', dex_number: 7241 };
+  assert.equal(context.getPokedexEntryEmojis(appletun, channel), '[common] <:7241:1581403354322702467>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji(appletun, channel), '<:7241:1581403354322702467>');
+  const shinyAppletun = { ...appletun, dex_number: 7242, is_shiny: 1 };
+  assert.equal(context.getPokedexEntryEmojis(shinyAppletun, channel), '[shiny] <:7242:1581403352363962418>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji(shinyAppletun, channel), '<:7242:1581403352363962418>');
+
+  context.refreshPokemonSpriteEmojis([
+    { slug: 'bulbasaur', name: 'Bulbasaur', variant: 'shiny', emoji: '<:override:99>' },
+  ]);
+  assert.equal(context.getPokemonSpriteEmoji({ ...pokemon, is_shiny: 1 }, channel), '<:override:99>');
 });
 
 test('Pokédex entries display rarity before the correct variant sprite', () => {

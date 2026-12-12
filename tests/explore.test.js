@@ -764,7 +764,7 @@ test('Gigantamax sprite emojis resolve for each form and variant without affecti
     ['urshifu single strike', '1581359794688761876', '1581359798237266060'],
     ['urshifu rapid strike', '1581359800489611284', '1581359802435633446'],
     ['hatterene', '1581359804629127239', '1581359807255027854'],
-    ['appletun', '1581359809788383424', '1581359812250435624'],
+    ['appletun', '1581403354322702467', '1581403352363962418'],
   ];
   for (const [name, normal, shiny] of forms) {
     for (const display of [`${name} gmax`, `gmax ${name}`]) {

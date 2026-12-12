@@ -2211,6 +2211,7 @@ test('collection commands resolve normal, shiny and Golden Dex numbers to the co
   });
   vm.runInContext(extract(indexSource, 'function resolvePokemonForm(', '\nfunction getHuntTargetSprite(')
     + '\n' + extract(indexSource, 'function getDexQueryMarketVariant(', '\nfunction getPokemonFormDexNumber(')
+    + '\n' + extract(indexSource, 'function getDexNumbersByFormId(', '\nfunction getPokemonSpriteDexNumber(')
     + '\n' + extract(indexSource, 'function getCollectionDexNumber(', '\nfunction '), ctx);
   vm.runInContext(extract(dbSource, 'function getUserRegisteredCollections(', '\nfunction setGiveawayChannel('), ctx);
   vm.runInContext(`async function collection() { ${extract(indexSource, "    if (command === 'collection' ||", "\n    if (command === 'token'")} }`, ctx);

@@ -807,6 +807,7 @@ refreshCurrentEvent();
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildExpressions,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.DirectMessages,
@@ -3308,7 +3309,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
     ['urshifu single strike', '<:7232:1581359794688761876>', '<:7233:1581359798237266060>'],
     ['urshifu rapid strike', '<:7235:1581359800489611284>', '<:7236:1581359802435633446>'],
     ['hatterene', '<:7238:1581359804629127239>', '<:7239:1581359807255027854>'],
-    ['appletun', '<:7241:1581359809788383424>', '<:7242:1581359812250435624>'],
+    ['appletun', '<:7241:1581403354322702467>', '<:7242:1581403352363962418>'],
   ].flatMap(([name, normal, shiny]) => [
     [`${name} gmax`, { normal, shiny }],
     [`gmax ${name}`, { normal, shiny }],
@@ -4391,20 +4392,32 @@ function refreshPokemonSpriteEmojis(rows) {
   }
 }
 
-function resolveFactionServerEmoji(emoji) {
+function canUseCachedEmoji(emoji, channel = null) {
+  return emoji && emoji.available !== false
+    && (!channel?.guildId || emoji.guildId === channel.guildId
+      || channel.permissionsFor?.(client.user)?.has(PermissionsBitField.Flags.UseExternalEmojis));
+}
+
+function resolveFactionServerEmoji(emoji, channel = null) {
   const match = emoji.match(/^<(a?):([a-zA-Z0-9_]+):(\d+)>$/);
   if (!match || typeof client === 'undefined') return emoji;
-  if (/^\d+$/.test(match[2])) {
-    const exactEmoji = client.emojis?.cache?.get?.(match[3]);
-    if (exactEmoji && exactEmoji.available !== false) return exactEmoji.toString();
+  const exactEmoji = client.emojis?.cache?.get?.(match[3]);
+  if (canUseCachedEmoji(exactEmoji, channel)) return exactEmoji.toString();
+  if (channel?.guildId) {
+    const localEmoji = client.emojis?.cache?.find?.((candidate) =>
+      candidate.name === match[2] && candidate.guildId === channel.guildId && canUseCachedEmoji(candidate, channel)
+    );
+    if (localEmoji) return localEmoji.toString();
   }
   const guildEmoji = client.guilds?.cache?.get('1560102297198006274')?.emojis?.cache
-    ?.find((candidate) => candidate.name === match[2]);
-  const cachedEmoji = guildEmoji || client.emojis?.cache?.find((candidate) => candidate.name === match[2]);
+    ?.find((candidate) => candidate.name === match[2] && canUseCachedEmoji(candidate, channel));
+  const cachedEmoji = guildEmoji || client.emojis?.cache?.find?.((candidate) =>
+    candidate.name === match[2] && canUseCachedEmoji(candidate, channel)
+  );
   return cachedEmoji?.toString() || emoji;
 }
 
-function getPokemonSpriteEmoji(pokemon) {
+function getPokemonSpriteEmoji(pokemon, channel = null) {
   const rawNames = [pokemon?.name, pokemon?.form_name, pokemon?.form_slug?.replace(/-/g, ' ')]
     .map((value) => String(value || '').trim())
     .filter(Boolean);
@@ -4414,8 +4427,33 @@ function getPokemonSpriteEmoji(pokemon) {
   for (const raw of rawNames) {
     const name = raw.replace(/^(?:shiny|golden)\s+/i, '').toLowerCase().replace(/-/g, ' ');
     const override = pokemonSpriteEmojiOverrides.get(name)?.[variant];
-    if (override) return resolveFactionServerEmoji(override);
+    if (override) return resolveFactionServerEmoji(override, channel);
   }
+  const findUploadedSprite = () => {
+    let number = pokemon?.dex_number;
+    if (!Number.isSafeInteger(number) && Number.isSafeInteger(pokemon?.pokemon_id)
+        && typeof getPokemonSpriteDexNumber === 'function') {
+      number = getPokemonSpriteDexNumber(pokemon, isShiny, isGolden);
+    }
+    if (!Number.isSafeInteger(number) || number <= 0 || typeof client === 'undefined') return '';
+    const names = [String(number), String(number).padStart(3, '0')];
+    const available = (emoji) => names.includes(emoji.name) && canUseCachedEmoji(emoji, channel);
+    const local = channel?.guildId && client.emojis?.cache?.find?.((emoji) =>
+      emoji.guildId === channel.guildId && available(emoji)
+    );
+    const cached = local || client.emojis?.cache?.find?.(available);
+    return cached ? resolveFactionServerEmoji(cached.toString(), channel) : '';
+  };
+  const resolveSprite = (sprite) => {
+    if (!sprite) return findUploadedSprite();
+    const resolved = resolveFactionServerEmoji(sprite, channel);
+    const match = resolved.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
+    if (match && typeof client !== 'undefined' && client.emojis?.cache?.get
+        && !canUseCachedEmoji(client.emojis.cache.get(match[1]), channel)) {
+      return findUploadedSprite() || resolved;
+    }
+    return resolved;
+  };
   let species = null;
   let matchedSpriteKey = null;
   let matchedLength = 0;
@@ -4435,7 +4473,14 @@ function getPokemonSpriteEmoji(pokemon) {
       matchedLength = match.length;
     }
   }
-  if (!species) return '';
+  if (!species) return findUploadedSprite();
+  const explicitForm = String(pokemon?.form_slug || pokemon?.form_name || '')
+    .trim().toLowerCase().replace(/-/g, ' ');
+  if (explicitForm && !pokemonSpriteKeys.includes(explicitForm)
+      && (explicitForm.startsWith(`${matchedSpriteKey} `) || explicitForm.startsWith(`${species} `))) {
+    const uploaded = findUploadedSprite();
+    if (uploaded) return uploaded;
+  }
   const variantAlias = Object.keys(DEFAULT_SPRITE_FORM_ALIASES).find((alias) =>
     DEFAULT_SPRITE_FORM_ALIASES[alias] === species && POKEMON_SPRITE_EMOJIS[alias]
   );
@@ -4443,16 +4488,16 @@ function getPokemonSpriteEmoji(pokemon) {
     || POKEMON_SPRITE_EMOJIS[species]
     || POKEMON_SPRITE_EMOJIS[variantAlias]
     || {};
-  if (isGolden) return resolveFactionServerEmoji(variants.golden || '');
-  if (isShiny) return resolveFactionServerEmoji(variants.shiny || '');
+  if (isGolden) return resolveSprite(variants.golden);
+  if (isShiny) return resolveSprite(variants.shiny);
   const formName = String(pokemon?.form_slug || pokemon?.form_name || pokemon?.name || '')
     .trim().toLowerCase().replace(/-/g, ' ');
   const spriteName = species.replace(/-/g, ' ');
   if ((DEFAULT_SPRITE_FORM_ALIASES[formName] || formName) === spriteName) {
     const normal = ADDITIONAL_NORMAL_SPRITES[spriteName] || KANTO_JOHTO_NORMAL_SPRITES[spriteName];
-    if (normal) return normal;
+    if (normal) return resolveSprite(normal);
   }
-  return resolveFactionServerEmoji(variants.normal || '');
+  return resolveSprite(variants.normal);
 }
 
 function formatFactionFavorites(factionKey) {
@@ -4496,23 +4541,18 @@ function getCurrentDexReleases(forms) {
   });
 }
 
-function getPokedexEntryEmojis(pokemon) {
+function getPokedexEntryEmojis(pokemon, channel = null) {
   const rarity = pokemon.is_golden
     ? EMOJIS.golden
     : RARITY_EMOJIS[getDisplayRarity(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny)).toLowerCase()] || '';
-  const number = Number.isSafeInteger(pokemon.dex_number) ? String(pokemon.dex_number) : '';
-  const sprite = getPokemonSpriteEmoji(pokemon)
-    || (number && client.emojis.cache.find((emoji) =>
-      emoji.available !== false && (emoji.name === number || emoji.name === number.padStart(3, '0'))
-    )?.toString())
-    || '';
+  const sprite = getPokemonSpriteEmoji(pokemon, channel);
   return [rarity, sprite].filter(Boolean).join(' ');
 }
 
-function getRarityEmojis(rarity, pokemonName = '', isShiny = false, isGolden = false) {
+function getRarityEmojis(rarity, pokemonName = '', isShiny = false, isGolden = false, pokemon = {}, channel = null) {
   const displayRarity = getDisplayRarity(rarity, pokemonName, isShiny);
   const base = isGolden ? EMOJIS.golden : RARITY_EMOJIS[displayRarity.toLowerCase()] || '';
-  const spriteEmoji = getPokemonSpriteEmoji({ name: pokemonName, isShiny, isGolden });
+  const spriteEmoji = getPokemonSpriteEmoji({ ...pokemon, name: pokemonName, isShiny, isGolden }, channel);
   const spriteSuffix = spriteEmoji ? ` ${spriteEmoji}` : '';
   if (/^(shiny )?mega$/i.test(displayRarity)) {
     const species = String(pokemonName).toLowerCase().match(/sableye|gengar|mawile|banette/)?.[0];
@@ -4532,7 +4572,7 @@ function formatPokemonReward(pokemon) {
 }
 
 let marketDexNumbersByFormId = null;
-function getMarketListingEmojis(pokemon) {
+function getDexNumbersByFormId() {
   if (!marketDexNumbersByFormId) {
     marketDexNumbersByFormId = getPokemonDexNumbers(db.prepare(`
       SELECT id, species_id, name, slug, is_default
@@ -4540,6 +4580,21 @@ function getMarketListingEmojis(pokemon) {
       ORDER BY species_id, id
     `).all());
   }
+  return marketDexNumbersByFormId;
+}
+
+function getPokemonSpriteDexNumber(pokemon, isShiny, isGolden) {
+  const numbers = getDexNumbersByFormId().get(pokemon.pokemon_id);
+  if (!numbers) return null;
+  if (isGolden) {
+    const form = db.prepare('SELECT species_id, slug FROM pokemon_forms WHERE id = ?').get(pokemon.pokemon_id);
+    return form ? getGoldenDexNumber(form.species_id, form.slug) : null;
+  }
+  return isShiny ? numbers.shinyDexNumber : numbers.dexNumber;
+}
+
+function getMarketListingEmojis(pokemon) {
+  const dexNumbers = getDexNumbersByFormId();
   const isShiny = Boolean(pokemon.isShiny ?? pokemon.is_shiny);
   const isGolden = Boolean(pokemon.isGolden ?? pokemon.is_golden);
   const displayRarity = getDisplayRarity(pokemon.rarity, pokemon.name, isShiny);
@@ -4550,7 +4605,7 @@ function getMarketListingEmojis(pokemon) {
     : null;
   const pokemonSpriteEmoji = getPokemonSpriteEmoji(pokemon);
   const formId = pokemon.pokemon_id ?? pokemon.id;
-  const dexNumber = marketDexNumbersByFormId.get(formId)?.dexNumber;
+  const dexNumber = dexNumbers.get(formId)?.dexNumber;
   const spriteEmoji = pokemonSpriteEmoji || megaSpriteEmoji || (dexNumber === undefined
     ? ''
     : client.emojis.cache.find((emoji) => emoji.name === String(dexNumber))?.toString() || '');
@@ -4558,14 +4613,7 @@ function getMarketListingEmojis(pokemon) {
 }
 
 function getCollectionDexNumber(pokemon) {
-  if (!marketDexNumbersByFormId) {
-    marketDexNumbersByFormId = getPokemonDexNumbers(db.prepare(`
-      SELECT id, species_id, name, slug, is_default
-      FROM pokemon_forms
-      ORDER BY species_id, id
-    `).all());
-  }
-  const numbers = marketDexNumbersByFormId.get(pokemon.pokemon_id);
+  const numbers = getDexNumbersByFormId().get(pokemon.pokemon_id);
   const baseDexNumber = numbers?.dexNumber ?? pokemon.species_id ?? pokemon.pokemon_id;
   if (pokemon.is_golden) {
     return getGoldenDexNumber(pokemon.species_id, pokemon.pokemon_slug)
@@ -6466,8 +6514,12 @@ async function handleWorldBossStats(
   const knownBosses = new Set(WORLD_BOSS_POOL.map((entry) => entry.name));
   const bossLines = templates.map((template) => {
     const shiny = WORLD_BOSS_POOL.find((entry) => entry.formId === template.formId && entry.isShiny);
-    const normalEmoji = getPokemonSpriteEmoji({ name: template.catchName, form_slug: template.formSlug }) || '⚔️';
-    const shinyEmoji = getPokemonSpriteEmoji({ name: template.catchName, form_slug: template.formSlug, isShiny: true }) || '✨';
+    const normalEmoji = getPokemonSpriteEmoji({
+      name: template.catchName, form_slug: template.formSlug, pokemon_id: template.formId,
+    }, message.channel) || '⚔️';
+    const shinyEmoji = getPokemonSpriteEmoji({
+      name: template.catchName, form_slug: template.formSlug, pokemon_id: template.formId, isShiny: true,
+    }, message.channel) || '✨';
     const label = template.catchName.replace(/^Gigantamax\s+/i, '').replace(/\s+Gmax$/i, '').slice(0, 100);
     return `${normalEmoji} ${shinyEmoji} ${label}: ${(stats.bosses.get(template.name) || 0).toLocaleString()} / ${(stats.bosses.get(shiny?.name) || 0).toLocaleString()}`;
   });
@@ -6487,8 +6539,8 @@ async function handleWorldBossStats(
   const pokemonLines = [...stats.pokemon.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => {
     const template = WORLD_BOSS_POOL.find((entry) => entry.name === name);
     const emoji = getPokemonSpriteEmoji({
-      name, form_slug: template?.formSlug, isShiny: template?.isShiny,
-    });
+      name, form_slug: template?.formSlug, pokemon_id: template?.formId, isShiny: template?.isShiny,
+    }, message.channel);
     return `• ${emoji ? `${emoji} ` : ''}${name}: ${count.toLocaleString()}`;
   });
   const megaRareItems = new Set(['Ability Shield', 'Big Root', 'Choice Cloak', 'Loaded Dice', 'Metronome', 'Wise Glasses']);
@@ -6895,7 +6947,8 @@ function createWorldBossEmbed(boss, clientUser) {
       iconURL: 'https://cdn.discordapp.com/emojis/1559925077167054978.png',
     })
     .setDescription(
-      `**Boss: ${getRarityEmojis(template?.rarity || 'Legendary', boss.name, Boolean(boss.is_shiny))} ${boss.name}**\n\n` +
+      `**Boss: ${getRarityEmojis(template?.rarity || 'Legendary', boss.name, Boolean(boss.is_shiny), false,
+        { pokemon_id: template?.formId, form_slug: template?.formSlug })} ${boss.name}**\n\n` +
       `Health: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} ${EMOJIS.fire || '🔥'}\n` +
       `${healthBar}\n` +
       bossTypeLine.replace('• ', '') +
@@ -6937,7 +6990,7 @@ function formatWorldBossStageSummary(battleSummary, raiderDrops) {
   return [...otherParts, ...defenseParts].join(' · ');
 }
 
-function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], user }) {
+function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], user, channel = null }) {
   const template = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
   const damageSummary = db.prepare(`
     SELECT COUNT(*) AS players,
@@ -6957,7 +7010,7 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
         : savedState
           ? Math.max(0, savedState.hp)
           : pokemon.max_hp;
-    const label = `${getPokemonSpriteEmoji(pokemon)} ${pokemon.name} ${hp} / ${pokemon.max_hp}`.trim();
+    const label = `${getPokemonSpriteEmoji(pokemon, channel)} ${pokemon.name} ${hp} / ${pokemon.max_hp}`.trim();
     if (fainted) return `💫 ~~${label}~~ **FNT**`;
     return isActive ? `🟩 **${label}** ⚔️` : `🟩 ${label}`;
   }).join('\n');
@@ -6977,7 +7030,8 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
       iconURL: showBossImage ? boss.image_url || undefined : undefined,
     })
     .setDescription(
-      `⚔️ ${getRarityEmojis(template?.rarity || 'Legendary', boss.name)} ` +
+      `⚔️ ${getRarityEmojis(template?.rarity || 'Legendary', boss.name, Boolean(boss.is_shiny), false,
+        { pokemon_id: template?.formId, form_slug: template?.formSlug }, channel)} ` +
       `${boss.name}: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} HP\n\n` +
       (log.length ? `${log.join('\n')}\n\n` : '') +
       stageLines +
@@ -7218,7 +7272,7 @@ function getWorldBossPokemonButtonEmoji(pokemon, channel = null) {
     return channel.permissionsFor(client.user)
       ?.has(PermissionsBitField.Flags.UseExternalEmojis) ? emojiText : '';
   };
-  return usableEmoji(getPokemonSpriteEmoji(pokemon))
+  return usableEmoji(getPokemonSpriteEmoji(pokemon, channel))
     || usableEmoji(pokemon.held_item ? getItemEmoji(pokemon.held_item) : '')
     || '❔';
 }
@@ -7966,6 +8020,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
             team: playerTeam,
             faintedIds: faintedTeam,
             user: interaction.user,
+            channel: interaction.channel,
             log: [`<:maxpotions:1563198663788986458> **${playerState.pokemon.name}** was fully healed!`],
           })],
           components: [
@@ -8010,6 +8065,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
             team: playerTeam,
             faintedIds: faintedTeam,
             user: interaction.user,
+            channel: interaction.channel,
             log: [`${EMOJIS.fullrestore} **${playerState.pokemon.name}** was fully restored!`],
           })],
           components: [
@@ -8067,6 +8123,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
             team: playerTeam,
             faintedIds: faintedTeam,
             user: interaction.user,
+            channel: interaction.channel,
             log: [`${EMOJIS.maxrevive} **${revivedPokemon.name}** was fully revived!`],
           })],
           components: playerState.hp > 0
@@ -8111,6 +8168,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
             team: playerTeam,
             faintedIds: faintedTeam,
             user: interaction.user,
+            channel: interaction.channel,
             log: [
               `${EMOJIS[auxItem.name.replace(/\s+/g, '').toLowerCase()]} **${playerState.pokemon.name}** sharply raised its ` +
               `${raised.map((stat) => stat.toUpperCase()).join(', ')}` +
@@ -8235,6 +8293,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
               team: playerTeam,
               faintedIds: faintedTeam,
               user: interaction.user,
+              channel: interaction.channel,
               log: switchLog,
             })],
             components: playerState.hp <= 0 ? [
@@ -8274,6 +8333,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
             team: playerTeam,
             faintedIds: faintedTeam,
             user: interaction.user,
+            channel: interaction.channel,
             log: revivedTeam ? ['✨ Your team fainted and has been revived for the fight!'] : [],
           })],
           components: [
@@ -8306,6 +8366,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
             team: playerTeam,
             faintedIds: faintedTeam,
             user: interaction.user,
+            channel: interaction.channel,
             log: ['🔄 Your moves or held item changed — the panel has been updated. Pick a move.'],
           })],
           components: [
@@ -8534,6 +8595,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
         team: playerTeam,
         faintedIds: faintedTeam,
         user: interaction.user,
+        channel: interaction.channel,
         log: attack.battleLog,
       });
       await interaction.editReply({
@@ -22755,7 +22817,7 @@ async function handleMessageCreate(message) {
             : seenEntries.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
               ? '<:uncaught:1581300252214829056>'
               : '<:empty:1581300194723631164>';
-          const entryEmojis = getPokedexEntryEmojis(pokemon);
+          const entryEmojis = getPokedexEntryEmojis(pokemon, message.channel);
           const displayName = pokemon.is_golden ? `Golden ${pokemon.name}` : pokemon.is_shiny ? `Shiny ${pokemon.name}` : pokemon.name;
           return `\`${String(pokemon.dex_number).padStart(4, '0')}\` ${marker} ${entryEmojis} **${displayName}**`;
         }).join('\n') || 'No entries.';
@@ -23189,7 +23251,7 @@ async function handleMessageCreate(message) {
               name: 'Rarity',
               value: `${getPokedexEntryEmojis({
                 ...pokemon, form_slug: pokemon.slug, is_shiny: shinyEntry, is_golden: goldenEntry, dex_number: dexNumber,
-              })} ${goldenEntry ? 'Golden' : getDisplayRarity(pokemon.rarity, pokemon.name, shinyEntry)}`.trim(),
+              }, message.channel)} ${goldenEntry ? 'Golden' : getDisplayRarity(pokemon.rarity, pokemon.name, shinyEntry)}`.trim(),
               inline: true,
             },
             { name: 'Ingame', value: `🌐 ${ingameCount.toLocaleString()}`, inline: true },
