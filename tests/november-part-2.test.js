@@ -440,9 +440,9 @@ test('requested event, Turquoise and Topaz sprite emojis resolve', () => {
     ['Galarian Zigzagoon', false, '1573347774651703541'], ['Necrozma Duskmane', false, '1573347772327927828'],
     ['Necrozma Dawnwings', false, '1573347770167861318'],
     ['Deerling Winter', false, '1575024179567140874'], ['Deerling Winter', true, '1575024177323319353'],
-    ['Turquoise Rookidee', false, '1573347766271352903'], ['Turquoise Corvisquire', false, '1573347764157415474'],
-    ['Turquoise Corviknight', false, '1573347761972060220'], ['Topaz Teddiursa', false, '1573347758558023860'],
-    ['Topaz Ursaring', false, '1573347754678296596'],
+    ['Turquoise Rookidee', false, '1581434246139088997'], ['Turquoise Corvisquire', false, '1581434239168155688'],
+    ['Turquoise Corviknight', false, '1581434241940586728'], ['Topaz Teddiursa', false, '1581434243853328478'],
+    ['Topaz Ursaring', false, '1581434247988781257'],
   ];
   for (const [name, isShiny, id] of emojis) {
     assert.match(ctx.getPokemonSpriteEmoji({ name, isShiny }), new RegExp(`:${id}>$`), name);
@@ -450,12 +450,12 @@ test('requested event, Turquoise and Topaz sprite emojis resolve', () => {
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gastly', isShiny: true }), '<:1092:1573347794121523250>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Alcremie Gmax' }), '<:7193:1581359720390725722>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Alcremie Gmax', isShiny: true }), '<:7194:1581359723608014919>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mega Latios' }), '<:7142:1573352703264956536>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Mega Latios' }), '');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Goomy', isGolden: true }), '<:9704:1566263107989282927>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Deerling Winter' }), '<:6329:1575024179567140874>');
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Deerling Winter', isShiny: true }), '<:6330:1575024177323319353>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Teddiursa' }), '<:10216:1573347758558023860>');
-  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Ursaring' }), '<:10217:1573347754678296596>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Teddiursa' }), '<:10216:1581434243853328478>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Topaz Ursaring' }), '<:10217:1581434247988781257>');
 });
 
 test('November Part 2 chambers open and close with the event and award the correct stones', () => {

@@ -2542,6 +2542,26 @@ function migrateRemainingReportedDexSpriteEmojis() {
 }
 migrateRemainingReportedDexSpriteEmojis();
 
+function migrateTopazTurquoiseSpriteEmojis() {
+  db.transaction(() => {
+    const migration = 'topaz_turquoise_sprite_emojis_20261212';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const update = db.prepare(`
+      UPDATE pokemon_admin_emojis SET emoji = ?
+      WHERE slug = ? AND variant = 'normal' AND emoji LIKE ?
+    `);
+    for (const [slug, number, oldId, newId] of [
+      ['topaz-teddiursa', '10216', '1573347758558023860', '1581434243853328478'],
+      ['topaz-ursaring', '10217', '1573347754678296596', '1581434247988781257'],
+      ['turquoise-rookidee', '10821', '1573347766271352903', '1581434246139088997'],
+      ['turquoise-corvisquire', '10822', '1573347764157415474', '1581434239168155688'],
+      ['turquoise-corviknight', '10823', '1573347761972060220', '1581434241940586728'],
+    ]) update.run(`<:${number}:${newId}>`, slug, `%:${oldId}>`);
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
+}
+migrateTopazTurquoiseSpriteEmojis();
+
 if (!db.prepare("SELECT 1 FROM migration_flags WHERE name = 'clan_perks_user_profile'").get()) {
   db.transaction(() => {
     db.prepare(`

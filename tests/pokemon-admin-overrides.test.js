@@ -612,6 +612,44 @@ test('reported Dex sprite migration replaces only known old normal overrides', (
   }
 });
 
+test('Topaz and Turquoise sprite migration replaces only the previous emoji IDs', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+      INSERT INTO pokemon_admin_emojis VALUES
+        ('topaz-teddiursa', 'normal', '<:oldname:1573347758558023860>'),
+        ('topaz-ursaring', 'normal', '<:10217:1573347754678296596>'),
+        ('turquoise-rookidee', 'normal', '<:10821:1573347766271352903>'),
+        ('turquoise-corvisquire', 'normal', '<:10822:1573347764157415474>'),
+        ('turquoise-corviknight', 'normal', '<:10823:1573347761972060220>'),
+        ('turquoise-rookidee', 'shiny', '<:custom:123456789012345678>');
+    `);
+    const ctx = vm.createContext({ db });
+    vm.runInContext(extract(dbSource, 'function migrateTopazTurquoiseSpriteEmojis()', '\nmigrateTopazTurquoiseSpriteEmojis();'), ctx);
+    ctx.migrateTopazTurquoiseSpriteEmojis();
+    const get = db.prepare('SELECT emoji FROM pokemon_admin_emojis WHERE slug = ? AND variant = ?');
+    for (const [slug, emoji] of [
+      ['topaz-teddiursa', '<:10216:1581434243853328478>'],
+      ['topaz-ursaring', '<:10217:1581434247988781257>'],
+      ['turquoise-rookidee', '<:10821:1581434246139088997>'],
+      ['turquoise-corvisquire', '<:10822:1581434239168155688>'],
+      ['turquoise-corviknight', '<:10823:1581434241940586728>'],
+    ]) assert.equal(get.get(slug, 'normal').emoji, emoji);
+    assert.equal(get.get('turquoise-rookidee', 'shiny').emoji, '<:custom:123456789012345678>');
+    db.prepare("UPDATE pokemon_admin_emojis SET emoji = ? WHERE slug = 'topaz-ursaring' AND variant = 'normal'")
+      .run('<:custom:123456789012345679>');
+    ctx.migrateTopazTurquoiseSpriteEmojis();
+    assert.equal(get.get('topaz-ursaring', 'normal').emoji, '<:custom:123456789012345679>');
+    db.exec('DELETE FROM migration_flags');
+    ctx.migrateTopazTurquoiseSpriteEmojis();
+    assert.equal(get.get('topaz-ursaring', 'normal').emoji, '<:custom:123456789012345679>');
+  } finally {
+    db.close();
+  }
+});
+
 test('Mew, Golden Gholdengo and Golden Porygon use their supplied Dex sprite emojis', () => {
   const ctx = vm.createContext({
     client: { emojis: { cache: [] } },
