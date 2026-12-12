@@ -1716,6 +1716,18 @@ function getFactionRankIcon(rank) {
     || '';
 }
 
+function formatFactionNpcs(factionKey) {
+  return ['Grunt', 'Admin', 'Leader'].map((role) => {
+    const trainers = FACTION_NPC_BATTLES
+      .filter((challenge) => challenge.factionKey === factionKey && challenge.factionNpcRole === role)
+      .map((challenge) => {
+        const name = challenge.name.split('\u2014').pop().trim();
+        return `${resolveFactionServerEmoji(challenge.iconEmoji || '')} ${name}`.trim();
+      });
+    return trainers.length ? `${getFactionRankIcon(role)} ${role}: ${trainers.join(', ')}`.trim() : '';
+  }).filter(Boolean).join('\n');
+}
+
 
 function getTrainerIconLabel(userId) {
   const selected = getSelectedBattleIcon(userId);
@@ -23714,7 +23726,7 @@ async function handleMessageCreate(message) {
             `${progress}\n\n` +
             `**${team.name} Information**\n` +
             `• **Favorite Pokémon:** ${formatFactionFavorites(team.id)}\n\n` +
-            `${team.npcs}\n\n` +
+            `${formatFactionNpcs(team.id)}\n\n` +
             `🎯 **Today's Daily Ball:** ${ballEmoji} **${dailyBall.name}**\n` +
             `*Catch Pokémon using ${ballEmoji} ${dailyBall.name} to earn bonus Faction Points — higher rarities earn more!*\n\n` +
             earnInfo(true, dailyBall) +
@@ -23835,7 +23847,7 @@ async function handleMessageCreate(message) {
         .setAuthor({ name: team ? `Factions — ${team.name}` : 'Factions — Join a Team!', iconURL: client.user.displayAvatarURL() })
         .setDescription(
           (team
-            ? `${team.emoji} **${team.name}**\n• **Favorite Pokémon:** ${formatFactionFavorites(team.id)}\n\n${team.npcs}\n\n` +
+            ? `${team.emoji} **${team.name}**\n• **Favorite Pokémon:** ${formatFactionFavorites(team.id)}\n\n${formatFactionNpcs(team.id)}\n\n` +
               `Press **Join** to pledge to this team, or pick another.`
             : `❌ **You are not in a faction!**\n\n` +
               `Factions are differentiated by their favorite Pokémon.\n\n` +

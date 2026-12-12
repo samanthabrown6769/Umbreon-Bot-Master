@@ -2740,6 +2740,42 @@ test('NPC list preserves faction numbers and sorts regional NPCs into slots 171-
   assert.equal(context.getBattleStatsChallenge('173').challenge.name, 'Serena');
 });
 
+test('faction headquarters and previews render each faction NPC with its current tier and trainer emoji', () => {
+  const factionKeys = ['rocket', 'magma', 'aqua', 'galactic', 'plasma', 'flare', 'skull', 'yell', 'star'];
+  const context = vm.createContext({
+    FACTION_TEAMS: Object.fromEntries(factionKeys.map((key) => [key, { name: `Team ${key}` }])),
+    NPC_CAMPAIGN: [],
+    NPC_SPECIAL_BATTLES: [],
+    resolvePokemonForm: () => ({ id: 1 }),
+    getFactionRankIcon: (rank) => `<:faction${rank.toLowerCase()}:1>`,
+    resolveFactionServerEmoji: (emoji) => emoji.replace(/:\d+>$/, ':999>'),
+  });
+  vm.runInContext(
+    extract(indexSource, 'const NPC_TRAINER_ICON_EMOJIS =', '\nconst REGIONAL_NPC_TRAINER_ICON_EMOJIS'),
+    context
+  );
+  vm.runInContext(
+    extract(indexSource, 'const FACTION_NPC_ROLE_EMOJIS =', '\nconst CHALLENGER_STAT_MULTIPLIERS'),
+    context
+  );
+  vm.runInContext(extract(indexSource, 'function formatFactionNpcs(', 'function getTrainerIconLabel('), context);
+
+  for (const key of factionKeys) {
+    const challenges = context.NPC_SPECIAL_BATTLES.filter((entry) => entry.factionKey === key);
+    const output = context.formatFactionNpcs(key);
+    assert.equal(output.split('\n').length, 3, key);
+    for (const role of ['Grunt', 'Admin', 'Leader']) {
+      assert.match(output, new RegExp(`<:faction${role.toLowerCase()}:1> ${role}:`), key);
+    }
+    for (const challenge of challenges) {
+      const trainer = challenge.name.split('—').pop().trim();
+      assert.ok(output.includes(`${challenge.iconEmoji.replace(/:\d+>$/, ':999>')} ${trainer}`), trainer);
+    }
+  }
+  assert.match(indexSource, /`\$\{formatFactionNpcs\(team\.id\)\}\\n\\n`/);
+  assert.match(indexSource, /\$\{formatFactionNpcs\(team\.id\)\}\\n\\n` \+/);
+});
+
 test('battle NPC list omits region labels', async () => {
   const replies = [];
   const factionNpc = {
