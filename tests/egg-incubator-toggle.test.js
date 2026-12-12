@@ -180,8 +180,10 @@ test('egg exclusives show variant sprites inline with names as fallback, excludi
   const context = vm.createContext({
     command: 'excl', args: ['egg'], PREFIX: '.', EmbedBuilder,
     EGG_HATCH_POOLS: pools, EGG_RARE_HATCHES: specials,
-    getPokemonSpriteEmoji: (pokemon, actualChannel) => {
+    findPokemonForms: () => [],
+    getPokemonSpriteEmoji: (pokemon, actualChannel, options) => {
       assert.equal(actualChannel, channel);
+      assert.equal(options.requireUsable, true);
       calls.push(pokemon);
       if (pokemon.name === 'Wynaut' && pokemon.isGolden) return ':golden-wynaut:';
       if (pokemon.name === 'Happiny' && pokemon.isGolden) return ':golden-happiny:';
@@ -195,13 +197,98 @@ test('egg exclusives show variant sprites inline with names as fallback, excludi
   const fields = (await context.run()).embeds[0].toJSON().fields;
   assert.match(fields[0].value, /^:chingling: Bonsly /);
   assert.match(fields[2].value, /:golden-wynaut:/);
-  assert.match(fields[3].value, /:shiny-chatot: \(Patreon\)/);
+  assert.match(fields[3].value, /:shiny-chatot: <:patreonlogo:1573357109058470039>/);
   assert.match(fields[3].value, /Shiny Chansey/);
   for (const field of fields) {
     assert.doesNotMatch(field.value, /Floette|golden-happiny|Golden Happiny|•|\n/);
   }
   assert.equal(calls.some((entry) => entry.name === 'Floette Eternal'), false);
   assert.equal(calls.some((entry) => entry.name === 'Happiny' && entry.isGolden), false);
+  context.getPokemonSpriteEmoji = () => '<:12345:12345678901234567890>';
+  for (const field of (await context.run()).embeds[0].toJSON().fields) {
+    assert.ok(field.value.length <= 1024, `${field.name} exceeds Discord's field limit`);
+  }
+});
+
+test('exclusive views show variant sprites inline, fallback names and Patreon badges', async () => {
+  const channel = {};
+  const calls = [];
+  const logo = '<:patreonlogo:1573357109058470039>';
+  const context = vm.createContext({
+    command: 'excl', args: [], PREFIX: '.', EmbedBuilder,
+    EGG_RARE_HATCHES: [{ name: 'Chatot', isShiny: true, patreonOnly: true }],
+    SWAP_EXCLUSIVE_SHINIES: [{ name: 'Oddish' }, { name: 'Pancham', patreonOnly: true }],
+    FISH_EXCLUSIVE_SHINIES: ['Feebas', 'Horsea'],
+    FISH_PATREON_ONLY_SHINY_KEYS: new Set(['feebas']),
+    BOX_ONLY_SHINY_SPECIES: [{ name: 'Meowth' }, { name: 'Comfey', patreonOnly: true }],
+    SWAP_GOLDEN_EXCLUSIVE: 'Goomy',
+    FISH_EXCLUSIVE_GOLDENS: ['Poliwag', 'Kyogre'],
+    CATCHBOT_GOLDEN_EXCLUSIVES: [{ name: 'Aron' }, { name: 'Swablu' }],
+    findPokemonForms: (name) => [{ id: 123, name, species_name: name, is_default: 1 }],
+    getPokemonSpriteEmoji: (pokemon, actualChannel, options) => {
+      assert.equal(actualChannel, channel);
+      assert.equal(options.requireUsable, true);
+      assert.equal(pokemon.pokemon_id, 123);
+      calls.push({ ...pokemon });
+      if (['Oddish', 'Feebas', 'Chatot', 'Comfey'].includes(pokemon.name) && pokemon.isShiny) {
+        return `:${pokemon.name.toLowerCase()}-shiny:`;
+      }
+      if (['Goomy', 'Poliwag', 'Aron'].includes(pokemon.name) && pokemon.isGolden) {
+        return `:${pokemon.name.toLowerCase()}-golden:`;
+      }
+      return '';
+    },
+    message: { channel, reply: async (payload) => payload },
+  });
+  vm.runInContext(`async function run() { ${extract(source, "    if (command === 'excl') {", "\n    if (command === 'vote') {")} }`, context);
+  const render = async (type) => {
+    context.args = [type];
+    return (await context.run()).embeds[0].toJSON().description;
+  };
+  const swap = await render('swap');
+  assert.ok(swap.includes(`:oddish-shiny: Shiny Pancham ${logo}`));
+  assert.ok(swap.includes('**Golden exclusive**\n:goomy-golden:'));
+  const fish = await render('fish');
+  assert.ok(fish.includes(`:feebas-shiny: ${logo} Shiny Horsea`));
+  assert.ok(fish.includes(':poliwag-golden: Golden Kyogre'));
+  const vote = await render('vote');
+  assert.ok(vote.includes(`Shiny Meowth :comfey-shiny: ${logo}`));
+  assert.match(vote, /only if you voted in the last 12 hours/);
+  const patreon = await render('patreon');
+  assert.ok(patreon.includes(`:chatot-shiny: ${logo}`));
+  assert.ok(patreon.includes(`Shiny Pancham ${logo}`));
+  assert.ok(patreon.includes(`:feebas-shiny: ${logo}`));
+  assert.ok(patreon.includes(`:comfey-shiny: ${logo}`));
+  const catchbot = await render('catchbot');
+  assert.ok(catchbot.includes(':aron-golden: Golden Swablu'));
+  assert.match(catchbot, /1-in-250,000/);
+  for (const description of [swap, fish, vote, patreon, catchbot]) {
+    assert.doesNotMatch(description, /•|\(Patreon\)/);
+  }
+  assert.ok(calls.some((pokemon) => pokemon.name === 'Aron' && pokemon.isGolden));
+  assert.ok(calls.some((pokemon) => pokemon.name === 'Pancham' && pokemon.isShiny));
+});
+
+test('exclusive views use usable uploaded variant sprites and fall back when unavailable', async () => {
+  const { Collection, PermissionsBitField } = require('discord.js');
+  const cache = new Collection([['123', {
+    name: '1001', guildId: 'home', available: true, toString: () => '<:1001:123>',
+  }]]);
+  const channel = { guildId: 'home' };
+  const context = vm.createContext({
+    command: 'excl', args: ['fish'], PREFIX: '.', EmbedBuilder, PermissionsBitField,
+    client: { emojis: { cache } },
+    FISH_EXCLUSIVE_SHINIES: ['Unmapped'], FISH_PATREON_ONLY_SHINY_KEYS: new Set(),
+    FISH_EXCLUSIVE_GOLDENS: [],
+    findPokemonForms: () => [{ id: 1, name: 'Unmapped', species_name: 'Unmapped', is_default: 1 }],
+    getPokemonSpriteDexNumber: (_pokemon, shiny) => shiny ? 1001 : 1,
+    message: { channel, reply: async (payload) => payload },
+  });
+  vm.runInContext(extract(source, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(`async function run() { ${extract(source, "    if (command === 'excl') {", "\n    if (command === 'vote') {")} }`, context);
+  assert.match((await context.run()).embeds[0].toJSON().description, /\*\*Shiny Pokémon\*\*\n<:1001:123>/);
+  cache.get('123').available = false;
+  assert.match((await context.run()).embeds[0].toJSON().description, /\*\*Shiny Pokémon\*\*\nShiny Unmapped/);
 });
 
 test('Golden Happiny is only eligible during its scheduled promo dates', () => {

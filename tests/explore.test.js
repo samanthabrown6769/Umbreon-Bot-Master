@@ -2096,7 +2096,13 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
   const ctx = vm.createContext({
     db, EmbedBuilder, EXPLORE_MAPS: data.EXPLORE_MAPS, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES,
     EXPLORE_GOLDENS: data.EXPLORE_GOLDENS, command: 'excl', args: ['explore'], PREFIX: '.',
-    message: { reply: async (payload) => payload },
+    findPokemonForms: () => [],
+    getPokemonSpriteEmoji: (pokemon, channel, options) => {
+      assert.equal(channel, 'channel');
+      assert.equal(options.requireUsable, true);
+      return pokemon.name === 'Pokemon 1' && pokemon.isShiny ? ':shiny-one:' : '';
+    },
+    message: { channel: 'channel', reply: async (payload) => payload },
   });
   vm.runInContext(`async function run() { ${extract("    if (command === 'excl') {", "\n    if (command === 'vote') {")} }`, ctx);
   const embed = (await ctx.run()).embeds[0].toJSON();
@@ -2105,9 +2111,13 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
   for (const [index, [map, entries]] of Object.entries(Object.entries(data.EXPLORE_EXCLUSIVES))) {
     const value = embed.fields[index].value;
     for (const [id, , shiny] of entries) {
-      if (shiny) assert.match(value, new RegExp(`Pokemon ${id}(?:,|\\n)`));
+      if (shiny) {
+        if (id === 1) assert.match(value, /:shiny-one:/);
+        else assert.match(value, new RegExp(`Shiny Pokemon ${id}(?: |\\n)`));
+      }
     }
-    assert.match(value, new RegExp(`\\*\\*Golden:\\*\\* Pokemon ${data.EXPLORE_GOLDENS[map]}`));
+    assert.match(value, new RegExp(`\\*\\*Golden:\\*\\* Golden Pokemon ${data.EXPLORE_GOLDENS[map]}`));
+    assert.doesNotMatch(value, /•|,/);
   }
   db.close();
 });

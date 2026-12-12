@@ -16423,6 +16423,22 @@ async function handleMessageCreate(message) {
       if (!['swap', 'egg', 'fish', 'catchbot', 'explore', 'patreon', 'vote'].includes(exclusiveType) || args.length > 1) {
         return message.reply(`Usage: \`${PREFIX}excl <swap|egg|fish|catchbot|explore|vote|patreon>\`.`);
       }
+      const patreonLogo = '<:patreonlogo:1573357109058470039>';
+      const exclusiveForms = new Map();
+      const formatExclusivePokemon = (pokemon) => {
+        const key = pokemon.name.toLowerCase();
+        if (!exclusiveForms.has(key)) {
+          const form = findPokemonForms(pokemon.name, 50).find((candidate) => candidate.is_default
+            && [candidate.name, candidate.species_name].some((name) => name?.toLowerCase() === key));
+          exclusiveForms.set(key, form?.id);
+        }
+        const sprite = getPokemonSpriteEmoji(
+          { ...pokemon, pokemon_id: exclusiveForms.get(key) }, message.channel, { requireUsable: true }
+        );
+        const fallback = `${pokemon.isGolden ? 'Golden ' : pokemon.isShiny ? 'Shiny ' : ''}${pokemon.name}`;
+        return `${sprite || fallback}${pokemon.patreonOnly ? ` ${patreonLogo}` : ''}`;
+      };
+      const formatExclusivePool = (entries) => entries.map(formatExclusivePokemon).join(' ') || 'None configured.';
       let embed;
       if (exclusiveType === 'explore') {
         const findForm = db.prepare('SELECT name FROM pokemon_forms WHERE species_id = ? AND is_default = 1 ORDER BY id LIMIT 1');
@@ -16434,11 +16450,12 @@ async function handleMessageCreate(message) {
         embed = new EmbedBuilder()
           .setColor(0x78c850)
           .setTitle('🗺️ Explore Exclusives')
-          .setDescription('Explore is available to trainers with an active Patreon tier.')
+          .setDescription(`${patreonLogo} Explore is available to trainers with an active Patreon tier.`)
           .addFields(...Object.entries(EXPLORE_EXCLUSIVES).map(([key, entries]) => ({
             name: `${EXPLORE_MAPS[key].emoji} ${EXPLORE_MAPS[key].name}`,
-            value: `**Shiny:** ${entries.filter(([, , shiny]) => shiny).map(([id]) => nameFor(id)).join(', ')}\n` +
-              `**Golden:** ${nameFor(EXPLORE_GOLDENS[key])}`,
+            value: `**Shiny:** ${formatExclusivePool(entries.filter(([, , shiny]) => shiny)
+              .map(([id]) => ({ name: nameFor(id), isShiny: true })))}\n` +
+              `**Golden:** ${formatExclusivePokemon({ name: nameFor(EXPLORE_GOLDENS[key]), isGolden: true })}`,
           })));
       } else if (exclusiveType === 'vote') {
         embed = new EmbedBuilder()
@@ -16446,54 +16463,54 @@ async function handleMessageCreate(message) {
           .setTitle('🗳️ Vote Exclusives')
           .setDescription(
             '**Shiny Box Pokémon** (only if you voted in the last 12 hours)\n' +
-            `${BOX_ONLY_SHINY_SPECIES.map((entry) =>
-              `• ${entry.name}${entry.patreonOnly ? ' (Patreon)' : ''}`
-            ).join('\n')}\n\n` +
-            'No other Shiny Pokémon drop from Shiny Boxes.'
+            `${formatExclusivePool(BOX_ONLY_SHINY_SPECIES.map((entry) => ({ ...entry, isShiny: true })))}\n\n` +
+            `No other Shiny Pokémon drop from Shiny Boxes. ${patreonLogo} Patreon-exclusive.`
           );
       } else if (exclusiveType === 'patreon') {
         const shinyEggExclusives = EGG_RARE_HATCHES
           .filter((entry) => entry.patreonOnly && entry.isShiny)
-          .map((entry) => `• ${entry.name}`);
+          .map((entry) => ({ ...entry, isShiny: true }));
         const shinySwapExclusives = SWAP_EXCLUSIVE_SHINIES
           .filter((entry) => entry.patreonOnly)
-          .map((entry) => `• ${entry.name}`);
+          .map((entry) => ({ ...entry, isShiny: true }));
         const shinyFishExclusives = FISH_EXCLUSIVE_SHINIES
           .filter((name) => FISH_PATREON_ONLY_SHINY_KEYS.has(name.toLowerCase()))
-          .map((name) => `• ${name}`);
+          .map((name) => ({ name, isShiny: true, patreonOnly: true }));
         const shinyBoxExclusives = BOX_ONLY_SHINY_SPECIES
           .filter((entry) => entry.patreonOnly)
-          .map((entry) => `• ${entry.name}`);
+          .map((entry) => ({ ...entry, isShiny: true }));
         embed = new EmbedBuilder()
           .setColor(0x5865f2)
           .setTitle('💖 Patreon-exclusive Shiny Pokémon')
           .setDescription(
-            `**Egg hatches**\n${shinyEggExclusives.join('\n') || 'None configured.'}\n\n` +
-            `**PokeSwap**\n${shinySwapExclusives.join('\n') || 'None configured.'}\n\n` +
-            `**Fishing**\n${shinyFishExclusives.join('\n') || 'None configured.'}\n\n` +
-            `**Shiny Box**\n${shinyBoxExclusives.join('\n') || 'None configured.'}\n\n` +
+            `**Egg hatches**\n${formatExclusivePool(shinyEggExclusives)}\n\n` +
+            `**PokeSwap**\n${formatExclusivePool(shinySwapExclusives)}\n\n` +
+            `**Fishing**\n${formatExclusivePool(shinyFishExclusives)}\n\n` +
+            `**Shiny Box**\n${formatExclusivePool(shinyBoxExclusives)}\n\n` +
             'PokeSwap odds can increase with your daily swap multiplier and the Shiny Pokémon you offer.'
           );
       } else if (exclusiveType === 'swap') {
-        const shinyExclusives = SWAP_EXCLUSIVE_SHINIES
-          .map(({ name, patreonOnly }) => `${name}${patreonOnly ? ' (Patreon)' : ''}`)
-          .join(' • ');
+        const shinyExclusives = SWAP_EXCLUSIVE_SHINIES.map((entry) => ({ ...entry, isShiny: true }));
         embed = new EmbedBuilder()
           .setColor(0x5865f2)
           .setTitle('🔄 PokeSwap Exclusives')
           .setDescription(
             '**Swap-exclusive Shiny Pokémon**\n' +
-            `${shinyExclusives}\n\n` +
-            `**Golden exclusive**\n${EMOJIS.golden} ${SWAP_GOLDEN_EXCLUSIVE}`
+            `${formatExclusivePool(shinyExclusives)}\n\n` +
+            `**Golden exclusive**\n${formatExclusivePokemon({ name: SWAP_GOLDEN_EXCLUSIVE, isGolden: true })}\n\n` +
+            `${patreonLogo} Patreon-exclusive.`
           );
       } else if (exclusiveType === 'fish') {
         embed = new EmbedBuilder()
           .setColor(0x3498db)
           .setTitle('🎣 Fishing Exclusives')
           .setDescription(
-            `**Shiny Pokémon**\n${FISH_EXCLUSIVE_SHINIES.map((name) => `• ${name}${FISH_PATREON_ONLY_SHINY_KEYS.has(name.toLowerCase()) ? ' (Patreon)' : ''}`).join('\n')}\n\n` +
-            `**Golden Pokémon**\n${FISH_EXCLUSIVE_GOLDENS.map((name) => `• ${EMOJIS.golden} ${name}`).join('\n')}\n\n` +
-            `Golden-exclusive fishing encounters are rare; Golden Patreon raises this rate by 25%.`
+            `**Shiny Pokémon**\n${formatExclusivePool(FISH_EXCLUSIVE_SHINIES.map((name) => ({
+              name, isShiny: true, patreonOnly: FISH_PATREON_ONLY_SHINY_KEYS.has(name.toLowerCase()),
+            })))}\n\n` +
+            `**Golden Pokémon**\n${formatExclusivePool(FISH_EXCLUSIVE_GOLDENS.map((name) => ({ name, isGolden: true })))}\n\n` +
+            `Golden-exclusive fishing encounters are rare; Golden Patreon raises this rate by 25%.\n` +
+            `${patreonLogo} Patreon-exclusive.`
           );
       } else if (exclusiveType === 'catchbot') {
         embed = new EmbedBuilder()
@@ -16501,33 +16518,22 @@ async function handleMessageCreate(message) {
           .setTitle('🤖 CatchBot Exclusives')
           .setDescription(
             `**Golden Pokémon**\n` +
-            `${CATCHBOT_GOLDEN_EXCLUSIVES.map((pokemon) => {
-              const spriteEmoji = getPokemonSpriteEmoji({ name: `Golden ${pokemon.name}` });
-              return `${spriteEmoji ? `${spriteEmoji} ` : ''}${EMOJIS.golden} ${pokemon.name}`;
-            }).join('\n')}\n\n` +
+            `${formatExclusivePool(CATCHBOT_GOLDEN_EXCLUSIVES.map((pokemon) => ({ ...pokemon, isGolden: true })))}\n\n` +
             'Each CatchBot encounter has a 1-in-250,000 base chance to be Golden; Luck increases this chance by 2.5% per level, up to 25%.'
           );
       } else {
-        const formatPool = (names) => names
-          .map((name) => getPokemonSpriteEmoji({ name }, message.channel) || name)
-          .join(' ');
-        const formatSpecials = (entries) => entries
-          .filter((entry) => !entry.eventOnly && !entry.startsAt && !entry.endsAt)
-          .map((entry) => {
-            const sprite = getPokemonSpriteEmoji(entry, message.channel);
-            const fallback = `${entry.isGolden ? 'Golden ' : entry.isShiny ? 'Shiny ' : ''}${entry.name}`;
-            return `${sprite || fallback}${entry.patreonOnly ? ' (Patreon)' : ''}`;
-          })
-          .join(' ') || 'None configured.';
+        const formatSpecials = (entries) => formatExclusivePool(entries
+          .filter((entry) => !entry.eventOnly && !entry.startsAt && !entry.endsAt));
         embed = new EmbedBuilder()
           .setColor(0x5865f2)
           .setTitle('🥚 Egg-exclusive Pokémon')
           .setDescription(
-            'These Pokémon can be obtained by hatching Eggs. Rare hatch chances apply to each matching entry.'
+            'These Pokémon can be obtained by hatching Eggs. Rare hatch chances apply to each matching entry.\n' +
+            `${patreonLogo} Patreon-exclusive.`
           )
           .addFields(
-            { name: 'Early Hatch Pool (30–90 catches)', value: formatPool(EGG_HATCH_POOLS.early) },
-            { name: 'Late Hatch Pool (91–130 catches)', value: formatPool(EGG_HATCH_POOLS.late) },
+            { name: 'Early Hatch Pool (30–90 catches)', value: formatExclusivePool(EGG_HATCH_POOLS.early.map((name) => ({ name }))) },
+            { name: 'Late Hatch Pool (91–130 catches)', value: formatExclusivePool(EGG_HATCH_POOLS.late.map((name) => ({ name }))) },
             {
               name: 'Rare Regular & Golden Hatches',
               value: formatSpecials(EGG_RARE_HATCHES.filter((entry) => !entry.isShiny)),
