@@ -575,6 +575,51 @@ test('Primal Groudon migration fixes the old PC override without replacing custo
   }
 });
 
+test('reported Dex sprite migration replaces only known old normal overrides', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+      INSERT INTO pokemon_admin_emojis VALUES
+        ('spidops', 'normal', '<:918:1576030764955336704>'),
+        ('gengar', 'normal', '<:094:1575284376072364062>'),
+        ('eevee', 'normal', '<:133:1576363236935078041>'),
+        ('eevee', 'shiny', '<:1133:1576984821329170494>'),
+        ('joltik', 'normal', '<:custom:123456789012345678>');
+    `);
+    const ctx = vm.createContext({ db });
+    vm.runInContext(extract(dbSource, 'function migrateReportedDexSpriteEmojis()', '\nmigrateReportedDexSpriteEmojis();'), ctx);
+    ctx.migrateReportedDexSpriteEmojis();
+    const get = db.prepare('SELECT emoji FROM pokemon_admin_emojis WHERE slug = ? AND variant = ?');
+    assert.equal(get.get('spidops', 'normal').emoji, '<:918:1581369157805408326>');
+    assert.equal(get.get('gengar', 'normal').emoji, '<:094:1581334170494312560>');
+    assert.equal(get.get('eevee', 'normal').emoji, '<:133:1581334079058481203>');
+    assert.equal(get.get('eevee', 'shiny').emoji, '<:1133:1576984821329170494>');
+    assert.equal(get.get('joltik', 'normal').emoji, '<:custom:123456789012345678>');
+    db.prepare("UPDATE pokemon_admin_emojis SET emoji = ? WHERE slug = 'eevee' AND variant = 'normal'")
+      .run('<:newcustom:123456789012345679>');
+    ctx.migrateReportedDexSpriteEmojis();
+    assert.equal(get.get('eevee', 'normal').emoji, '<:newcustom:123456789012345679>');
+  } finally {
+    db.close();
+  }
+});
+
+test('Mew and Golden Gholdengo use their supplied Dex sprite emojis', () => {
+  const ctx = vm.createContext({
+    client: { emojis: { cache: [] } },
+    getDisplayRarity: (rarity) => rarity,
+    EMOJIS: { golden: '[golden]' }, RARITY_EMOJIS: { common: '[common]' },
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), ctx);
+  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), ctx);
+  assert.equal(ctx.getPokedexEntryEmojis({ name: 'Mew', form_slug: 'mew', rarity: 'Common', dex_number: 151 }),
+    '[common] <:151:1581334030593433710>');
+  assert.equal(ctx.getPokedexEntryEmojis({ name: 'Gholdengo', form_slug: 'gholdengo', is_golden: 1, dex_number: 7942 }),
+    '[golden] <:7942:1581395818630484000>');
+});
+
 test('admin factionpoints adds and removes points without overdrawing', async () => {
   const db = new Database(':memory:');
   db.exec('CREATE TABLE user_factions (user_id TEXT PRIMARY KEY, points INTEGER NOT NULL);');

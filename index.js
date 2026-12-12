@@ -2763,6 +2763,7 @@ function getEggHatchRarityEmoji(pokemon, result) {
 const MEGA_SPECIES_EMOJIS = {};
 
 const POKEMON_SPRITE_EMOJIS = Object.freeze({
+  gholdengo: { golden: '<:7942:1581395818630484000>' },
   cubone: { shiny: '<:1104:1580946090767941692>' },
   ponyta: { shiny: '<:1077:1580946084673490994>' },
   furret: { shiny: '<:1162:1580946082576474152>' },

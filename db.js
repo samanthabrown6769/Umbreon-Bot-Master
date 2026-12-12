@@ -2468,6 +2468,46 @@ function migrateShinyPrimalGroudonEmoji() {
 }
 migrateShinyPrimalGroudonEmoji();
 
+function migrateReportedDexSpriteEmojis() {
+  db.transaction(() => {
+    const migration = 'reported_dex_sprite_emojis_20261212';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const update = db.prepare(`
+      UPDATE pokemon_admin_emojis SET emoji = ?
+      WHERE slug = ? AND variant = 'normal' AND emoji = ?
+    `);
+    for (const [slug, number, oldId, newId] of [
+      ['spidops', '918', '1576030764955336704', '1581369157805408326'],
+      ['araquanid', '752', '1576030822618632243', '1581368641117757624'],
+      ['joltik', '595', '1575290567535894591', '1581367150713765888'],
+      ['dewpider', '751', '1576030859113267483', '1581368638978658475'],
+      ['ariados', '168', '1575290521612591245', '1581333989741043722'],
+      ['tarountula', '917', '1576030793677930748', '1581369155834355882'],
+      ['spinarak', '167', '1575290445343236246', '1581333992421064734'],
+      ['gengar', '094', '1575284376072364062', '1581334170494312560'],
+      ['lapras', '131', '1576859410880536737', '1581334084389441777'],
+      ['eevee', '133', '1576363236935078041', '1581334079058481203'],
+      ['vaporeon', '134', '1576363267797024771', '1581334077397532673'],
+      ['jolteon', '135', '1576363309685407895', '1581334075539464372'],
+      ['flareon', '136', '1576363364618080286', '1581334072142336120'],
+      ['dragonite', '149', '1577235771088183377', '1581334034389278952'],
+      ['espeon', '196', '1576363411351277720', '1581333912330829876'],
+      ['umbreon', '197', '1576363527919247510', '1581333909659197440'],
+      ['sableye', '302', '1575284413871296674', '1581348378690724022'],
+      ['mawile', '303', '1575284395559100416', '1581348364916621352'],
+      ['camerupt', '323', '1569826778048893059', '1581348310982074530'],
+      ['leafeon', '470', '1576363589533434019', '1581347898812137550'],
+      ['glaceon', '471', '1576363634458628200', '1581347896656404630'],
+      ['sylveon', '700', '1576363670500544662', '1581368479779397662'],
+      ['tinkaton', '959', '1577235728574713990', '1581369262109622292'],
+    ]) {
+      update.run(`<:${number}:${newId}>`, slug, `<:${number}:${oldId}>`);
+    }
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
+}
+migrateReportedDexSpriteEmojis();
+
 if (!db.prepare("SELECT 1 FROM migration_flags WHERE name = 'clan_perks_user_profile'").get()) {
   db.transaction(() => {
     db.prepare(`
