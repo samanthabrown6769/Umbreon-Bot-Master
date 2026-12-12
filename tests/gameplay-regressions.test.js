@@ -8068,26 +8068,51 @@ test('World Boss Pokémon buttons show names with sprite or held-item emojis', (
   );
   const ctx = vm.createContext({
     ActionRowBuilder, ButtonBuilder, ButtonStyle,
-    getPokemonSpriteEmoji: (pokemon) => pokemon.noSprite ? '' : '<:pokemon:100>',
+    getPokemonSpriteEmoji: (pokemon) => pokemon.noSprite
+      ? ''
+      : pokemon.externalSprite ? '<:external:300>'
+        : pokemon.staleSprite ? '<:missing:999>' : '<:pokemon:100>',
     getItemEmoji: (name) => (name === 'Known Item' ? '<:item:200>' : ''),
+    client: {
+      user: {},
+      emojis: {
+        cache: new Map([
+          ['100', { available: true, guildId: 'guild1' }],
+          ['200', { available: true, guildId: 'guild1' }],
+          ['300', { available: true, guildId: 'guild2' }],
+        ]),
+      },
+    },
+    PermissionsBitField: { Flags: { UseExternalEmojis: 'UseExternalEmojis' } },
     isWorldBossTeamFainted: () => false,
   });
   vm.runInContext(source, ctx);
+  const channel = { guildId: 'guild1', permissionsFor: () => ({ has: () => false }) };
   const team = [
     { id: 1, team_slot: 1, name: 'Sprite Mon' },
     { id: 2, team_slot: 2, name: 'Item Mon', noSprite: true, held_item: 'Known Item' },
     { id: 3, team_slot: 3, name: 'Unknown Mon', noSprite: true },
   ];
   const getButtons = (rows) => rows.flatMap((row) => row.toJSON().components);
-  const selectButtons = getButtons(ctx.createWorldBossSelectRows(42, team));
+  const selectButtons = getButtons(ctx.createWorldBossSelectRows(42, team, channel));
   assert.equal(selectButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
   assert.equal(selectButtons.map((button) => button.label).join(','), 'Sprite Mon,Item Mon,Unknown Mon');
 
-  const playerButtons = getButtons(ctx.createWorldBossPlayerSelectRows(42, team));
+  const playerButtons = getButtons(ctx.createWorldBossPlayerSelectRows(42, team, new Set(), new Map(), channel));
   assert.equal(playerButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
-  const switchButtons = getButtons(ctx.createWorldBossSwitchRows(42, team, 1));
+  const switchButtons = getButtons(ctx.createWorldBossSwitchRows(42, team, 1, new Set(), channel));
   assert.equal(switchButtons.map((button) => button.emoji.name).join(','), 'item,❔');
   assert.equal(switchButtons.map((button) => button.label).join(','), 'Item Mon,Unknown Mon');
+  assert.equal(ctx.getWorldBossPokemonButtonEmoji({ staleSprite: true }, channel), '❔');
+  assert.equal(ctx.getWorldBossPokemonButtonEmoji({ externalSprite: true }, channel), '❔');
+  const externalEmojiChannel = {
+    ...channel,
+    permissionsFor: () => ({ has: () => true }),
+  };
+  assert.equal(
+    ctx.getWorldBossPokemonButtonEmoji({ externalSprite: true }, externalEmojiChannel),
+    '<:external:300>'
+  );
 });
 
 test('World Boss panel keeps Pokémon names and sprites and respects image preference', () => {

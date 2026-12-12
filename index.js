@@ -512,6 +512,7 @@ const {
 const { loadPokemonDatabase, updatePokemonDexFiles } = require('./pokemon-database');
 const { pokemonInfoName } = require('./pokemon-names');
 const { getPokedexRegion, isPokemonInPokedexRegion } = require('./pokemon-regions');
+const { getDexReleaseAllowlist } = require('./dex-availability');
 const { getPokemonShowdownSprite } = require('./pokemon-sprites');
 const battleFx = require('./battle-effects');
 const { runTurn, runSwitchTurn, onSwitchIn, chooseEnemyMove, buildEnemyMoves } = battleFx;
@@ -6083,23 +6084,33 @@ function refreshWorldBossMoves(playerState, playerTeam) {
   return true;
 }
 
-function getWorldBossPokemonButtonEmoji(pokemon) {
-  return getPokemonSpriteEmoji(pokemon)
-    || (pokemon.held_item ? getItemEmoji(pokemon.held_item) : '')
+function getWorldBossPokemonButtonEmoji(pokemon, channel = null) {
+  const usableEmoji = (emojiText) => {
+    if (!emojiText) return '';
+    const match = emojiText.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
+    if (!match) return emojiText;
+    const emoji = client.emojis.cache.get(match[1]);
+    if (!emoji || emoji.available === false) return '';
+    if (!channel?.guildId || emoji.guildId === channel.guildId) return emojiText;
+    return channel.permissionsFor(client.user)
+      ?.has(PermissionsBitField.Flags.UseExternalEmojis) ? emojiText : '';
+  };
+  return usableEmoji(getPokemonSpriteEmoji(pokemon))
+    || usableEmoji(pokemon.held_item ? getItemEmoji(pokemon.held_item) : '')
     || '❔';
 }
 
-function createWorldBossSelectRows(bossId, team) {
+function createWorldBossSelectRows(bossId, team, channel = null) {
   return [new ActionRowBuilder().addComponents(
     ...team.map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
       .setLabel(pokemon.name.slice(0, 80))
-      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
+      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon, channel))
       .setStyle(ButtonStyle.Primary))
   )];
 }
 
-function createWorldBossPlayerSelectRows(bossId, team, faintedIds = new Set(), teamStates = new Map()) {
+function createWorldBossPlayerSelectRows(bossId, team, faintedIds = new Set(), teamStates = new Map(), channel = null) {
   // When the whole team has fainted, keep the buttons clickable: choosing revives the team.
   const allFainted = isWorldBossTeamFainted(team, faintedIds, teamStates);
   const buttons = team
@@ -6113,7 +6124,7 @@ function createWorldBossPlayerSelectRows(bossId, team, faintedIds = new Set(), t
     .map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
       .setLabel(pokemon.name.slice(0, 80))
-      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
+      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon, channel))
       .setStyle(ButtonStyle.Primary));
   if (!buttons.length) {
     buttons.push(new ButtonBuilder()
@@ -6125,13 +6136,13 @@ function createWorldBossPlayerSelectRows(bossId, team, faintedIds = new Set(), t
   return [new ActionRowBuilder().addComponents(buttons)];
 }
 
-function createWorldBossSwitchRows(bossId, team, activePokemonId, faintedIds = new Set()) {
+function createWorldBossSwitchRows(bossId, team, activePokemonId, faintedIds = new Set(), channel = null) {
   const switches = team
     .filter((pokemon) => pokemon.id !== activePokemonId && !faintedIds.has(pokemon.id))
     .map((pokemon) => new ButtonBuilder()
       .setCustomId(`worldboss:choose:${bossId}:${pokemon.team_slot}`)
       .setLabel(pokemon.name.slice(0, 80))
-      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon))
+      .setEmoji(getWorldBossPokemonButtonEmoji(pokemon, channel))
       .setStyle(ButtonStyle.Secondary));
   return switches.length ? [new ActionRowBuilder().addComponents(switches)] : [];
 }
@@ -6712,7 +6723,7 @@ async function closeFinishedWorldBossPanel(interaction, bossMessage, bossId) {
 async function startWorldBossBattle(message, boss, userId, team) {
   const bossMessage = await message.reply({
     embeds: [createWorldBossEmbed(boss, message.client.user)],
-    components: createWorldBossSelectRows(boss.id, team),
+    components: createWorldBossSelectRows(boss.id, team, message.channel),
   });
   const collector = bossMessage.createMessageComponentCollector({
     componentType: ComponentType.Button,
@@ -6836,7 +6847,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           })],
           components: [
             ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
             ...createWorldBossForfeitRow(boss.id),
           ],
         });
@@ -6880,7 +6891,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           })],
           components: [
             ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
             ...createWorldBossForfeitRow(boss.id),
           ],
         });
@@ -6938,7 +6949,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           components: playerState.hp > 0
             ? [
               ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-              ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+              ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
               ...createWorldBossForfeitRow(boss.id),
             ]
             : [],
@@ -6985,7 +6996,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           })],
           components: [
             ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
             ...createWorldBossForfeitRow(boss.id),
           ],
         });
@@ -7104,11 +7115,11 @@ async function startWorldBossBattle(message, boss, userId, team) {
               log: switchLog,
             })],
             components: playerState.hp <= 0 ? [
-              ...createWorldBossPlayerSelectRows(boss.id, playerTeam, faintedTeam, playerState.teamStates),
+              ...createWorldBossPlayerSelectRows(boss.id, playerTeam, faintedTeam, playerState.teamStates, interaction.channel),
               ...createWorldBossForfeitRow(boss.id),
             ] : [
               ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-              ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+              ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
               ...createWorldBossForfeitRow(boss.id),
             ],
           };
@@ -7144,7 +7155,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           })],
           components: [
             ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
             ...createWorldBossForfeitRow(boss.id),
           ],
         };
@@ -7176,7 +7187,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           })],
           components: [
             ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
             ...createWorldBossForfeitRow(boss.id),
           ],
         });
@@ -7406,20 +7417,21 @@ async function startWorldBossBattle(message, boss, userId, team) {
         embeds: [attackEmbed],
         components: playerState.batonPass
           ? [
-            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
             ...createWorldBossForfeitRow(boss.id),
           ]
           : playerState.hp > 0
           ? [
             ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
-            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam),
+            ...createWorldBossSwitchRows(boss.id, playerTeam, playerState.pokemon.id, faintedTeam, interaction.channel),
             ...createWorldBossForfeitRow(boss.id),
           ]
           : createWorldBossPlayerSelectRows(
             boss.id,
             playerTeam,
             faintedTeam,
-            teamStatesByPlayer.get(playerId)
+            teamStatesByPlayer.get(playerId),
+            interaction.channel
           ).concat(createWorldBossForfeitRow(boss.id)),
       });
     } catch (error) {
@@ -21504,11 +21516,25 @@ async function handleMessageCreate(message) {
     ) {
       const dexRegion = requestedDexRegion;
       const targetUser = message.mentions.users.first() || message.author;
-      const dexNumberByFormId = getPokemonDexNumbers(db.prepare(`
+      const dexForms = db.prepare(`
         SELECT id, species_id, name, slug, is_default
         FROM pokemon_forms
         ORDER BY species_id, id
-      `).all());
+      `).all();
+      const dexReleases = getDexReleaseAllowlist({
+        forms: dexForms,
+        events: ALL_EVENTS,
+        promos: getActivePromos(),
+        pastPromos: getPastPromos(),
+        factionTeams: Object.values(FACTION_TEAMS),
+        distributedGoldenForms: db.prepare(`
+          SELECT DISTINCT pokemon_forms.id, pokemon_forms.species_id
+          FROM catches
+          JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
+          WHERE catches.is_golden = 1
+        `).all(),
+      });
+      const dexNumberByFormId = getPokemonDexNumbers(dexForms);
       const dexEntries = db.prepare(`
         SELECT id, species_id, name, slug AS form_slug, rarity
         FROM pokemon_forms
@@ -21518,7 +21544,9 @@ async function handleMessageCreate(message) {
         return [
           { ...pokemon, is_shiny: 0, dex_number: numbers.dexNumber },
           { ...pokemon, is_shiny: 1, dex_number: numbers.shinyDexNumber },
-          { ...pokemon, is_shiny: 0, is_golden: 1, dex_number: getGoldenDexNumber(pokemon.species_id) },
+          ...(dexReleases.goldenSpeciesIds.has(pokemon.species_id)
+            ? [{ ...pokemon, is_shiny: 0, is_golden: 1, dex_number: getGoldenDexNumber(pokemon.species_id) }]
+            : []),
         ];
       }).filter((pokemon) => !isPokemonVariantRemoved(
         pokemon.id, Boolean(pokemon.is_shiny), Boolean(pokemon.is_golden)
@@ -21528,8 +21556,9 @@ async function handleMessageCreate(message) {
         SELECT id, species_id, name, slug AS form_slug, rarity
         FROM pokemon_forms
         WHERE is_default = 0
-      `).all().filter((pokemon) => /gmax|gigantamax|eternamax|\bmega\b/i.test(pokemon.name)
-        || ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug));
+      `).all().filter((pokemon) => dexReleases.formIds.has(pokemon.id)
+        && (/gmax|gigantamax|eternamax|\bmega\b/i.test(pokemon.name)
+          || ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug)));
       for (const pokemon of formEntryRows) {
         const numbers = dexNumberByFormId.get(pokemon.id);
         if (!numbers) continue;
@@ -21827,11 +21856,27 @@ async function handleMessageCreate(message) {
       const catalogForms = db.prepare(
         'SELECT * FROM pokemon_forms ORDER BY species_id, id'
       ).all();
+      const dexReleases = getDexReleaseAllowlist({
+        forms: catalogForms,
+        events: ALL_EVENTS,
+        promos: getActivePromos(),
+        pastPromos: getPastPromos(),
+        factionTeams: Object.values(FACTION_TEAMS),
+        distributedGoldenForms: db.prepare(`
+          SELECT DISTINCT pokemon_forms.id, pokemon_forms.species_id
+          FROM catches
+          JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
+          WHERE catches.is_golden = 1
+        `).all(),
+      });
+      const isDexFormReleased = (form) =>
+        Boolean(form.is_default) || dexReleases.formIds.has(form.id);
       const dexNumbersByFormId = getPokemonDexNumbers(catalogForms);
       const numericDex = /^\d+$/.test(query) ? Number(query) : null;
       const numericMatch = numericDex === null
         ? null
         : catalogForms
+          .filter(isDexFormReleased)
           .filter((pokemon) => !pokemon.is_default)
           .concat(catalogForms.filter((pokemon) => pokemon.is_default))
           .find((pokemon) => {
@@ -21845,13 +21890,17 @@ async function handleMessageCreate(message) {
         ? null
         : catalogForms.find((pokemon) =>
           !pokemon.is_default
+            && dexReleases.goldenFormIds.has(pokemon.id)
             && isGoldenFormSupported(pokemon.species_id, pokemon.slug)
             && getGoldenDexNumber(pokemon.species_id, pokemon.slug) === numericDex
         );
       const goldenSpeciesId = numericDex === null ? null : getGoldenSpeciesId(numericDex);
       const goldenByNumber = !numericMatch
         && numericDex !== null
-        && (goldenSpeciesId !== null || isGoldenDexNumber(numericDex));
+        && (goldenFormByNumber
+          || (goldenSpeciesId !== null
+            && dexReleases.goldenSpeciesIds.has(goldenSpeciesId)
+            && isGoldenDexNumber(numericDex)));
       const goldenEntry = previewGolden || goldenByNumber;
       const shinyEntry = !goldenEntry && (previewShiny || (
         numericMatch ? numericMatchIsShiny : numericDex !== null && numericDex > dexIndexOffset
@@ -21880,7 +21929,7 @@ async function handleMessageCreate(message) {
         `).get(speciesId);
       } else {
         const normalizedQuery = shinyEntry ? query.replace(/^shiny\s+/i, '') : query;
-        const matches = findPokemonForms(normalizedQuery, 50);
+        const matches = findPokemonForms(normalizedQuery, 50).filter(isDexFormReleased);
         const normalizedName = normalizedQuery.toLowerCase();
         selectedPokemon = matches.find((pokemon) =>
           pokemon.name.toLowerCase() === normalizedName
@@ -21889,6 +21938,14 @@ async function handleMessageCreate(message) {
         ) || matches[0];
       }
       if (!selectedPokemon) return message.reply(`No Pokémon or form found for **${query}**.`);
+      if (goldenEntry
+          && !dexReleases.goldenSpeciesIds.has(selectedPokemon.species_id)
+          && !dexReleases.goldenFormIds.has(selectedPokemon.id)) {
+        return message.reply(`No Pokémon or form found for **${query}**.`);
+      }
+      if (goldenEntry && !selectedPokemon.is_default && !dexReleases.goldenFormIds.has(selectedPokemon.id)) {
+        return message.reply(`No Pokémon or form found for **${query}**.`);
+      }
       if (numericDex !== null && !numericMatch && !goldenByNumber && !goldenFormByNumber) {
         const edited = loadPokemonDatabase().get(selectedPokemon.slug);
         if ((shinyEntry && edited?.adminShinyDexNumber) || (!shinyEntry && edited?.adminDexNumber)) {
@@ -21917,7 +21974,10 @@ async function handleMessageCreate(message) {
       `).all(
         selectedPokemon.evolution_chain_id || -1,
         selectedPokemon.species_id
-      ).filter((form) => !isPokemonVariantRemoved(form.id, shinyEntry, goldenEntry)
+      ).filter((form) => isDexFormReleased(form)
+        && (!goldenEntry || dexReleases.goldenFormIds.has(form.id)
+          || (form.is_default && dexReleases.goldenSpeciesIds.has(form.species_id)))
+        && !isPokemonVariantRemoved(form.id, shinyEntry, goldenEntry)
         && (!goldenEntry || (
           !/mega|gmax/i.test(form.rarity)
           && isGoldenFormSupported(form.species_id, form.slug, Boolean(form.is_default))
@@ -21989,7 +22049,10 @@ async function handleMessageCreate(message) {
         const variantIds = [
           ...(hasShinyVariant && !isPokemonVariantRemoved(pokemon.id, true, false)
             ? [`${EMOJIS.shiny} variant: \`${PREFIX}dex ${shinyDexNumber}\``] : []),
-          ...(goldenDexNumber && !isPokemonVariantRemoved(pokemon.id, false, true)
+          ...(goldenDexNumber
+            && (dexReleases.goldenFormIds.has(pokemon.id)
+              || (pokemon.is_default && dexReleases.goldenSpeciesIds.has(pokemon.species_id)))
+            && !isPokemonVariantRemoved(pokemon.id, false, true)
             ? [`${EMOJIS.golden} variant: \`${PREFIX}dex ${goldenDexNumber}\``]
             : []),
         ].join('  ');
@@ -23471,7 +23534,8 @@ async function handleMessageCreate(message) {
           const iconEmoji = NPC_TRAINER_ICON_EMOJIS[trainerKey] || challenge.iconEmoji || '';
           const trainerName = challenge.name.split('\u2014').pop().trim();
           const teamEmoji = FACTION_TEAMS[challenge.factionKey].emoji;
-          return `• ${iconEmoji} ${teamEmoji} **${trainerName}**`.trim();
+          const rankIcon = getFactionRankIcon(challenge.factionNpcRole);
+          return `• ${iconEmoji} ${teamEmoji} ${rankIcon} **${trainerName} (${challenge.factionNpcRole})**`.trim();
         });
         const instruction = `\n\nChallenge one with \`${PREFIX}faction battle <leader name|faction name>\`.`;
         const pages = [];
@@ -23503,20 +23567,40 @@ async function handleMessageCreate(message) {
         }
         const query = args.slice(1).join(' ').trim().toLowerCase();
         if (!query) {
-          return message.reply({
-            embeds: [new EmbedBuilder()
+          const instruction =
+            `\n\nFaction NPCs have a **1/500** chance to drop their battle icon.\n` +
+            `Challenge one with \`${PREFIX}faction battle <leader name|faction name>\`.`;
+          const lines = FACTION_NPC_BATTLES.map((challenge, index) => {
+            const trainerName = challenge.name.split('\u2014').pop().trim();
+            const faction = FACTION_TEAMS[challenge.factionKey];
+            const iconEmoji = getNpcIconEmojiOrBlank(
+              NPC_CAMPAIGN.length + NPC_SPECIAL_BATTLES.indexOf(challenge)
+            );
+            const rankIcon = getFactionRankIcon(challenge.factionNpcRole);
+            return `**${index + 1}. ${iconEmoji} ${faction.emoji} ${rankIcon} ${trainerName} (${challenge.factionNpcRole})** — ${challenge.strengthMultiplier}× opponent stats`;
+          });
+          const pages = [];
+          let pageLines = [];
+          let pageLength = instruction.length;
+          for (const line of lines) {
+            if (pageLength + line.length + 1 > 3500 && pageLines.length) {
+              pages.push(new EmbedBuilder()
+                .setColor(0x9b59b6)
+                .setTitle('⚔️ Faction NPC Battles')
+                .setDescription(`${pageLines.join('\n')}${instruction}`));
+              pageLines = [];
+              pageLength = instruction.length;
+            }
+            pageLines.push(line);
+            pageLength += line.length + 1;
+          }
+          if (pageLines.length) {
+            pages.push(new EmbedBuilder()
               .setColor(0x9b59b6)
               .setTitle('⚔️ Faction NPC Battles')
-              .setDescription(
-                FACTION_NPC_BATTLES.map((challenge, index) => {
-                  const trainerName = challenge.name.split('\u2014').pop().trim();
-                  const teamEmoji = FACTION_TEAMS[challenge.factionKey].emoji;
-                  return `**${index + 1}. ${teamEmoji} ${trainerName}** — ${challenge.strengthMultiplier}× opponent stats`;
-                }).join('\n') +
-                `\n\nFaction NPCs have a **1/500** chance to drop their battle icon.\n` +
-                `Challenge one with \`${PREFIX}faction battle <leader name|faction name>\`.`
-              )],
-          });
+              .setDescription(`${pageLines.join('\n')}${instruction}`));
+          }
+          return sendPagedEmbeds(message, pages, 'Faction NPC Battles');
         }
         const matches = FACTION_NPC_BATTLES.filter((challenge) =>
           challenge.name.toLowerCase().includes(query)
@@ -25156,7 +25240,13 @@ async function handleMessageCreate(message) {
                       ? '➡️'
                       : '🔒';
                 const npcNumber = getNpcNumber(index);
-                return `${status} ${getNpcIconEmojiOrBlank(index)} **${npcNumber}.${challenge.chamberIcon ? ' [Chamber]' : ''}** ${challenge.name}`;
+                const faction = challenge.factionNpc
+                  ? FACTION_TEAMS[challenge.factionKey]
+                  : null;
+                const factionBadges = faction
+                  ? ` ${faction.emoji} ${getFactionRankIcon(challenge.factionNpcRole)}`
+                  : '';
+                return `${status} ${getNpcIconEmojiOrBlank(index)}${factionBadges} **${npcNumber}.${challenge.chamberIcon ? ' [Chamber]' : ''}** ${challenge.name}`;
               }).join('\n') +
               `\n\nBattle with \`${PREFIX}battle npc <number/name>\`. Filter with \`${PREFIX}battle npc list <region>\`.`
             )
