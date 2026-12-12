@@ -31,8 +31,7 @@ function isPromoActive(promo, now = Date.now()) {
 }
 
 // Reads promo.json on every call so promo changes apply without a restart.
-// Supports either a single promo object or { "promos": [ ... ] } for concurrent promos.
-function getActivePromos() {
+function getConfiguredPromos() {
   let config;
   try {
     config = JSON.parse(fs.readFileSync(PROMO_PATH, 'utf8'));
@@ -40,10 +39,18 @@ function getActivePromos() {
     console.error('Failed to read promo.json:', error.message);
     return [];
   }
-  const list = Array.isArray(config.promos) ? config.promos : [config];
-  // Optional ISO timestamps gate promos before their start and after their end.
-  return list
+  return Array.isArray(config.promos) ? config.promos : [config];
+}
+
+function getActivePromos() {
+  return getConfiguredPromos()
     .filter((promo) => isPromoActive(promo))
+    .map(normalizePromo)
+    .filter(Boolean);
+}
+
+function getDexPromos() {
+  return getConfiguredPromos()
     .map(normalizePromo)
     .filter(Boolean);
 }
@@ -87,6 +94,7 @@ module.exports = {
   findPromoByItemName,
   getActivePromos,
   getCurrentPromo,
+  getDexPromos,
   getPastPromos,
   getPromoItemNames,
   rollPromoItemDrop,

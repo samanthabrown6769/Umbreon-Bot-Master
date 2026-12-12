@@ -77,6 +77,8 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
   let ownsManaphy = false;
   const context = vm.createContext({
     HARD_RARITY_USER_IDS: new Set(),
+    ALL_EVENTS: require('../events').EVENTS,
+    isEventOpen: (event, now) => now >= Date.parse(event.startsAt) && now < Date.parse(event.endsAt),
     isPokemonVariantRemoved: () => false,
     EGG_HATCH_POOLS: { early: [], late: ['Carbink', 'Mimikyu'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
@@ -101,6 +103,7 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
     && (entry.maxTarget === undefined || 100 <= entry.maxTarget)
     && (!entry.startsAt || Date.parse(entry.startsAt) <= now)
     && (!entry.endsAt || Date.parse(entry.endsAt) > now)
+    && (!entry.eventOnly || context.isEventOpen(context.ALL_EVENTS.find((event) => event.id === entry.eventOnly), now))
     && !entry.patreonOnly
   );
 
@@ -136,6 +139,69 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
   assert.notEqual(rollEntryAtOdds('Chansey', true, 0.0015), 'Chansey');
   assert.equal(rollEntryAtOdds('Wynaut', false, 0.0005), 'Wynaut');
   assert.notEqual(rollEntryAtOdds('Wynaut', false, 0.0015), 'Wynaut');
+});
+
+test('Eternal Floette can hatch only while the December event is open', () => {
+  const event = require('../events/december-2026');
+  const definitions = vm.createContext({});
+  vm.runInContext(extract(source, 'const EGG_RARE_HATCHES =', '\n// Regular egg rewards are reserved'), definitions);
+  const entry = vm.runInContext("EGG_RARE_HATCHES.find((entry) => entry.name === 'Floette Eternal')", definitions);
+  let now = Date.parse(event.startsAt) - 1;
+  const context = vm.createContext({
+    ALL_EVENTS: [event], EGG_RARE_HATCHES: [entry],
+    EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] },
+    EGG_SHINY_DENOMINATOR_MULTIPLIER: 10, EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
+    Date: { now: () => now, parse: Date.parse },
+    Math: { floor: Math.floor, random: () => 0 },
+    isEventOpen: (event, time) => time >= Date.parse(event.startsAt) && time < Date.parse(event.endsAt),
+    isPokemonVariantRemoved: () => false,
+    db: { prepare: () => ({ get: (name) => ({
+      id: 1, species_name: name === 'Floette Eternal' ? 'Floette' : name,
+    }) }) },
+  });
+  vm.runInContext(extract(source, 'function rollEggHatch(', '\nconst RARITY_EMOJIS'), context);
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  now = Date.parse(event.startsAt);
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Floette Eternal');
+  now = Date.parse(event.endsAt) - 1;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Floette Eternal');
+  now = Date.parse(event.endsAt);
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  context.ALL_EVENTS = [];
+  assert.throws(() => context.rollEggHatch(30, false), /Unknown Egg hatch event/);
+});
+
+test('egg exclusives show variant sprites inline with names as fallback, excluding event hatches', async () => {
+  const definitions = vm.createContext({});
+  vm.runInContext(extract(source, 'const EGG_HATCH_POOLS =', '\n// Regular egg rewards are reserved'), definitions);
+  const { pools, specials } = vm.runInContext('({ pools: EGG_HATCH_POOLS, specials: EGG_RARE_HATCHES })', definitions);
+  const calls = [];
+  const channel = {};
+  const context = vm.createContext({
+    command: 'excl', args: ['egg'], PREFIX: '.', EmbedBuilder,
+    EGG_HATCH_POOLS: pools, EGG_RARE_HATCHES: specials,
+    getPokemonSpriteEmoji: (pokemon, actualChannel) => {
+      assert.equal(actualChannel, channel);
+      calls.push(pokemon);
+      if (pokemon.name === 'Wynaut' && pokemon.isGolden) return ':golden-wynaut:';
+      if (pokemon.name === 'Happiny' && pokemon.isGolden) return ':golden-happiny:';
+      if (pokemon.name === 'Chatot' && pokemon.isShiny) return ':shiny-chatot:';
+      if (pokemon.name === 'Chingling') return ':chingling:';
+      return '';
+    },
+    message: { channel, reply: async (payload) => payload },
+  });
+  vm.runInContext(`async function run() { ${extract(source, "    if (command === 'excl') {", "\n    if (command === 'vote') {")} }`, context);
+  const fields = (await context.run()).embeds[0].toJSON().fields;
+  assert.match(fields[0].value, /^:chingling: Bonsly /);
+  assert.match(fields[2].value, /:golden-wynaut:/);
+  assert.match(fields[3].value, /:shiny-chatot: \(Patreon\)/);
+  assert.match(fields[3].value, /Shiny Chansey/);
+  for (const field of fields) {
+    assert.doesNotMatch(field.value, /Floette|golden-happiny|Golden Happiny|•|\n/);
+  }
+  assert.equal(calls.some((entry) => entry.name === 'Floette Eternal'), false);
+  assert.equal(calls.some((entry) => entry.name === 'Happiny' && entry.isGolden), false);
 });
 
 test('Golden Happiny is only eligible during its scheduled promo dates', () => {

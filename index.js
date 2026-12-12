@@ -534,7 +534,7 @@ const {
 } = require('./held-item-effects');
 const { getGoldenSpriteUrl } = require('./golden-pokemon');
 const { CHEST_EMOJI, CHEST_SPAWN_CHANCE, EXPLORE_ITEMS, spawnExploreChest, chooseExploreChestReward } = require('./exploreChests');
-const { getCurrentPromo, getActivePromos, getPastPromos, findPromoByItemName, rollPromoItemDrop } = require('./promo');
+const { getCurrentPromo, getActivePromos, getDexPromos, getPastPromos, findPromoByItemName, rollPromoItemDrop } = require('./promo');
 const { EVOLUTION_ITEMS, findEvolutionItem } = require('./evolution-items');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findBox, findVoteBox } = require('./boxes');
 const {
@@ -557,7 +557,7 @@ const EGG_HATCH_POOLS = Object.freeze({
 });
 
 const EGG_RARE_HATCHES = Object.freeze([
-  { name: 'Floette Eternal', denominator: 500 },
+  { name: 'Floette Eternal', denominator: 500, eventOnly: 'december-2026' },
   { name: 'Happiny', denominator: 150, isGolden: true,
     startsAt: '2026-12-24T05:00:00.000Z', endsAt: '2026-12-29T05:00:00.000Z' },
   { name: 'Nickit', denominator: 150, minTarget: 30, maxTarget: 90 },
@@ -2634,10 +2634,13 @@ function rollEggHatch(target, hasPatreon, userId = null) {
     LIMIT 1
   `).get(userId));
   const matchingSpecials = EGG_RARE_HATCHES.filter((entry) => {
+    const event = entry.eventOnly && ALL_EVENTS.find((candidate) => candidate.id === entry.eventOnly);
+    if (entry.eventOnly && !event) throw new Error(`Unknown Egg hatch event: ${entry.eventOnly}`);
     const startsAt = entry.startsAt ? Date.parse(entry.startsAt) : NaN;
     const endsAt = entry.endsAt ? Date.parse(entry.endsAt) : NaN;
     return (entry.minTarget === undefined || target >= entry.minTarget)
       && (entry.maxTarget === undefined || target <= entry.maxTarget)
+      && (!event || isEventOpen(event, now))
       && (Number.isNaN(startsAt) || startsAt <= now)
       && (Number.isNaN(endsAt) || endsAt > now)
       && (!entry.patreonOnly || hasPatreon)
@@ -2664,7 +2667,7 @@ function rollEggHatch(target, hasPatreon, userId = null) {
       if (!form) throw new Error(`Egg-exclusive Pokémon ${result.name} has no default form in the catalog.`);
       if (isPokemonVariantRemoved(form.id, Boolean(result.isShiny), Boolean(result.isGolden))) continue;
       return {
-        pokemon: { ...form, name: form.species_name },
+        pokemon: { ...form, name: result.eventOnly ? result.name : form.species_name },
         isShiny: Boolean(result.isShiny),
         isGolden: Boolean(result.isGolden),
       };
@@ -4533,13 +4536,14 @@ function getCurrentDexReleases(forms) {
   return getDexReleaseAllowlist({
     forms,
     events: ALL_EVENTS,
-    promos: getActivePromos(),
+    promos: getDexPromos(),
     pastPromos: getPastPromos(),
     factionTeams: Object.values(FACTION_TEAMS),
     releasedGoldenNames: [
       SWAP_GOLDEN_EXCLUSIVE,
       ...FISH_EXCLUSIVE_GOLDENS,
       ...CATCHBOT_GOLDEN_EXCLUSIVES.map((pokemon) => pokemon.name),
+      ...EGG_RARE_HATCHES.filter((entry) => entry.isGolden).map((entry) => entry.name),
       ...worldBossGoldens,
     ],
     lotteryGoldenSpeciesIds: [
@@ -16485,13 +16489,17 @@ async function handleMessageCreate(message) {
             'Each CatchBot encounter has a 1-in-250,000 base chance to be Golden; Luck increases this chance by 2.5% per level, up to 25%.'
           );
       } else {
-        const formatPool = (names) => names.map((name) => `• ${name}`).join('\n');
+        const formatPool = (names) => names
+          .map((name) => getPokemonSpriteEmoji({ name }, message.channel) || name)
+          .join(' ');
         const formatSpecials = (entries) => entries
-          .map((entry) =>
-            `• ${entry.isGolden ? `${EMOJIS.golden} Golden ` : entry.isShiny ? 'Shiny ' : ''}` +
-            `${entry.name}${entry.patreonOnly ? ' (Patreon)' : ''}`
-          )
-          .join('\n');
+          .filter((entry) => !entry.eventOnly && !entry.startsAt && !entry.endsAt)
+          .map((entry) => {
+            const sprite = getPokemonSpriteEmoji(entry, message.channel);
+            const fallback = `${entry.isGolden ? 'Golden ' : entry.isShiny ? 'Shiny ' : ''}${entry.name}`;
+            return `${sprite || fallback}${entry.patreonOnly ? ' (Patreon)' : ''}`;
+          })
+          .join(' ') || 'None configured.';
         embed = new EmbedBuilder()
           .setColor(0x5865f2)
           .setTitle('🥚 Egg-exclusive Pokémon')
@@ -22717,7 +22725,7 @@ async function handleMessageCreate(message) {
       const dexRegion = requestedDexRegion;
       const targetUser = message.mentions.users.first() || message.author;
       const dexForms = db.prepare(`
-        SELECT id, species_id, name, slug, is_default, evolution_chain_id
+        SELECT id, species_id, name, slug, rarity, is_default, evolution_chain_id
         FROM pokemon_forms
         ORDER BY species_id, id
       `).all();
@@ -22739,14 +22747,14 @@ async function handleMessageCreate(message) {
       }).filter((pokemon) => !isPokemonVariantRemoved(
         pokemon.id, Boolean(pokemon.is_shiny), Boolean(pokemon.is_golden)
       ));
-      const total = dexEntries.length;
       const alternateForms = db.prepare(`
         SELECT id, species_id, name, slug AS form_slug, rarity
         FROM pokemon_forms
         WHERE is_default = 0
       `).all();
       const formEntryRows = alternateForms.filter((pokemon) => dexReleases.formIds.has(pokemon.id)
-        && (/gmax|gigantamax|eternamax|\bmega\b/i.test(pokemon.name)
+        && (/gmax|gigantamax|eternamax|\bmega\b/i.test(`${pokemon.name} ${pokemon.form_slug}`)
+          || /^(silver|shadow)$/i.test(pokemon.rarity)
           || ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug)));
       for (const pokemon of formEntryRows) {
         const numbers = dexNumberByFormId.get(pokemon.id);
@@ -22759,26 +22767,27 @@ async function handleMessageCreate(message) {
               dex_number: shiny ? numbers.shinyDexNumber : numbers.dexNumber });
           }
         }
-        for (const pokemon of alternateForms) {
-          if (dexReleases.goldenFormIds.has(pokemon.id)
-              && isGoldenFormSupported(pokemon.species_id, pokemon.form_slug)
-              && !isPokemonVariantRemoved(pokemon.id, false, true)) {
-            dexEntries.push({ ...pokemon, is_form: 1, is_shiny: 0, is_golden: 1,
-              dex_number: getGoldenDexNumber(pokemon.species_id, pokemon.form_slug) });
-          }
+      }
+      for (const pokemon of alternateForms) {
+        if (dexReleases.goldenFormIds.has(pokemon.id)
+            && isGoldenFormSupported(pokemon.species_id, pokemon.form_slug)
+            && !isPokemonVariantRemoved(pokemon.id, false, true)) {
+          dexEntries.push({ ...pokemon, is_form: 1, is_shiny: 0, is_golden: 1,
+            dex_number: getGoldenDexNumber(pokemon.species_id, pokemon.form_slug) });
         }
       }
       const pageSize = 20;
       const dexRarityOptions = [
         ['all', 'All'], ['common', 'Common'], ['uncommon', 'Uncommon'], ['rare', 'Rare'], ['super rare', 'Super Rare'],
         ['legendary', 'Legendary'],         ['shiny', 'Shiny'], ['golden', 'Golden'], ['mega', 'Mega'], ['gmax', 'Gmax'],
+        ['silver', 'Silver'], ['shadow', 'Shadow'],
       ];
       let dexRarity = 'all';
       const dexMatchesRarity = (pokemon) => {
-        if (dexRarity === 'all') return !pokemon.is_form || Boolean(pokemon.is_custom);
+        if (dexRarity === 'all') return !pokemon.is_form || !pokemon.is_golden || Boolean(pokemon.is_custom);
         if (dexRarity === 'golden') return Boolean(pokemon.is_golden);
         if (pokemon.is_golden) return false;
-        const displayed = getDisplayRarity(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny)).toLowerCase();
+        const displayed = getDisplayRarity(pokemon.rarity, `${pokemon.name} ${pokemon.form_slug}`, Boolean(pokemon.is_shiny)).toLowerCase();
         return dexRarity === 'mega' || dexRarity === 'gmax' || dexRarity === 'shiny'
           ? displayed.includes(dexRarity)
           : displayed === dexRarity;
@@ -22836,16 +22845,15 @@ async function handleMessageCreate(message) {
           const displayName = pokemon.is_golden ? `Golden ${pokemon.name}` : pokemon.is_shiny ? `Shiny ${pokemon.name}` : pokemon.name;
           return `\`${String(pokemon.dex_number).padStart(4, '0')}\` ${marker} ${entryEmojis} **${displayName}**`;
         }).join('\n') || 'No entries.';
-        const uniqueCount = dexRegion
-          ? [...caughtByEntry.keys()].filter((key) =>
-            isPokemonInPokedexRegion(Number(key.split(':', 1)[0]), dexRegion)
-          ).length
-          : caughtByEntry.size;
-        const regionTotal = dexRegion
-          ? dexEntries.filter((pokemon) =>
-            !pokemon.is_form && isPokemonInPokedexRegion(pokemon.species_id, dexRegion)
-          ).length
-          : total;
+        const completionEntries = dexEntries.filter((pokemon) =>
+          (!pokemon.is_form || !pokemon.is_golden || pokemon.is_custom)
+          && (!dexRegion || isPokemonInPokedexRegion(pokemon.species_id, dexRegion))
+        );
+        const uniqueCount = completionEntries.filter((pokemon) => pokemon.is_form
+          ? caughtForms.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
+          : caughtByEntry.has(`${pokemon.species_id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
+        ).length;
+        const regionTotal = completionEntries.length;
         return new EmbedBuilder()
           .setColor(0x0099ff)
           .setAuthor({
@@ -22866,7 +22874,7 @@ async function handleMessageCreate(message) {
         new ButtonBuilder().setCustomId('pokedex:last').setEmoji('⏩').setStyle(ButtonStyle.Secondary).setDisabled(currentPage === totalPages),
         new ButtonBuilder().setCustomId('pokedex:sort').setLabel('Sort').setEmoji('🔄').setStyle(ButtonStyle.Primary)
       ),
-        ...[dexRarityOptions.slice(0, 5), dexRarityOptions.slice(5)].map((group) =>
+        ...[dexRarityOptions.slice(0, 5), dexRarityOptions.slice(5, 10), dexRarityOptions.slice(10)].map((group) =>
           new ActionRowBuilder().addComponents(group.map(([key, label]) => {
             const button = new ButtonBuilder()
               .setCustomId(`pokedex:rarity:${key}`)
@@ -23127,6 +23135,9 @@ async function handleMessageCreate(message) {
         ) || matches[0];
       }
       if (!selectedPokemon) return message.reply(`No Pokémon or form found for **${query}**.`);
+      if (shinyEntry && dexNumbersByFormId.get(selectedPokemon.id)?.shinyDexNumber === undefined) {
+        return message.reply(`No Pokémon or form found for **${query}**.`);
+      }
       if (goldenEntry
           && !dexReleases.goldenSpeciesIds.has(selectedPokemon.species_id)
           && !dexReleases.goldenFormIds.has(selectedPokemon.id)) {
@@ -23167,6 +23178,7 @@ async function handleMessageCreate(message) {
           || (goldenEntry && dexReleases.goldenFormIds.has(form.id)))
         && (!goldenEntry || dexReleases.goldenFormIds.has(form.id)
           || (form.is_default && dexReleases.goldenSpeciesIds.has(form.species_id)))
+        && (!shinyEntry || dexNumbersByFormId.get(form.id)?.shinyDexNumber !== undefined)
         && !isPokemonVariantRemoved(form.id, shinyEntry, goldenEntry)
         && (!goldenEntry || (
           !/mega|gmax/i.test(form.rarity)

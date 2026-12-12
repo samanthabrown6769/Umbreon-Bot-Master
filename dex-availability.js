@@ -1,4 +1,4 @@
-const { isGoldenFormSupported } = require('./pokemon-dex-numbers');
+const { isGoldenFormSupported, isMega, isGmax } = require('./pokemon-dex-numbers');
 
 function normalizeDexName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -22,6 +22,10 @@ function getDexReleaseAllowlist({
   }
 
   const formIds = new Set();
+  for (const form of forms) {
+    if (!form.is_default && (isMega(form) || isGmax(form)
+        || /^(silver|shadow)$/i.test(form.rarity || ''))) formIds.add(form.id);
+  }
   const goldenFormIds = new Set();
   const goldenSpeciesIds = new Set();
   const addReleasedForm = (name, isGolden = false) => {
@@ -38,15 +42,19 @@ function getDexReleaseAllowlist({
   };
 
   for (const event of events) {
-    if (event.startsAt && Date.parse(event.startsAt) > Date.now()) continue;
+    const future = event.startsAt && Date.parse(event.startsAt) > Date.now();
     for (const entry of event.pokemon || []) {
+      const golden = Boolean(entry.golden || entry.isGolden || /^golden\s/i.test(entry.name || ''));
+      if (future && !golden) continue;
       for (const name of entry.matchNames || [entry.name]) {
-        addReleasedForm(name, Boolean(entry.golden || entry.isGolden));
+        addReleasedForm(name, golden);
       }
     }
     for (const reward of Object.values(event.rewards || {})) {
-      if (reward.pokemonSlug) addReleasedForm(reward.pokemonSlug, Boolean(reward.golden || reward.isGolden));
-      if (reward.golden || reward.isGolden) {
+      const golden = Boolean(reward.golden || reward.isGolden || /^golden$/i.test(reward.rarity || ''));
+      if (future && !golden && !/^(silver|shadow)$/i.test(reward.rarity || '')) continue;
+      if (reward.pokemonSlug) addReleasedForm(reward.pokemonSlug, golden);
+      if (golden) {
         const form = formsByName.get(normalizeDexName(reward.pokemonSlug || reward.displayName));
         if (form?.is_default) addGoldenSpecies(form.species_id);
       }

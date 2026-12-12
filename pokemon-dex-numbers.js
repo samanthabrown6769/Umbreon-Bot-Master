@@ -716,6 +716,8 @@ module.exports = {
   getGoldenDexNumber,
   getGoldenSpeciesId,
   isGoldenFormSupported,
+  isMega,
+  isGmax,
   getPokemonDexGroups,
   getPokemonDexNumbers,
   isGoldenDexNumber,
