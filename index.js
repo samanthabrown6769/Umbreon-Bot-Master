@@ -4399,20 +4399,70 @@ function resolveConfiguredPokemonEmoji(emoji, channel = null) {
   return emoji;
 }
 
-function getPokemonSpriteEmoji(pokemon, channel = null) {
+let megaSpriteFormsByName = null;
+function getMegaSpriteEmoji(pokemon, rawNames, isShiny, channel) {
+  if (typeof client === 'undefined') return '';
+  const guild = client.guilds?.cache?.get('1581425168943681600');
+  if (!guild) {
+    if (client.isReady?.() && !reportedUnavailablePokemonEmojis.has('mega-sprite-server')) {
+      reportedUnavailablePokemonEmojis.add('mega-sprite-server');
+      console.warn('Mega sprite server 1581425168943681600 is unavailable to the bot.');
+    }
+    return '';
+  }
+  if (!megaSpriteFormsByName) {
+    megaSpriteFormsByName = new Map();
+    const normalize = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    for (const form of getCurrentMegaForms().filter(isMega)) {
+      const [base, variant = ''] = form.slug.split('-mega');
+      for (const key of [form.name, form.slug, `mega-${base}${variant}`, `${base}${variant}-mega`]) {
+        megaSpriteFormsByName.set(normalize(key), form.id);
+      }
+    }
+  }
+  const normalize = (value) => String(value || '').replace(/^(?:shiny|golden)\s+/i, '')
+    .toLowerCase().replace(/[^a-z0-9]/g, '');
+  const formId = rawNames.map((name) => megaSpriteFormsByName.get(normalize(name))).find((id) => id !== undefined);
+  const numbers = formId === undefined ? null : getDexNumbersByFormId().get(formId);
+  const number = numbers ? (isShiny ? numbers.shinyDexNumber : numbers.dexNumber) : pokemon?.dex_number;
+  if (!Number.isSafeInteger(number) || number <= 0) return '';
+  const emoji = guild.emojis.cache.find((candidate) =>
+    candidate.name === String(number) && canUseCachedEmoji(candidate, channel));
+  const missingKey = `mega-sprite:${number}:${channel?.guildId || 'unknown'}`;
+  if (!emoji && client.isReady?.() && !reportedUnavailablePokemonEmojis.has(missingKey)) {
+    reportedUnavailablePokemonEmojis.add(missingKey);
+    console.warn(`Mega sprite emoji ${number} is unavailable; check the Mega Sprites server and channel permissions.`);
+  }
+  return emoji ? emoji.toString() : '';
+}
+
+function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false } = {}) {
   const rawNames = [pokemon?.name, pokemon?.form_name, pokemon?.form_slug?.replace(/-/g, ' '),
     pokemon?.slug?.replace(/-/g, ' ')]
     .map((value) => String(value || '').trim())
     .filter(Boolean);
-  if (rawNames.some((name) => /\bmega\b/i.test(name))
-      || /^(?:shiny )?mega$/i.test(pokemon?.rarity || '')) return '';
   const isShiny = Boolean(pokemon?.isShiny ?? pokemon?.is_shiny) || rawNames.some((raw) => /^shiny\s+/i.test(raw));
   const isGolden = Boolean(pokemon?.isGolden ?? pokemon?.is_golden) || rawNames.some((raw) => /^golden\s+/i.test(raw));
+  const hasMegaName = rawNames.some((name) => /\bmega\b/i.test(name));
+  const isMegaPokemon = hasMegaName || /^(?:shiny )?mega$/i.test(pokemon?.rarity || '');
   const variant = isGolden ? 'golden' : isShiny ? 'shiny' : 'normal';
+  const isUsable = (emoji) => {
+    if (!emoji) return false;
+    if (!requireUsable) return true;
+    const match = emoji.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
+    return !match || (typeof client !== 'undefined' && canUseCachedEmoji(client.emojis?.cache?.get?.(match[1]), channel));
+  };
   for (const raw of rawNames) {
+    if (hasMegaName && !/\bmega\b/i.test(raw)) continue;
     const name = raw.replace(/^(?:shiny|golden)\s+/i, '').toLowerCase().replace(/-/g, ' ');
     const override = pokemonSpriteEmojiOverrides.get(name)?.[variant];
-    if (override) return resolveConfiguredPokemonEmoji(override, channel);
+    if (override) {
+      const resolved = resolveConfiguredPokemonEmoji(override, channel);
+      if (isUsable(resolved)) return resolved;
+    }
+  }
+  if (isMegaPokemon) {
+    return isGolden ? '' : getMegaSpriteEmoji(pokemon, rawNames, isShiny, channel);
   }
   const findUploadedSprite = () => {
     let number = pokemon?.dex_number;
@@ -4431,12 +4481,15 @@ function getPokemonSpriteEmoji(pokemon, channel = null) {
   };
   const resolveSprite = (sprite) => {
     if (!sprite) return findUploadedSprite();
-    if (/^<a?:\d+:\d+>$/.test(sprite)) return resolveConfiguredPokemonEmoji(sprite, channel);
+    if (/^<a?:\d+:\d+>$/.test(sprite)) {
+      const resolved = resolveConfiguredPokemonEmoji(sprite, channel);
+      return isUsable(resolved) ? resolved : findUploadedSprite();
+    }
     const resolved = resolveFactionServerEmoji(sprite, channel);
     const match = resolved.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
     if (match && typeof client !== 'undefined' && client.emojis?.cache?.get
         && !canUseCachedEmoji(client.emojis.cache.get(match[1]), channel)) {
-      return findUploadedSprite() || resolved;
+      return findUploadedSprite() || (isUsable(resolved) ? resolved : '');
     }
     return resolved;
   };
@@ -4504,17 +4557,6 @@ function getCurrentMegaForms() {
   `).all();
 }
 
-function removeMegaEmojiOverrides() {
-  const migration = 'remove_all_mega_sprite_emojis';
-  db.transaction(() => {
-    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
-    const remove = db.prepare('DELETE FROM pokemon_admin_emojis WHERE slug = ?');
-    for (const form of getCurrentMegaForms().filter(isMega)) remove.run(form.slug);
-    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
-  })();
-}
-
-removeMegaEmojiOverrides();
 refreshPokemonSpriteEmojis(getPokemonSpriteEmojiOverrides());
 
 function getCurrentDexReleases(forms) {
@@ -7265,19 +7307,7 @@ function refreshWorldBossMoves(playerState, playerTeam) {
 }
 
 function getWorldBossPokemonButtonEmoji(pokemon, channel = null) {
-  const usableEmoji = (emojiText) => {
-    if (!emojiText) return '';
-    const match = emojiText.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
-    if (!match) return emojiText;
-    const emoji = client.emojis.cache.get(match[1]);
-    if (!emoji || emoji.available === false) return '';
-    if (!channel?.guildId || emoji.guildId === channel.guildId) return emojiText;
-    return channel.permissionsFor(client.user)
-      ?.has(PermissionsBitField.Flags.UseExternalEmojis) ? emojiText : '';
-  };
-  return usableEmoji(getPokemonSpriteEmoji(pokemon, channel))
-    || usableEmoji(pokemon.held_item ? getItemEmoji(pokemon.held_item) : '')
-    || '❔';
+  return getPokemonSpriteEmoji(pokemon, channel, { requireUsable: true }) || '❔';
 }
 
 function createWorldBossSelectRows(bossId, team, channel = null) {
@@ -18641,7 +18671,6 @@ async function handleMessageCreate(message) {
         }
         const form = resolvePokemonForm(pokemonQuery);
         if (!form) return message.reply(`No Pokémon form matching **${pokemonQuery}** was found.`);
-        if (isMega(form)) return message.reply('Mega Pokémon do not use sprite emojis.');
         const dexVariant = getDexQueryMarketVariant(form, pokemonQuery);
         const variant = prefix ? prefix[1].toLowerCase() : (dexVariant || 'normal');
         if (prefix && dexVariant && dexVariant !== 'normal' && dexVariant !== variant) {
@@ -20002,6 +20031,7 @@ async function handleMessageCreate(message) {
         if (!form) return message.reply(`No Pokémon form matching **${pokemonQuery}** was found.`);
         const renamed = renamePokemonForm(form.id, newName);
         if (!renamed) return message.reply(`No Pokémon form matching **${pokemonQuery}** was found.`);
+        megaSpriteFormsByName = null;
         refreshPokemonSpriteEmojis(getPokemonSpriteEmojiOverrides());
         for (const boss of WORLD_BOSS_POOL) {
           if (boss.formId === form.id) boss.name = `${boss.isShiny ? 'Shiny ' : ''}${renamed.name}`;

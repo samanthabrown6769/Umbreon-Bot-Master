@@ -477,10 +477,14 @@ test('Dex and World Boss resolve uploaded sprites by variant and prefer usable l
   assert.equal(context.getPokedexEntryEmojis(shinyAppletun, channel), '[shiny] <:7242:1581403352363962418>');
   assert.equal(context.getWorldBossPokemonButtonEmoji(shinyAppletun, channel), '<:7242:1581403352363962418>');
 
+  cache.set('99', emoji('override', '99', 'home'));
   context.refreshPokemonSpriteEmojis([
     { slug: 'bulbasaur', name: 'Bulbasaur', variant: 'shiny', emoji: '<:override:99>' },
+    { slug: 'bulbasaur', name: 'Bulbasaur', variant: 'normal', emoji: '<:stale:999>' },
   ]);
   assert.equal(context.getPokemonSpriteEmoji({ ...pokemon, is_shiny: 1 }, channel), '<:override:99>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji({ ...pokemon, is_shiny: 1 }, channel), '<:override:99>');
+  assert.equal(context.getWorldBossPokemonButtonEmoji(pokemon, channel), '<:001:1581334372668416210>');
 });
 
 test('Pokédex entries display rarity before the correct variant sprite', () => {
@@ -852,14 +856,15 @@ test('admin emoji command resolves names, variants, and dex numbers', async () =
   const writes = [];
   const replies = [];
   const form = { id: 1, name: 'Iron Bundle', slug: 'iron-bundle' };
+  const megaForm = { id: 2, name: 'Mega Gengar', slug: 'gengar-mega' };
   const context = vm.createContext({
     command: 'admin', PREFIX: '.', args: [],
     message: { reply: async (value) => { replies.push(value); return value; } },
-    resolvePokemonForm: (query) => query === 'Mega Gengar' ? { id: 2, name: 'Mega Gengar', slug: 'gengar-mega' }
+    resolvePokemonForm: (query) => query === 'Mega Gengar' ? megaForm
       : ['Iron Bundle', '991', '1991', '9991'].includes(query) ? form : null,
     isMega: require('../pokemon-dex-numbers').isMega,
     getDexQueryMarketVariant: (_form, query) => query === '991' ? 'normal' : query === '1991' ? 'shiny' : query === '9991' ? 'golden' : null,
-    setPokemonSpriteEmoji: (id, variant, emoji) => { writes.push({ id, variant, emoji }); return form; },
+    setPokemonSpriteEmoji: (id, variant, emoji) => { writes.push({ id, variant, emoji }); return id === 2 ? megaForm : form; },
     getPokemonSpriteEmojiOverrides: () => [],
     refreshPokemonSpriteEmojis: () => {},
   });
@@ -884,7 +889,7 @@ test('admin emoji command resolves names, variants, and dex numbers', async () =
   const count = writes.length;
   context.args = ['Mega', 'Gengar', 'emoji', emoji];
   await context.run();
-  assert.match(replies.at(-1), /do not use sprite emojis/);
+  assert.match(replies.at(-1), /Updated the normal sprite emoji for \*\*Mega Gengar\*\*/);
   context.args = ['golden', '1991', 'emoji', emoji];
   await context.run();
   assert.match(replies.at(-1), /does not match/);
@@ -894,5 +899,5 @@ test('admin emoji command resolves names, variants, and dex numbers', async () =
   context.args = ['Iron', 'Bundle', 'emoji'];
   await context.run();
   assert.match(replies.at(-1), /Usage/);
-  assert.equal(writes.length, count);
+  assert.equal(writes.length, count + 1);
 });

@@ -8142,7 +8142,7 @@ test('World Boss team types respect Ghost Arceus and held plates', () => {
   assert.equal(ctx.getBattleTypes({ held_item: 'Spooky Plate' }, { species_id: 493, types: '["normal"]' })[0], 'ghost');
 });
 
-test('World Boss Pokémon buttons show names with sprite or held-item emojis', () => {
+test('World Boss Pokémon buttons show names with sprites or a question mark', () => {
   const source = extract(
     indexSource,
     'function getWorldBossPokemonButtonEmoji(',
@@ -8150,11 +8150,14 @@ test('World Boss Pokémon buttons show names with sprite or held-item emojis', (
   );
   const ctx = vm.createContext({
     ActionRowBuilder, ButtonBuilder, ButtonStyle,
-    getPokemonSpriteEmoji: (pokemon) => pokemon.noSprite
-      ? ''
-      : pokemon.externalSprite ? '<:external:300>'
-        : pokemon.staleSprite ? '<:missing:999>' : '<:pokemon:100>',
-    getItemEmoji: (name) => (name === 'Known Item' ? '<:item:200>' : ''),
+    getPokemonSpriteEmoji: (pokemon, channel, options) => {
+      assert.equal(options.requireUsable, true);
+      if (pokemon.noSprite || pokemon.staleSprite) return '';
+      if (pokemon.externalSprite) {
+        return channel.permissionsFor().has() ? '<:external:300>' : '';
+      }
+      return '<:pokemon:100>';
+    },
     client: {
       user: {},
       emojis: {
@@ -8177,13 +8180,13 @@ test('World Boss Pokémon buttons show names with sprite or held-item emojis', (
   ];
   const getButtons = (rows) => rows.flatMap((row) => row.toJSON().components);
   const selectButtons = getButtons(ctx.createWorldBossSelectRows(42, team, channel));
-  assert.equal(selectButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
+  assert.equal(selectButtons.map((button) => button.emoji.name).join(','), 'pokemon,❔,❔');
   assert.equal(selectButtons.map((button) => button.label).join(','), 'Sprite Mon,Item Mon,Unknown Mon');
 
   const playerButtons = getButtons(ctx.createWorldBossPlayerSelectRows(42, team, new Set(), new Map(), channel));
-  assert.equal(playerButtons.map((button) => button.emoji.name).join(','), 'pokemon,item,❔');
+  assert.equal(playerButtons.map((button) => button.emoji.name).join(','), 'pokemon,❔,❔');
   const switchButtons = getButtons(ctx.createWorldBossSwitchRows(42, team, 1, new Set(), channel));
-  assert.equal(switchButtons.map((button) => button.emoji.name).join(','), 'item,❔');
+  assert.equal(switchButtons.map((button) => button.emoji.name).join(','), '❔,❔');
   assert.equal(switchButtons.map((button) => button.label).join(','), 'Item Mon,Unknown Mon');
   assert.equal(ctx.getWorldBossPokemonButtonEmoji({ staleSprite: true }, channel), '❔');
   assert.equal(ctx.getWorldBossPokemonButtonEmoji({ externalSprite: true }, channel), '❔');
