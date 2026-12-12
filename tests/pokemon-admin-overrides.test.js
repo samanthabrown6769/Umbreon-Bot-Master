@@ -398,6 +398,27 @@ test('supplied sprite emojis appear in Dex entries without replacing other varia
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Gengar Gmax' }), '<:7151:1581359287806992525>');
 });
 
+test('Dex entries retain supplied sprites when names have multiple aliases', () => {
+  const context = vm.createContext({
+    client: { emojis: { cache: [] } },
+    EMOJIS: { golden: '[golden]' },
+    RARITY_EMOJIS: { common: '[common]', shiny: '[shiny]' },
+    getDisplayRarity: (rarity, name, shiny) => shiny ? 'Shiny' : rarity,
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getPokedexEntryEmojis(', '\nfunction getRarityEmojis('), context);
+  for (const [name, shiny, expected] of [
+    ['Smeargle', true, '<:1235:1580946077043916930>'],
+    ['Kyogre Primal', false, '<:7583:1580946072501616770>'],
+    ['Primal Kyogre', false, '<:7583:1580946072501616770>'],
+    ['Greninja Ash', true, '<:7541:1580946063097860146>'],
+    ['Ash Greninja', true, '<:7541:1580946063097860146>'],
+  ]) {
+    const rarity = shiny ? '[shiny]' : '[common]';
+    assert.equal(context.getPokedexEntryEmojis({ name, rarity: 'Common', is_shiny: shiny }), `${rarity} ${expected}`);
+  }
+});
+
 test('Pokédex entries display rarity before the correct variant sprite', () => {
   const cachedEmojis = [
     { name: '001', available: true, toString: () => '<:001:111>' },

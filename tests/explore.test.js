@@ -689,7 +689,7 @@ test('provided Pokémon emojis map to the correct normal and Golden variants', (
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Espeon', isGolden: true }), '<:9196:1562183880696529027>');
   assert.match(context.getPokemonSpriteEmoji({ name: 'Sprigatito', isShiny: true }), /1567588638194409512/);
   assert.equal(context.getPokemonSpriteEmoji({ name: 'Smeargle' }), '<:235:1581345049189417030>');
-  assert.equal(context.getPokemonSpriteEmoji({ name: 'Smeargle', isShiny: true }), '');
+  assert.equal(context.getPokemonSpriteEmoji({ name: 'Smeargle', isShiny: true }), '<:1235:1580946077043916930>');
 });
 
 test('updated Legendary and Mythical sprite names retain their variants and forms', () => {
