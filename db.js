@@ -8222,9 +8222,22 @@ function sendPokemonGift(senderId, recipientId, catchId) {
   if (!Number.isSafeInteger(catchId) || catchId <= 0) {
     throw new TypeError('catchId must be a positive safe integer.');
   }
+  if (typeof isGiftSenderBlocked === 'function' && isGiftSenderBlocked(recipientId, senderId)) {
+    return { error: 'blocked_sender' };
+  }
   return db.transaction(() => {
     const mon = db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ?').get(catchId, senderId);
     if (!mon) return { error: 'not_found' };
+    if (typeof getGiftBlocks === 'function') {
+      const blockedRarity = getGiftBlocks(recipientId).find((block) => {
+        if (block.block_type !== 'rarity' || block.min_amount !== 0) return false;
+        const rarity = block.value.toLowerCase();
+        return rarity === String(mon.rarity || '').toLowerCase()
+          || (rarity === 'shiny' && Boolean(mon.is_shiny))
+          || (rarity === 'golden' && Boolean(mon.is_golden));
+      });
+      if (blockedRarity) return { error: 'blocked_rarity', rarity: blockedRarity.value };
+    }
     if (db.prepare('SELECT 1 FROM pokemon_gifts WHERE sender_id = ? AND sender_catch_id = ?').get(senderId, catchId)) {
       return { error: 'already_gifted' };
     }
@@ -11111,6 +11124,103 @@ function getGiftSettings(userId) {
   return settings;
 }
 
+ensureColumns('gift_settings', {
+  allow_gifts: 'INTEGER DEFAULT 1',
+  allow_dms: 'INTEGER DEFAULT 1',
+  send_anonymous: 'INTEGER DEFAULT 0',
+});
+
+function getGiftDmsEnabled(userId) {
+  return Boolean(getGiftSettings(userId).allow_dms);
+}
+
+function setGiftDmsEnabled(userId, enabled) {
+  getGiftSettings(userId);
+  db.prepare('UPDATE gift_settings SET allow_dms = ? WHERE user_id = ?')
+    .run(enabled ? 1 : 0, userId);
+  return Boolean(enabled);
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS gift_blocks (
+    user_id TEXT NOT NULL,
+    block_type TEXT NOT NULL,
+    value TEXT NOT NULL,
+    min_amount INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, block_type, value)
+  );
+`);
+
+function setGiftSenderBlock(userId, senderId, blocked = true) {
+  assertUserId(userId);
+  assertUserId(senderId);
+  if (blocked) {
+    db.prepare(`
+      INSERT INTO gift_blocks (user_id, block_type, value, min_amount)
+      VALUES (?, 'sender', ?, 0)
+      ON CONFLICT(user_id, block_type, value)
+      DO UPDATE SET min_amount = 0
+    `).run(userId, senderId);
+  } else {
+    db.prepare("DELETE FROM gift_blocks WHERE user_id = ? AND block_type = 'sender' AND value = ?")
+      .run(userId, senderId);
+  }
+  return Boolean(blocked);
+}
+
+function isGiftSenderBlocked(userId, senderId) {
+  assertUserId(userId);
+  assertUserId(senderId);
+  return Boolean(db.prepare(`
+    SELECT 1 FROM gift_blocks
+    WHERE user_id = ? AND block_type = 'sender' AND value = ?
+  `).get(userId, senderId));
+}
+
+function setGiftRarityBlock(userId, rarity, minAmount = 0) {
+  assertUserId(userId);
+  if (typeof rarity !== 'string' || !rarity.trim()) {
+    throw new TypeError('Gift rarity block requires a rarity.');
+  }
+  const normalized = rarity.trim();
+  if (!Number.isSafeInteger(minAmount) || minAmount < 0) {
+    throw new TypeError('Gift rarity minimum must be a non-negative integer.');
+  }
+  db.prepare(`
+    INSERT INTO gift_blocks (user_id, block_type, value, min_amount)
+    VALUES (?, 'rarity', ?, ?)
+    ON CONFLICT(user_id, block_type, value)
+    DO UPDATE SET min_amount = excluded.min_amount
+  `).run(userId, normalized, minAmount);
+  return { rarity: normalized, minAmount };
+}
+
+function removeGiftRarityBlock(userId, rarity) {
+  assertUserId(userId);
+  if (typeof rarity !== 'string' || !rarity.trim()) {
+    throw new TypeError('Gift rarity block requires a rarity.');
+  }
+  db.prepare("DELETE FROM gift_blocks WHERE user_id = ? AND block_type = 'rarity' AND value = ? COLLATE NOCASE")
+    .run(userId, rarity.trim());
+  return true;
+}
+
+function getGiftBlocks(userId) {
+  assertUserId(userId);
+  return db.prepare(`
+    SELECT block_type, value, min_amount
+    FROM gift_blocks
+    WHERE user_id = ?
+    ORDER BY block_type, value COLLATE NOCASE
+  `).all(userId);
+}
+
+function clearGiftBlocks(userId) {
+  assertUserId(userId);
+  const result = db.prepare('DELETE FROM gift_blocks WHERE user_id = ?').run(userId);
+  return result.changes;
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS user_factions (
     user_id TEXT PRIMARY KEY,
@@ -11791,6 +11901,14 @@ module.exports = {
   addFactionPoints,
   promoteFaction,
   getGiftSettings,
+  getGiftDmsEnabled,
+  setGiftDmsEnabled,
+  setGiftSenderBlock,
+  isGiftSenderBlocked,
+  setGiftRarityBlock,
+  removeGiftRarityBlock,
+  getGiftBlocks,
+  clearGiftBlocks,
   getUser,
   updateUser,
   incrementUser,

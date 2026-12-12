@@ -5213,14 +5213,17 @@ test('Geomancy release completes through flinch and major status conditions', ()
 test('Octolock traps its target and ends with its source while respecting stat-drop immunity', () => {
   const ctx = battleContext();
   ctx.enemy.types = ['normal'];
+  const logs = [];
   const use = () => battle.performMove(ctx, { mon: ctx.player, side: 'player' }, { mon: ctx.enemy, side: 'enemy' },
-    { name: 'Octolock', power: 0, category: 'status', accuracy: 100 }, () => {});
+    { name: 'Octolock', power: 0, category: 'status', accuracy: 100 }, (line) => logs.push(line));
   const originalRandom = Math.random;
   Math.random = () => 0.5;
   try {
     ctx.enemy.ability = 'Clear Body';
     use();
     assert.equal(battle.isOctolocked(ctx.enemy, ctx.player), true);
+    use();
+    assert.match(logs.at(-1), /already locked in an octopus grip/);
     battle.endOfTurn(ctx);
     assert.equal(battle.fx(ctx.enemy).stages.def, 0);
     ctx.enemy.ability = null;

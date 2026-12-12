@@ -927,7 +927,10 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     const target = eff.onFoe ? tf : f;
     const owner = eff.onFoe ? t : m;
     if (eff.flag === 'miracleEye' && target.miracleEye) { L('But it failed!'); return; }
-    if (eff.flag === 'octolock' && target.octolock) { L('But it failed!'); return; }
+    if (eff.flag === 'octolock' && target.octolock) {
+      L(`${t.name} is already locked in an octopus grip!`);
+      return;
+    }
     if (eff.flag === 'focus') {
       if ((target.focus || 0) >= 4) { L(`${owner.name}'s critical-hit stage can't go higher!`); return; }
       target.focus = Math.min(4, (target.focus || 0) + 2);

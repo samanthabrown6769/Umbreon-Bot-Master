@@ -125,6 +125,14 @@ const {
   logRareSpawn,
   getRareSpawnLog,
   getMarketCompletionNotificationsEnabled,
+  getGiftDmsEnabled,
+  setGiftDmsEnabled,
+  setGiftSenderBlock,
+  isGiftSenderBlocked,
+  setGiftRarityBlock,
+  removeGiftRarityBlock,
+  getGiftBlocks,
+  clearGiftBlocks,
   getBallButtonOrder,
   setBallButtonOrder,
   getHideEmptyBalls,
@@ -11887,6 +11895,95 @@ async function handleGiftHistory(message, userId) {
 
 async function handleGift(message, userId, args) {
   const sub = args[0]?.toLowerCase();
+  if (sub === 'clear' && args.length === 2 && args[1].toLowerCase() === 'blocks') {
+    clearGiftBlocks(userId);
+    return message.reply('✅ Cleared all of your gift blocks.');
+  }
+  if (sub === 'block' || sub === 'unblock') {
+    const removing = sub === 'unblock';
+    if (sub === 'block' && args[1]?.toLowerCase() === 'clear') {
+      clearGiftBlocks(userId);
+      return message.reply('✅ Cleared all of your gift blocks.');
+    }
+    if (!args[1] || ['list', 'show'].includes(args[1].toLowerCase())) {
+      const blocks = getGiftBlocks(userId);
+      if (!blocks.length) return message.reply('🎁 You have no gift blocks.');
+      const lines = blocks.map((block) => block.block_type === 'sender'
+        ? `• User: <@${block.value}>`
+        : block.min_amount > 0
+          ? `• **${block.value}**: minimum ${block.min_amount.toLocaleString()}`
+          : `• **${block.value}**: all`);
+      return message.reply({
+        content: `🎁 **Gift blocks**\n${lines.join('\n')}`,
+        allowedMentions: { parse: [] },
+      });
+    }
+    if (args[1].toLowerCase() === 'user') {
+      const senderId = getGiftTarget(message, args[2]);
+      if (!senderId || senderId === userId) {
+        return message.reply(`Usage: \`${PREFIX}gift ${sub} user <@user|userID>\`.`);
+      }
+      setGiftSenderBlock(userId, senderId, !removing);
+      return message.reply(
+        {
+          content: removing
+            ? `✅ Unblocked gifts from <@${senderId}>.`
+            : `🚫 Blocked gifts from <@${senderId}>.`,
+          allowedMentions: { parse: [] },
+        }
+      );
+    }
+
+    const underIndex = args.findIndex((arg, index) => index >= 1 && arg.toLowerCase() === 'under');
+    const rarityTokens = args.slice(1, underIndex === -1 ? args.length : underIndex);
+    const amountToken = underIndex === -1 ? null : args[underIndex + 1];
+    if (!rarityTokens.length || (underIndex !== -1 && (!amountToken || underIndex + 2 !== args.length))) {
+      return message.reply(
+        `Usage: \`${PREFIX}gift ${sub} <rarity> [under <amount>]` +
+        ` or \`${PREFIX}gift ${sub} user <@user|userID>\`.`
+      );
+    }
+    const rarityQuery = rarityTokens.join(' ').replace(/\s+/g, ' ').trim();
+    let canonicalRarity = null;
+    if (typeof getRaritySettings === 'function') {
+      canonicalRarity = getRaritySettings().find((setting) =>
+        setting.name.toLowerCase() === rarityQuery.toLowerCase()
+      )?.name;
+    }
+    if (!canonicalRarity) {
+      canonicalRarity = ['Shiny', 'Golden'].find((rarity) =>
+        rarity.toLowerCase() === rarityQuery.toLowerCase()
+      );
+    }
+    if (!canonicalRarity) {
+      canonicalRarity = (typeof getRaritySettings === 'function' ? getRaritySettings() : []).find((setting) =>
+        setting.name.toLowerCase().replace(/^shiny\s+/i, '') === rarityQuery.toLowerCase()
+      )?.name;
+    }
+    if (!canonicalRarity) {
+      return message.reply(
+        `❌ Unknown rarity: **${rarityQuery}**. Use a rarity shown by the Pokémon or \`.rarity\` settings.`
+      );
+    }
+
+    if (removing) {
+      removeGiftRarityBlock(userId, canonicalRarity);
+      return message.reply(`✅ Unblocked **${canonicalRarity}** gifts.`);
+    }
+    let minAmount = 0;
+    if (underIndex !== -1) {
+      minAmount = parseAmount(amountToken);
+      if (!Number.isSafeInteger(minAmount) || minAmount <= 0) {
+        return message.reply('❌ Enter a valid minimum amount.');
+      }
+    }
+    setGiftRarityBlock(userId, canonicalRarity, minAmount);
+    return message.reply(
+      minAmount
+        ? `🚫 Blocked **${canonicalRarity}** gifts with fewer than **${minAmount.toLocaleString()}** Pokémon.`
+        : `🚫 Blocked all **${canonicalRarity}** gifts.`
+    );
+  }
   if (sub === 'claim') {
     const senderId = getGiftTarget(message, args[1]);
     const gifts = claimPokemonGifts(userId, senderId);
@@ -11913,6 +12010,12 @@ async function handleGift(message, userId, args) {
   if (!targetId || targetId === userId || args.length < 2) {
     return message.reply(`Usage: \`${PREFIX}gift <@user|userID> <Pokémon name|Pokédex number> x <amount> [<Pokémon> x <amount> ...]\` (max 10 species) or \`${PREFIX}gift claim\`.`);
   }
+  if (typeof isGiftSenderBlocked === 'function' && isGiftSenderBlocked(targetId, userId)) {
+    return message.reply({
+      content: `🚫 <@${targetId}> is not accepting gifts from you.`,
+      allowedMentions: { parse: [] },
+    });
+  }
   const targetUser = await client.users.fetch(targetId).catch(() => null);
   if (!targetUser || targetUser.bot) return message.reply('❌ I could not find that user.');
   const eligibilityError = getTransferEligibilityError([userId, targetId]);
@@ -11924,7 +12027,15 @@ async function handleGift(message, userId, args) {
   for (let i = 0; i < giftTokens.length; i += 1) {
     const token = giftTokens[i];
     const next = giftTokens[i + 1];
-    if (nameTokens.length && /^x$/i.test(token) && next && /^(all|\d[\d,]*)$/i.test(next)) {
+    const compact = /^(.+?)[x×](all|\d[\d,]*)$/i.exec(token);
+    if (compact) {
+      nameTokens.push(compact[1]);
+      entries.push({
+        nameTokens: [...nameTokens],
+        amount: compact[2].toLowerCase() === 'all' ? 'all' : parseAmount(compact[2]),
+      });
+      nameTokens = [];
+    } else if (nameTokens.length && /^x$/i.test(token) && next && /^(all|\d[\d,]*)$/i.test(next)) {
       entries.push({ nameTokens, amount: next.toLowerCase() === 'all' ? 'all' : parseAmount(next) });
       nameTokens = [];
       i += 1;
@@ -11986,7 +12097,40 @@ async function handleGift(message, userId, args) {
   }
   if (!planned.length) return message.reply('❌ Enter a valid amount.');
 
+  if (typeof getGiftBlocks === 'function') {
+    const rarityCounts = new Map();
+    for (const { mons } of planned) {
+      for (const mon of mons) {
+        const baseRarity = mon.rarity || 'Common';
+        rarityCounts.set(baseRarity, (rarityCounts.get(baseRarity) || 0) + 1);
+        if (mon.is_shiny) {
+          rarityCounts.set('Shiny', (rarityCounts.get('Shiny') || 0) + 1);
+        }
+        if (mon.is_golden) {
+          rarityCounts.set('Golden', (rarityCounts.get('Golden') || 0) + 1);
+        }
+      }
+    }
+    const blockedRarity = getGiftBlocks(targetId)
+      .filter((block) => block.block_type === 'rarity')
+      .find((block) => {
+        const amount = [...rarityCounts.entries()]
+          .find(([rarity]) => rarity.toLowerCase() === block.value.toLowerCase())?.[1] || 0;
+        return block.min_amount === 0 ? amount > 0 : amount > 0 && amount < block.min_amount;
+      });
+    if (blockedRarity) {
+      const amount = [...rarityCounts.entries()]
+        .find(([rarity]) => rarity.toLowerCase() === blockedRarity.value.toLowerCase())?.[1] || 0;
+      return message.reply(
+        blockedRarity.min_amount > 0
+          ? `🚫 <@${targetId}> requires at least **${blockedRarity.min_amount.toLocaleString()}** **${blockedRarity.value}** Pokémon per gift; this gift has **${amount}**.`
+          : `🚫 <@${targetId}> is blocking **${blockedRarity.value}** gifts.`
+      );
+    }
+  }
+
   const sentLines = [];
+  const rarityBlockedNames = new Set();
   for (const { name, mons } of planned) {
     let sent = 0;
     let firstSent = null;
@@ -11997,6 +12141,8 @@ async function handleGift(message, userId, args) {
         if (!firstSent) firstSent = mon;
       } else if (result.error === 'is_buddy') {
         buddyBlockedNames.add(name);
+      } else if (result.error === 'blocked_rarity') {
+        rarityBlockedNames.add(result.rarity || name);
       }
     }
     if (sent) {
@@ -12009,14 +12155,24 @@ async function handleGift(message, userId, args) {
       `❌ Could not gift ${[...buddyBlockedNames].map((name) => `**${name}**`).join(', ')} because it is set as your buddy.`
     );
   }
-  if (!sentLines.length) return message.reply('❌ Those Pokémon can no longer be gifted.');
-  try {
-    await targetUser.send(
-      `🎁 **You received Pokémon gifts from ${message.author.username}!**\n` +
-      `${sentLines.join(', ')}\n\nUse \`${PREFIX}gift claim\` to add them to your box.`
+  if (!sentLines.length && rarityBlockedNames.size) {
+    return message.reply(
+      {
+        content: `🚫 <@${targetId}> is blocking **${[...rarityBlockedNames].join(', ')}** gifts.`,
+        allowedMentions: { parse: [] },
+      }
     );
-  } catch (error) {
-    console.error(`Failed to DM Pokémon gift notification to ${targetId}:`, error);
+  }
+  if (!sentLines.length) return message.reply('❌ Those Pokémon can no longer be gifted.');
+  if (typeof getGiftDmsEnabled !== 'function' || getGiftDmsEnabled(targetId)) {
+    try {
+      await targetUser.send(
+        `🎁 **You received Pokémon gifts from ${message.author.username}!**\n` +
+        `${sentLines.join(', ')}\n\nUse \`${PREFIX}gift claim\` to add them to your box.`
+      );
+    } catch (error) {
+      console.error(`Failed to DM Pokémon gift notification to ${targetId}:`, error);
+    }
   }
   return message.reply({
     content: `🎁 Sent **${sentLines.join(', ')}** to ${targetUser.username}'s gift inventory! They can use \`${PREFIX}gift claim\`.` +
@@ -14614,6 +14770,21 @@ async function handleMessageCreate(message) {
           `✅ Market listing completion DMs are now **${enabled ? 'on' : 'off'}**.`
         );
       }
+      if (['giftdms', 'giftdm', 'gift'].includes(args[0]?.toLowerCase())) {
+        if (args.length > 2) {
+          return message.reply(`Usage: \`${PREFIX}toggle giftdms [on|off]\`.`);
+        }
+        const current = getGiftDmsEnabled(userId);
+        const requested = args[1]?.toLowerCase();
+        if (requested && !['on', 'off'].includes(requested)) {
+          return message.reply(`Usage: \`${PREFIX}toggle giftdms [on|off]\`.`);
+        }
+        const enabled = requested ? requested === 'on' : !current;
+        setGiftDmsEnabled(userId, enabled);
+        return message.reply(
+          `✅ Gift notification DMs are now **${enabled ? 'on' : 'off'}**.`
+        );
+      }
       if (args[0]?.toLowerCase() === 'rarespawn') {
         if (args.length > 2) {
           return message.reply(`Usage: \`${PREFIX}toggle rarespawn [on|off]\`.`);
@@ -14643,7 +14814,8 @@ async function handleMessageCreate(message) {
       if (args.length !== 1 || args[0]?.toLowerCase() !== 'cooldown') {
         return message.reply(
           `Usage: \`${PREFIX}toggle cooldown\`, \`${PREFIX}toggle market [on|off]\`, ` +
-          `\`${PREFIX}toggle balls [on|off]\`, \`${PREFIX}toggle rarespawn [on|off]\`, ` +
+          `\`${PREFIX}toggle balls [on|off]\`, \`${PREFIX}toggle giftdms [on|off]\`, ` +
+          `\`${PREFIX}toggle rarespawn [on|off]\`, ` +
           `or \`${PREFIX}profile toggle hs [list] [on|off]\`.`
         );
       }
@@ -15650,6 +15822,10 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}trade @user -m\` — Start a multi-trade (Pokémon, PokeCoins and Patreon tokens)\n` +
             `• \`${PREFIX}gift <@user|userID> <Pokémon name|Pokédex number> [amount]\` — Send a Pokémon to their gift inventory\n` +
             `• \`${PREFIX}gift claim\` — Claim gifts sent to you\n` +
+            `• \`${PREFIX}gift block user <@user|userID>\` — Block gifts from a user\n` +
+            `• \`${PREFIX}gift block <rarity> [under <amount>]\` — Block a rarity, optionally below a minimum amount\n` +
+            `• \`${PREFIX}gift block list\` — View your gift blocks\n` +
+            `• \`${PREFIX}gift clear blocks\` — Clear all gift blocks\n` +
             `• \`${PREFIX}swap <Pokémon name|Pokédex number>\` — PokeSwap one Pokémon\n` +
             `• \`${PREFIX}swap shiny|golden <Pokémon name>\` or \`${PREFIX}swap <variant Pokédex number>\` — PokeSwap a specific variant\n` +
             `• \`${PREFIX}swap info\` — View your current PokeSwap multiplier\n` +
