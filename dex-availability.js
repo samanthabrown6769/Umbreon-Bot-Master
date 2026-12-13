@@ -61,6 +61,7 @@ function getDexReleaseAllowlist({
 
   const availableMegaFormIds = getAvailableMegaFormIds({ forms, events, chambers, ownedFormIds: ownedMegaFormIds, now });
   const formIds = new Set(availableMegaFormIds);
+  const battleFormIds = new Set(availableMegaFormIds);
   const checklistFormIds = new Set();
   const normalEventFormIds = new Set();
   const shinyEventFormIds = new Set();
@@ -68,8 +69,9 @@ function getDexReleaseAllowlist({
     .map((event) => Date.parse(event.startsAt))
     .filter((start) => Number.isFinite(start) && start > now));
   for (const form of forms) {
-    if (!form.is_default && (isGmax(form)
-        || /^(silver|shadow)$/i.test(form.rarity || ''))) formIds.add(form.id);
+    if (!form.is_default && isGmax(form)) battleFormIds.add(form.id);
+    if (battleFormIds.has(form.id)
+        || (!form.is_default && /^(silver|shadow)$/i.test(form.rarity || ''))) formIds.add(form.id);
   }
   const goldenFormIds = new Set();
   const goldenSpeciesIds = new Set();
@@ -167,7 +169,7 @@ function getDexReleaseAllowlist({
     }
   }
 
-  return { formIds, checklistFormIds, normalEventFormIds, shinyEventFormIds, goldenFormIds, goldenSpeciesIds };
+  return { formIds, battleFormIds, checklistFormIds, normalEventFormIds, shinyEventFormIds, goldenFormIds, goldenSpeciesIds };
 }
 
 module.exports = { getDexReleaseAllowlist, getAvailableMegaFormIds };

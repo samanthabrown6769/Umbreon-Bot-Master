@@ -22840,6 +22840,7 @@ async function handleMessageCreate(message) {
         for (const shiny of [false, true]) {
           const eventForms = shiny ? dexReleases.shinyEventFormIds : dexReleases.normalEventFormIds;
           if (!eventForms.has(pokemon.id)
+              && !dexReleases.battleFormIds.has(pokemon.id)
               && !(!shiny && dexReleases.formIds.has(pokemon.id) && /^(silver|shadow)$/i.test(pokemon.rarity))) continue;
           if (shiny && numbers.shinyDexNumber === undefined) continue;
           if (!isPokemonVariantRemoved(pokemon.id, shiny, false)) {
@@ -23147,6 +23148,7 @@ async function handleMessageCreate(message) {
       const dexReleases = getCurrentDexReleases(catalogForms);
       const isDexFormReleased = (form, shiny = false) =>
         Boolean(form.is_default)
+        || dexReleases.battleFormIds.has(form.id)
         || (shiny ? dexReleases.shinyEventFormIds : dexReleases.normalEventFormIds).has(form.id)
         || (!shiny && dexReleases.formIds.has(form.id) && /^(silver|shadow)$/i.test(form.rarity));
       const dexNumbersByFormId = getPokemonDexNumbers(catalogForms);
