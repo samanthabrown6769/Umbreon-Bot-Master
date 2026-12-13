@@ -9,6 +9,7 @@ const Database = require('better-sqlite3');
 const data = require('../exploreData');
 const renderer = require('../exploreRenderer');
 const chests = require('../exploreChests');
+const { isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
 
 const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 function extract(start, end) {
@@ -520,7 +521,7 @@ test('Explore Legendary roll has a 1/333 boundary and allows eligible Shinies', 
   const legendary = { id: 146, species_id: 146, name: 'Moltres', species_name: 'Moltres',
     rarity: 'Legendary', types: '["fire","flying"]', is_default: 1, is_legendary: 1 };
   const ctx = vm.createContext({
-    Math: math, EXPLORE_EXCLUSIVES: { fire: [[4, 'Uncommon', false]] },
+    Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: { fire: [[4, 'Uncommon', false]] },
     isPokemonVariantRemoved: () => false,
     getExploreLegendaryEntries: () => [legendary], getExploreCatalogEntries: () => [],
     EXPLORE_GOLDENS: {},
@@ -634,7 +635,7 @@ test('Explore merges configured map Pokémon with typed catalog entries without 
   let roll = 0;
   math.random = () => roll;
   const context = vm.createContext({
-    Math: math, EXPLORE_EXCLUSIVES: { grass: [[1, 'Uncommon', false]] },
+    Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: { grass: [[1, 'Uncommon', false]] },
     getExploreCatalogEntries: () => [
       { species_id: 1, rarity: 'Uncommon' }, { species_id: 2, rarity: 'Common' },
     ],
@@ -898,7 +899,7 @@ test('Explore overworld abilities apply their own rates and repel only Common en
   const math = Object.create(Math);
   math.random = () => { assert.ok(rolls.length); return rolls.shift(); };
   const context = vm.createContext({
-    Math: math, EXPLORE_EXCLUSIVES: { grass: [[1, 'Common', false], [2, 'Uncommon', false]] },
+    Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: { grass: [[1, 'Common', false], [2, 'Uncommon', false]] },
     isPokemonVariantRemoved: () => false,
     getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
     EXPLORE_GOLDENS: {}, db: { prepare: () => ({ get: (id) => ({
@@ -1071,7 +1072,7 @@ test('wild starter encounters retain Explore shiny exclusivity', () => {
   const math = Object.create(Math);
   math.random = () => 0;
   const ctx = vm.createContext({
-    Math: math,
+    Math: math, isPaldeaEventOnlyEncounter,
     isPokemonVariantRemoved: () => false,
     consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isEventOpen: () => forcedEvent, halloweenEvent: { id: 'event' },
@@ -1143,7 +1144,7 @@ test('wild Shiny and event rolls do not use old pity counters', () => {
   const math = Object.create(Math);
   math.random = () => random;
   const ctx = vm.createContext({
-    Math: math, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
+    Math: math, isPaldeaEventOnlyEncounter, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isPokemonVariantRemoved: () => false,
     isEventOpen: () => eventActive, halloweenEvent: { id: 'event' },
     eventSpawnEntries: [{ ids: [1], shiny: true, fish: true }],
@@ -1230,6 +1231,42 @@ test('wild Shiny and event rolls do not use old pity counters', () => {
   ctx.rollSpecialLegendarySpawn = () => ({ name: 'Special', isShiny: false });
   assert.equal(ctx.rollSpawn('land', 'user').isShiny, false);
   assert.equal(shinyCount, 1999);
+
+  ctx.rollSpecialLegendarySpawn = () => null;
+  for (const pool of ['land', 'water']) {
+    for (const rarity of ['Legendary', 'Super Rare']) {
+      for (const catchbot of [false, true]) {
+        const candidates = [
+          { id: 1000, speciesId: 1000, name: 'Paldea', speciesName: 'Paldea', rarity },
+          { id: 2, speciesId: 2, name: 'Other', speciesName: 'Other', rarity: 'Common' },
+        ];
+        ctx.getRandomPokemon = () => candidates.shift();
+        random = 0;
+        assert.equal(ctx.rollSpawn(pool, 'user', pool === 'water' ? rod : null, { catchbot }).id, 2);
+      }
+    }
+  }
+  ctx.getRandomPokemon = () => ({
+    id: 10000, speciesId: 194, slug: 'wooper-paldea', name: 'Paldean Wooper',
+    speciesName: 'Wooper', rarity: 'Common',
+  });
+  random = 0;
+  assert.equal(ctx.rollSpawn('land', 'user').isShiny, false);
+  assert.equal(ctx.rollSpawn('water', 'user', rod, { catchbot: true }).isShiny, false);
+  eventActive = true;
+  for (const rarity of ['Legendary', 'Super Rare']) {
+    for (const shiny of [false, true]) {
+      ctx.eventSpawnEntries[0] = { ids: [1000], shiny, fish: true };
+      ctx.getRandomPokemon = () => ({
+        id: 1000, speciesId: 1000, name: 'Paldea', speciesName: 'Paldea', rarity,
+      });
+      for (const pool of ['land', 'water']) {
+        const eventPokemon = ctx.rollSpawn(pool, 'user', pool === 'water' ? rod : null);
+        assert.equal(eventPokemon.isEventSpawn, true);
+        assert.equal(eventPokemon.isShiny, shiny);
+      }
+    }
+  }
 });
 
 test('checklist displays Explore usage, reset and access status', async () => {
@@ -1551,7 +1588,7 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
   };
   let perks = { shinyRatePct: 0, goldenBoost: 0 };
   const ctx = vm.createContext({
-    Math: math, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES, EXPLORE_GOLDENS: data.EXPLORE_GOLDENS,
+    Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES, EXPLORE_GOLDENS: data.EXPLORE_GOLDENS,
     isPokemonVariantRemoved: () => false,
     getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
     db: { prepare: () => ({ get: (id) => ({
@@ -1615,6 +1652,15 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
     }
   }
   assert.throws(() => ctx.rollExploreEncounter('user', 'invalid'), /No Pokémon configured/);
+  ctx.EXPLORE_EXCLUSIVES = { grass: [[1, 'Uncommon', true], [906, 'Super Rare', true]] };
+  ctx.getExploreCatalogEntries = () => [
+    { species_id: 906, rarity: 'Super Rare' }, { species_id: 907, rarity: 'Rare' },
+  ];
+  rolls = [0.99];
+  const paldea = ctx.rollExploreEncounter('user', 'grass');
+  assert.equal(paldea.speciesId, 907);
+  assert.equal(paldea.isShiny, false);
+  assert.equal(rolls.length, 0);
 });
 
 test('Explore session selects maps, enforces Patreon limits and preserves encounter modifiers', async () => {

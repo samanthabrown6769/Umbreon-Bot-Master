@@ -10,6 +10,7 @@ const battle = require('../battle-effects');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI } = require('../boxes');
 const { pickWeighted } = require('../spawn-weights');
 const { pokemonInfoName } = require('../pokemon-names');
+const { isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
 
 const indexSource = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
@@ -5866,7 +5867,8 @@ test('full-odds shiny rolls use each trainer tier and charm without Patreon base
     extra: { patreon_tier: 'common', has_patreon: 1, shiny_charms: 3 },
   };
   const ctx = vm.createContext({
-    Math: math, getUser: (id) => users[id], getPlayerClan: () => null,
+    Math: math, isPaldeaEventOnlyEncounter, isPokemonVariantRemoved: () => false,
+    getUser: (id) => users[id], getPlayerClan: () => null,
     getClanPerkMultipliers: () => ({ srBonus: 0, erBonus: 0 }),
     consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isEventOpen: () => true, halloweenEvent: {},
@@ -6902,7 +6904,7 @@ test('wild and fishing rolls ignore saved pity guarantees', () => {
   const math = Object.create(Math);
   math.random = () => 0.999999;
   const ctx = vm.createContext({
-    Math: math,
+    Math: math, isPaldeaEventOnlyEncounter,
     isPokemonVariantRemoved: () => false,
     consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isEventOpen: () => true, halloweenEvent: { id: 'event' },
@@ -6970,7 +6972,7 @@ test('natural spawns exclude Shadow Mewtwo and Pink Rhyhorn unless an event chec
   math.random = () => 0.9;
   const calls = [];
   const ctx = vm.createContext({
-    Math: math, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
+    Math: math, isPaldeaEventOnlyEncounter, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isPokemonVariantRemoved: () => false, isEventOpen: () => false, halloweenEvent: {},
     eventSpawnEntries: [], eventSpawnFormIds: [], EVENT_FISH_SPAWN_FORM_IDS: [],
     getUser: () => ({ has_patreon: 0 }), getClanPerkMultipliers: () => ({ erBonus: 0 }),
@@ -7001,7 +7003,7 @@ test('fishing and CatchBot apply the Legendary base rate and CatchBot modifier',
   const math = Object.create(Math);
   math.random = () => rolls.shift() ?? 0.9;
   const ctx = vm.createContext({
-    Math: math, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
+    Math: math, isPaldeaEventOnlyEncounter, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isPokemonVariantRemoved: () => false,
     isEventOpen: () => false, halloweenEvent: {}, eventSpawnEntries: [],
     getUser: () => ({ has_patreon: 0 }), getPlayerClan: () => null,
@@ -7054,7 +7056,7 @@ test('CatchBot uses configured rarity weights, odds, and per-level Luck bonuses'
   const math = Object.create(Math);
   math.random = () => rolls.shift() ?? 0.9;
   const ctx = vm.createContext({
-    Math: math, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
+    Math: math, isPaldeaEventOnlyEncounter, consumeIncenseCharge: () => false, consumePokeradarCharge: () => false,
     isPokemonVariantRemoved: () => false,
     isEventOpen: () => false, halloweenEvent: {}, eventSpawnEntries: [],
     getUser: () => ({ has_patreon: 0 }), getPlayerClan: () => null,
@@ -7178,7 +7180,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     { key: 'land', shiny: true, matchNames: ['Land target'] },
   ] };
   const ctx = vm.createContext({
-    Math: math, pickWeighted: (pool, weightOf) => {
+    Math: math, isPaldeaEventOnlyEncounter, pickWeighted: (pool, weightOf) => {
       selectedWeights = Array.from(pool, weightOf);
       return pickWeighted(pool, weightOf, math.random);
     },

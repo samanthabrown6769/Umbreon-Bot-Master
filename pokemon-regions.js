@@ -24,4 +24,14 @@ function isPokemonInPokedexRegion(speciesId, region) {
     && speciesId <= region.lastSpeciesId;
 }
 
-module.exports = { getPokedexRegion, isPokemonInPokedexRegion };
+function isPaldeaEventOnlyEncounter(pokemon, isShiny = false) {
+  const speciesId = pokemon.speciesId ?? pokemon.species_id;
+  const slug = pokemon.slug || pokemon.form_slug || '';
+  const isPaldea = isPokemonInPokedexRegion(speciesId, POKEDEX_REGIONS.paldea)
+    || /(?:^|-)paldea(?:-|$)/i.test(slug);
+  if (!isPaldea) return false;
+  return isShiny || /^(legendary|super rare)$/i.test(pokemon.rarity || '')
+    || Boolean(pokemon.isLegendary || pokemon.is_legendary || pokemon.isMythical || pokemon.is_mythical);
+}
+
+module.exports = { getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter };

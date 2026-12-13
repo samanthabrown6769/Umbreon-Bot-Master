@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { getPokedexRegion, isPokemonInPokedexRegion } = require('../pokemon-regions');
+const { getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
 const indexSource = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 
 test('regional Pokédex lookup accepts every supported region case-insensitively', () => {
@@ -30,6 +30,25 @@ test('regional Pokédex lookup rejects unknown names and invalid species IDs', (
   assert.equal(getPokedexRegion('unknown'), null);
   assert.equal(getPokedexRegion(null), null);
   assert.equal(isPokemonInPokedexRegion('152', getPokedexRegion('johto')), false);
+});
+
+test('Paldea encounter restrictions include regional forms but not their ordinary counterparts', () => {
+  for (const pokemon of [
+    { speciesId: 906, rarity: 'Super Rare' },
+    { species_id: 1025, rarity: 'Legendary' },
+    { speciesId: 999, rarity: 'Rare', isMythical: true },
+    { speciesId: 128, slug: 'tauros-paldea-blaze-breed', rarity: 'Super Rare' },
+  ]) assert.equal(isPaldeaEventOnlyEncounter(pokemon), true);
+  for (const pokemon of [
+    { speciesId: 906, rarity: 'Common' },
+    { species_id: 194, slug: 'wooper-paldea', rarity: 'Common' },
+  ]) {
+    assert.equal(isPaldeaEventOnlyEncounter(pokemon), false);
+    assert.equal(isPaldeaEventOnlyEncounter(pokemon, true), true);
+  }
+  for (const speciesId of [194, 905, 1026]) {
+    assert.equal(isPaldeaEventOnlyEncounter({ speciesId, rarity: 'Legendary' }, true), false);
+  }
 });
 
 test('regional .d commands enter the paginated regional Pokédex and filter by species range', () => {

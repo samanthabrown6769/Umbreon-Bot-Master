@@ -14,6 +14,7 @@ const { getCurrentEvent } = require('../events');
 const { loadPokemonDatabase } = require('../pokemon-database');
 const { getPokemonDexNumbers, isGoldenDexNumber } = require('../pokemon-dex-numbers');
 const { getPokemonShowdownSprite } = require('../pokemon-sprites');
+const { isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
 const { appendCustomPokemonForms } = require('../scripts/pokemon-custom-forms');
 
 const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
@@ -156,7 +157,7 @@ test('only Patreon ticket holders spawn Shiny Oricorio and Walking Wake spawns o
     const math = Object.create(Math);
     math.random = () => 0;
     const ctx = vm.createContext({
-      db, Math: math, halloweenEvent: event,
+      db, Math: math, isPaldeaEventOnlyEncounter, halloweenEvent: event,
       isPokemonVariantRemoved: () => false,
       eventSpawnFormIds: [], eventSpawnEntries: [], EVENT_FISH_SPECIES: new Set(),
       EVENT_NON_FISH_SPECIES: [], EVENT_FISH_SPAWN_FORM_IDS: [],
@@ -254,7 +255,7 @@ test('the final missing event checklist Pokémon remains eligible for all users'
   const math = Object.create(Math);
   math.random = () => 0;
   const ctx = vm.createContext({
-    Math: math,
+    Math: math, isPaldeaEventOnlyEncounter,
     isPokemonVariantRemoved: () => false,
     halloweenEvent: event,
     eventSpawnEntries,

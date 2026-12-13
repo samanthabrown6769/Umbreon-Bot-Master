@@ -514,7 +514,7 @@ const {
 } = require('./pokemon-dex-numbers');
 const { loadPokemonDatabase, updatePokemonDexFiles } = require('./pokemon-database');
 const { pokemonInfoName } = require('./pokemon-names');
-const { getPokedexRegion, isPokemonInPokedexRegion } = require('./pokemon-regions');
+const { getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter } = require('./pokemon-regions');
 const { getDexReleaseAllowlist } = require('./dex-availability');
 const { getPokemonShowdownSprite } = require('./pokemon-sprites');
 const battleFx = require('./battle-effects');
@@ -5510,9 +5510,10 @@ function rollSpawn(
       channelRateBoost,
       roleChanceBoost
     );
-    if (specialPokemon && !isPokemonVariantRemoved(
-      specialPokemon.id, Boolean(specialPokemon.isShiny), Boolean(specialPokemon.isGolden)
-    )) {
+    if (specialPokemon && !isPaldeaEventOnlyEncounter(specialPokemon, Boolean(specialPokemon.isShiny))
+        && !isPokemonVariantRemoved(
+          specialPokemon.id, Boolean(specialPokemon.isShiny), Boolean(specialPokemon.isGolden)
+        )) {
       return specialPokemon;
     }
   }
@@ -5628,6 +5629,7 @@ function rollSpawn(
       );
     }
 
+    if (!isForcedEventSpawn && isPaldeaEventOnlyEncounter(pokemon)) continue;
     if (catchbot && isEventOpen(halloweenEvent) && getEventPokemonKey(pokemon, false)) continue;
     if (eventTicketActive && !isForcedEventSpawn && getEventPokemonKey(pokemon, false)) continue;
 
@@ -5690,6 +5692,9 @@ function rollSpawn(
       : catchbot
         ? Math.random() < shinyChance
         : wildShinyEligible && Math.random() < shinyChance;
+    if (!isForcedEventSpawn && isPaldeaEventOnlyEncounter(pokemon, Boolean(pokemon.isShiny))) {
+      pokemon.isShiny = false;
+    }
     if (pokemon.isShiny && !isForcedEventSpawn
         && (EGG_ONLY_SHINY_SPECIES_KEYS.has(String(pokemon.speciesName).toLowerCase())
           || EXPLORE_EXCLUSIVE_SHINY_IDS.has(pokemon.speciesId))) {
@@ -5800,7 +5805,7 @@ function rollExploreExclusive(mapKey) {
     ...configured,
     ...getExploreCatalogEntries(mapKey).filter((row) => !configuredIds.has(row.species_id))
       .map((row) => [row.species_id, row.rarity, true]),
-  ];
+  ].filter(([speciesId, rarity]) => !isPaldeaEventOnlyEncounter({ speciesId, rarity }));
   if (!entries?.length) throw new Error(`No Pokémon configured for Explore map "${mapKey}".`);
   const totalWeight = entries.reduce((sum, [, rarity]) => sum + EXPLORE_EXCLUSIVE_WEIGHTS[rarity], 0);
   let roll = Math.random() * totalWeight;
@@ -5846,6 +5851,7 @@ function rollExploreEncounter(userId, mapKey = 'grass', channelRateBoost = 0, ab
     * (1 + channelRateBoost / 100));
   const speciesKey = String(pokemon.speciesName).toLowerCase();
   const fullOddsShinyEligible = canShiny
+    && !isPaldeaEventOnlyEncounter(pokemon, true)
     && !EGG_ONLY_SHINY_SPECIES_KEYS.has(speciesKey)
     && !FISH_ONLY_SHINY_KEYS.has(speciesKey);
   pokemon.isShiny = fullOddsShinyEligible && Math.random() < shinyRate;
