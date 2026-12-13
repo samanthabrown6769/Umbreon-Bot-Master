@@ -73,6 +73,7 @@ function getDexReleaseAllowlist({
     .filter((start) => Number.isFinite(start) && start > now));
   for (const form of forms) {
     if (!form.is_default && isGmax(form)) battleFormIds.add(form.id);
+    if (!form.is_default && /^gem$/i.test(form.rarity || '')) formIds.add(form.id);
     if (battleFormIds.has(form.id)
         || (!form.is_default && /^(silver|shadow)$/i.test(form.rarity || ''))) formIds.add(form.id);
   }

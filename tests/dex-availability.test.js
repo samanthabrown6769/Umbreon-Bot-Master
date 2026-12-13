@@ -15,6 +15,16 @@ const forms = [
   { id: 3, species_id: 26, name: 'Raichu', slug: 'raichu', is_default: 1 },
 ];
 
+test('Gem forms are released into the permanent Pokédex', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const slugs = ['topaz-ursaring', 'turquoise-corvisquire', 'turquoise-corviknight'];
+  const gemForms = slugs.map((slug) => catalog.find((form) => form.slug === slug));
+  const releases = getDexReleaseAllowlist({ forms: gemForms, events: [], chambers: [] });
+
+  assert.ok(gemForms.every((form) => releases.formIds.has(form.id)));
+  assert.ok(gemForms.every((form) => isPaldeaDexVariantReleased(form, false, releases)));
+});
+
 test('only releases Golden entries from promos, checklists, faction shops, or distribution', () => {
   const releases = getDexReleaseAllowlist({
     forms,

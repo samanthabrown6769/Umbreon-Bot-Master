@@ -22924,7 +22924,8 @@ async function handleMessageCreate(message) {
               && !(!shiny && dexReleases.formIds.has(pokemon.id) && /^(silver|shadow)$/i.test(pokemon.rarity))) continue;
           if (shiny && numbers.shinyDexNumber === undefined) continue;
           if (!isPokemonVariantRemoved(pokemon.id, shiny, false)) {
-            dexEntries.push({ ...pokemon, is_form: 1, is_custom: ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug) ? 1 : 0,
+            dexEntries.push({ ...pokemon, is_form: 1, is_custom: ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug)
+                || /^(gem)$/i.test(pokemon.rarity || '') ? 1 : 0,
               is_shiny: shiny ? 1 : 0,
               dex_number: shiny ? numbers.shinyDexNumber : numbers.dexNumber });
           }
