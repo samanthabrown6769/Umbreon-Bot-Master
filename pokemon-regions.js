@@ -11,6 +11,15 @@ const POKEDEX_REGIONS = Object.freeze({
   paldea: Object.freeze({ name: 'Paldea', firstSpeciesId: 906, lastSpeciesId: 1025 }),
 });
 
+const PALDEA_LEGENDARY_SPECIES = Object.freeze([
+  'Wo Chien', 'Chien Pao', 'Ting Lu', 'Chi Yu', 'Koraidon', 'Miraidon', 'Walking Wake', 'Iron Leaves',
+  'Okidogi', 'Munkidori', 'Fezandipiti', 'Ogerpon', 'Gouging Fire', 'Raging Bolt', 'Iron Boulder',
+  'Iron Crown', 'Terapagos', 'Pecharunt',
+]);
+const paldeaLegendaryNames = new Set(PALDEA_LEGENDARY_SPECIES.map((name) =>
+  name.toLowerCase().replace(/[^a-z0-9]/g, '')
+));
+
 function getPokedexRegion(name) {
   return typeof name === 'string'
     ? POKEDEX_REGIONS[name.trim().toLowerCase()] || null
@@ -30,8 +39,10 @@ function isPaldeaEventOnlyEncounter(pokemon, isShiny = false) {
   const isPaldea = isPokemonInPokedexRegion(speciesId, POKEDEX_REGIONS.paldea)
     || /(?:^|-)paldea(?:-|$)/i.test(slug);
   if (!isPaldea) return false;
+  const speciesName = pokemon.speciesName || pokemon.species_name || pokemon.name || '';
   return isShiny || /^(legendary|super rare)$/i.test(pokemon.rarity || '')
+    || paldeaLegendaryNames.has(speciesName.toLowerCase().replace(/[^a-z0-9]/g, ''))
     || Boolean(pokemon.isLegendary || pokemon.is_legendary || pokemon.isMythical || pokemon.is_mythical);
 }
 
-module.exports = { getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter };
+module.exports = { getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter, PALDEA_LEGENDARY_SPECIES };

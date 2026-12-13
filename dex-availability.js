@@ -1,4 +1,5 @@
 const { isGoldenFormSupported, isMega, isGmax } = require('./pokemon-dex-numbers');
+const { isPaldeaEventOnlyEncounter } = require('./pokemon-regions');
 
 function normalizeDexName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -65,6 +66,8 @@ function getDexReleaseAllowlist({
   const checklistFormIds = new Set();
   const normalEventFormIds = new Set();
   const shinyEventFormIds = new Set();
+  const normalChecklistFormIds = new Set();
+  const shinyChecklistFormIds = new Set();
   const nextEventStart = Math.min(...events
     .map((event) => Date.parse(event.startsAt))
     .filter((start) => Number.isFinite(start) && start > now));
@@ -101,7 +104,10 @@ function getDexReleaseAllowlist({
         const shiny = Boolean(entry.shiny || entry.isShiny || /^shiny\s/i.test(entry.name || ''));
         for (const name of entry.matchNames || [entry.name]) {
           const form = formsByName.get(normalizeDexName(name).replace(/^(golden|shiny)/, ''));
-          if (form && !form.is_default) (shiny ? shinyEventFormIds : normalEventFormIds).add(form.id);
+          if (form) {
+            (shiny ? shinyChecklistFormIds : normalChecklistFormIds).add(form.id);
+            if (!form.is_default) (shiny ? shinyEventFormIds : normalEventFormIds).add(form.id);
+          }
         }
       }
       if (!checklistEligible && !golden) continue;
@@ -169,7 +175,16 @@ function getDexReleaseAllowlist({
     }
   }
 
-  return { formIds, battleFormIds, checklistFormIds, normalEventFormIds, shinyEventFormIds, goldenFormIds, goldenSpeciesIds };
+  return {
+    formIds, battleFormIds, checklistFormIds, normalEventFormIds, shinyEventFormIds,
+    normalChecklistFormIds, shinyChecklistFormIds, goldenFormIds, goldenSpeciesIds,
+  };
 }
 
-module.exports = { getDexReleaseAllowlist, getAvailableMegaFormIds };
+function isPaldeaDexVariantReleased(form, shiny, releases) {
+  if (!shiny && /^(silver|shadow|gem)$/i.test(form.rarity || '')) return true;
+  return !isPaldeaEventOnlyEncounter(form, shiny)
+    || (shiny ? releases.shinyChecklistFormIds : releases.normalChecklistFormIds).has(form.id);
+}
+
+module.exports = { getDexReleaseAllowlist, getAvailableMegaFormIds, isPaldeaDexVariantReleased };

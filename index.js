@@ -514,8 +514,10 @@ const {
 } = require('./pokemon-dex-numbers');
 const { loadPokemonDatabase, updatePokemonDexFiles } = require('./pokemon-database');
 const { pokemonInfoName } = require('./pokemon-names');
-const { getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter } = require('./pokemon-regions');
-const { getDexReleaseAllowlist } = require('./dex-availability');
+const {
+  getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter, PALDEA_LEGENDARY_SPECIES,
+} = require('./pokemon-regions');
+const { getDexReleaseAllowlist, isPaldeaDexVariantReleased } = require('./dex-availability');
 const { getPokemonShowdownSprite } = require('./pokemon-sprites');
 const battleFx = require('./battle-effects');
 const { runTurn, runSwitchTurn, onSwitchIn, chooseEnemyMove, buildEnemyMoves } = battleFx;
@@ -636,11 +638,6 @@ const EGG_ONLY_SHINY_SPECIES_KEYS = new Set(
   ].map((name) => name.toLowerCase())
 );
 // Paldea Legendaries only appear through event checklists, never from catching, fishing or swapping.
-const PALDEA_LEGENDARY_SPECIES = Object.freeze([
-  'Wo Chien', 'Chien Pao', 'Ting Lu', 'Chi Yu', 'Koraidon', 'Miraidon', 'Walking Wake', 'Iron Leaves',
-  'Okidogi', 'Munkidori', 'Fezandipiti', 'Ogerpon', 'Gouging Fire', 'Raging Bolt', 'Iron Boulder',
-  'Iron Crown', 'Terapagos', 'Pecharunt',
-]);
 const exploreShinyIds = [...EXPLORE_EXCLUSIVE_SHINY_IDS];
 const EXPLORE_EXCLUSIVE_SHINY_SPECIES = Object.freeze(db.prepare(
   `SELECT species_name FROM pokemon_forms WHERE is_default = 1 AND species_id IN (${exploreShinyIds.map(() => '?').join(', ')})`
@@ -22820,7 +22817,7 @@ async function handleMessageCreate(message) {
       const dexReleases = getCurrentDexReleases(dexForms);
       const dexNumberByFormId = getPokemonDexNumbers(dexForms);
       const dexEntries = db.prepare(`
-        SELECT id, species_id, name, slug AS form_slug, rarity
+        SELECT id, species_id, species_name, name, slug AS form_slug, rarity, is_legendary, is_mythical
         FROM pokemon_forms
         WHERE is_default = 1
       `).all().flatMap((pokemon) => {
@@ -22832,11 +22829,12 @@ async function handleMessageCreate(message) {
             ? [{ ...pokemon, is_shiny: 0, is_golden: 1, dex_number: getGoldenDexNumber(pokemon.species_id) }]
             : []),
         ];
-      }).filter((pokemon) => !isPokemonVariantRemoved(
-        pokemon.id, Boolean(pokemon.is_shiny), Boolean(pokemon.is_golden)
-      ));
+      }).filter((pokemon) =>
+        (pokemon.is_golden || isPaldeaDexVariantReleased(pokemon, Boolean(pokemon.is_shiny), dexReleases))
+        && !isPokemonVariantRemoved(pokemon.id, Boolean(pokemon.is_shiny), Boolean(pokemon.is_golden))
+      );
       const alternateForms = db.prepare(`
-        SELECT id, species_id, name, slug AS form_slug, rarity
+        SELECT id, species_id, species_name, name, slug AS form_slug, rarity, is_legendary, is_mythical
         FROM pokemon_forms
         WHERE is_default = 0
       `).all();
@@ -22844,6 +22842,7 @@ async function handleMessageCreate(message) {
         const numbers = dexNumberByFormId.get(pokemon.id);
         if (!numbers) continue;
         for (const shiny of [false, true]) {
+          if (!isPaldeaDexVariantReleased(pokemon, shiny, dexReleases)) continue;
           const eventForms = shiny ? dexReleases.shinyEventFormIds : dexReleases.normalEventFormIds;
           if (!eventForms.has(pokemon.id)
               && !dexReleases.battleFormIds.has(pokemon.id)
@@ -23153,10 +23152,10 @@ async function handleMessageCreate(message) {
       ).all();
       const dexReleases = getCurrentDexReleases(catalogForms);
       const isDexFormReleased = (form, shiny = false) =>
-        Boolean(form.is_default)
+        isPaldeaDexVariantReleased(form, shiny, dexReleases) && (Boolean(form.is_default)
         || dexReleases.battleFormIds.has(form.id)
         || (shiny ? dexReleases.shinyEventFormIds : dexReleases.normalEventFormIds).has(form.id)
-        || (!shiny && dexReleases.formIds.has(form.id) && /^(silver|shadow)$/i.test(form.rarity));
+        || (!shiny && dexReleases.formIds.has(form.id) && /^(silver|shadow)$/i.test(form.rarity)));
       const dexNumbersByFormId = getPokemonDexNumbers(catalogForms);
       const numericDex = /^\d+$/.test(query) ? Number(query) : null;
       const numericMatch = numericDex === null

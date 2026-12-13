@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { getDexReleaseAllowlist } = require('../dex-availability');
+const { getDexReleaseAllowlist, isPaldeaDexVariantReleased } = require('../dex-availability');
 const {
   getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber, isGoldenFormSupported, isMega,
 } = require('../pokemon-dex-numbers');
@@ -189,7 +189,7 @@ test('Pokédex restores released Mega and Gmax variants and keeps other forms ev
       if (sql.includes('WHERE is_default = 0')) return [mega, gmax, regional, ...specialForms].map((form) => ({ ...form, form_slug: form.slug }));
       return selected;
     } }) },
-    getCurrentDexReleases: () => releases, getPokemonDexNumbers, getGoldenDexNumber, isGoldenFormSupported,
+    getCurrentDexReleases: () => releases, isPaldeaDexVariantReleased, getPokemonDexNumbers, getGoldenDexNumber, isGoldenFormSupported,
     isPokemonVariantRemoved: () => false,
     getDisplayRarity: (rarity, name, shiny) =>
       `${shiny ? 'Shiny ' : ''}${/mega/i.test(name) ? 'Mega' : /gmax/i.test(name) ? 'Gmax' : rarity}`,
@@ -287,7 +287,7 @@ test('upcoming checklist forms appear only in their specified variant filters', 
       if (sql.includes('WHERE is_default = 0')) return alternates.map((form) => ({ ...form, form_slug: form.slug }));
       return selected;
     } }) },
-    getCurrentDexReleases: () => releases, getPokemonDexNumbers, getGoldenDexNumber, isGoldenFormSupported,
+    getCurrentDexReleases: () => releases, isPaldeaDexVariantReleased, getPokemonDexNumbers, getGoldenDexNumber, isGoldenFormSupported,
     isPokemonVariantRemoved: () => false,
     getDisplayRarity: (rarity, _name, shiny) => shiny ? 'Shiny' : rarity,
     getPokedexEntryEmojis: () => '', isPokemonInPokedexRegion: () => true,
@@ -337,6 +337,107 @@ test('past, current and all future event entries and rewards release only their 
   assert.ok(releases.normalEventFormIds.has(bySlug('charizard-gmax').id));
   assert.equal(releases.normalEventFormIds.has(bySlug('pikachu-cosplay').id), false);
   assert.equal(releases.shinyEventFormIds.has(bySlug('pikachu-cosplay').id), false);
+});
+
+test('Paldea Dex listings and searches require the exact restricted checklist variant', async () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const bySlug = (slug) => catalog.find((form) => form.slug === slug);
+  const selected = ['wooper', 'wooper-paldea', 'sprigatito', 'meowscarada', 'koraidon', 'miraidon', 'walking-wake']
+    .map(bySlug);
+  const numbers = getPokemonDexNumbers(catalog);
+  const events = [
+    { startsAt: '2020-01-01T00:00:00Z', pokemon: [{ name: 'Meowscarada', shiny: false }] },
+    { startsAt: '2026-01-01T00:00:00Z', pokemon: [{ name: 'Shiny Koraidon', matchNames: ['Koraidon'], shiny: true }] },
+    { startsAt: '2027-01-01T00:00:00Z', pokemon: [{ name: 'Shiny Paldean Wooper', matchNames: ['Paldean Wooper'], shiny: true }] },
+    { startsAt: '2028-01-01T00:00:00Z',
+      pokemon: [{ name: 'Shiny Sprigatito', matchNames: ['Sprigatito'], shiny: true }],
+      rewards: { full: { pokemonSlug: 'miraidon', shiny: false } } },
+  ];
+  const releases = getDexReleaseAllowlist({
+    forms: selected, events, now: Date.parse('2026-12-13T00:00:00Z'),
+    promos: [{ speciesId: 1008, name: 'Golden Miraidon' }],
+  });
+  const user = { id: 'trainer', username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  let initial;
+  const context = vm.createContext({
+    command: 'pokedex', args: [], requestedDexRegion: null, PREFIX: '.', userId: user.id,
+    message: {
+      author: user, channel: {}, mentions: { users: { first: () => null } },
+      reply: async (payload) => {
+        initial = payload;
+        if (typeof payload === 'string') return payload;
+        return { createMessageComponentCollector: () => ({ on: () => {} }) };
+      },
+    },
+    db: { prepare: (sql) => ({
+      all: () => {
+        if (sql.includes('pokemon_user_seen_counts') || sql.includes('FROM catches')) return [];
+        if (sql.includes('WHERE is_default = 1')) return selected.filter((form) => form.is_default);
+        if (sql.includes('WHERE is_default = 0')) return selected.filter((form) => !form.is_default);
+        return selected;
+      },
+      get: (speciesId) => sql.includes('MAX(species_id)')
+        ? { maximum: 1025 }
+        : selected.find((form) => form.species_id === speciesId && form.is_default),
+    }) },
+    getCurrentDexReleases: () => releases, isPaldeaDexVariantReleased,
+    getPokemonDexNumbers: () => numbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber,
+    isGoldenFormSupported, getDexIndexOffset: () => 1000,
+    isPokemonVariantRemoved: () => false, loadPokemonDatabase: () => new Map(),
+    findPokemonForms: (name) => selected.filter((form) => form.name.toLowerCase() === name.toLowerCase()),
+    getDisplayRarity: (rarity, _name, shiny) => shiny ? 'Shiny' : rarity,
+    getPokedexEntryEmojis: () => '', isPokemonInPokedexRegion: () => true,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, RARITY_EMOJIS: {},
+  });
+  const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+  const listStart = source.indexOf("    if (\n      command === 'pokedex'");
+  const listEnd = source.indexOf("\n    if (command === 'balldex'", listStart);
+  await vm.runInContext(`(async () => { ${source.slice(listStart, listEnd)} })()`, context);
+  const description = initial.embeds[0].data.description;
+  for (const name of ['Wooper', 'Shiny Wooper', 'Sprigatito', 'Shiny Sprigatito',
+    'Meowscarada', 'Shiny Koraidon', 'Shiny Paldean Wooper', 'Golden Miraidon']) {
+    assert.ok(description.includes(`**${name}**`), name);
+  }
+  for (const name of ['Paldean Wooper', 'Shiny Meowscarada', 'Koraidon', 'Miraidon',
+    'Shiny Miraidon', 'Walking Wake', 'Shiny Walking Wake']) {
+    assert.ok(!description.includes(`**${name}**`), name);
+  }
+
+  const start = source.indexOf("    if (command === 'dex' || command === 'd') {");
+  const end = source.indexOf('      const formById =', start);
+  vm.runInContext(`async function search() { ${source.slice(start, end)}
+    return { selectedPokemon, shinyEntry, goldenEntry, relatedForms }; } }`, context);
+  context.command = 'dex';
+  for (const [slug, shiny] of [
+    ['sprigatito', false], ['sprigatito', true], ['meowscarada', false],
+    ['koraidon', true], ['wooper-paldea', true], ['wooper', true],
+  ]) {
+    const form = bySlug(slug);
+    for (const args of [
+      [...(shiny ? ['shiny'] : []), ...form.name.split(' ')],
+      [String(shiny ? numbers.get(form.id).shinyDexNumber : numbers.get(form.id).dexNumber)],
+    ]) {
+      context.args = args;
+      const result = await context.search();
+      assert.equal(result.selectedPokemon.slug, slug, args.join(' '));
+      assert.equal(result.shinyEntry, shiny);
+    }
+  }
+  for (const [slug, shiny] of [
+    ['meowscarada', true], ['koraidon', false], ['miraidon', false], ['miraidon', true],
+    ['walking-wake', false], ['wooper-paldea', false],
+  ]) {
+    const form = bySlug(slug);
+    for (const args of [
+      [...(shiny ? ['shiny'] : []), ...form.name.split(' ')],
+      [String(shiny ? numbers.get(form.id).shinyDexNumber : numbers.get(form.id).dexNumber)],
+    ]) {
+      context.args = args;
+      assert.match(await context.search(), /No Pokémon or form found|out of range/, args.join(' '));
+    }
+  }
+  context.args = ['golden', 'miraidon'];
+  assert.equal((await context.search()).goldenEntry, true);
 });
 
 test('only the next upcoming checklist releases forms, which remain listed afterward', () => {
@@ -401,7 +502,7 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
   const context = vm.createContext({
     command: 'dex', args: [], PREFIX: '.',
     message: { reply: async (text) => text },
-    getDexIndexOffset: () => 1000, getCurrentDexReleases: () => releases,
+    getDexIndexOffset: () => 1000, getCurrentDexReleases: () => releases, isPaldeaDexVariantReleased,
     getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber, isGoldenFormSupported,
     isPokemonVariantRemoved: () => false, loadPokemonDatabase: () => new Map(),
     findPokemonForms: (name) => catalog.filter((form) => form.name.toLowerCase() === name.toLowerCase()),

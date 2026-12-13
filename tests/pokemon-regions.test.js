@@ -36,6 +36,7 @@ test('Paldea encounter restrictions include regional forms but not their ordinar
   for (const pokemon of [
     { speciesId: 906, rarity: 'Super Rare' },
     { species_id: 1025, rarity: 'Legendary' },
+    { speciesId: 1009, speciesName: 'Walking Wake', rarity: 'Rare' },
     { speciesId: 999, rarity: 'Rare', isMythical: true },
     { speciesId: 128, slug: 'tauros-paldea-blaze-breed', rarity: 'Super Rare' },
   ]) assert.equal(isPaldeaEventOnlyEncounter(pokemon), true);
