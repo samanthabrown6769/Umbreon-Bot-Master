@@ -5774,7 +5774,7 @@ const PLAYER_BONUSES = Object.freeze({
   wb: { label: '+25% World Boss drop rate', emoji: '<:worldboss:1560318495084908646>', short: 'World Boss drop rate' },
   dxp: { label: 'Double EXP Bonus', emoji: '<:dxpticket:1560320022029541446>', short: 'Double EXP' },
   fish: { label: 'Golden Fishing spawns', emoji: '<:goldenrod:1558856912655876246>', short: 'Golden Fishing' },
-  hatch: { label: '2x Egg Hatch rate', emoji: '<:poke_egg:1560319652402561124>', short: 'Egg Hatch rate' },
+  hatch: { label: '2x Egg Hatch rate', emoji: '<:pokeegg:1581300234447753338>', short: 'Egg Hatch rate' },
   icon: { label: '+25% Trainer Icon rates', emoji: '⚔️', short: 'Trainer Icon rates' },
 });
 const PLAYER_BONUS_ALIASES = Object.freeze({
