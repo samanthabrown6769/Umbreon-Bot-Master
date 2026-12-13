@@ -6898,9 +6898,9 @@ function findBossCoinTemplate(query) {
     || null;
 }
 
-// 90% normal, 10% shiny; falls back to the normal boss when no shiny version exists.
+// Falls back to the normal boss when no shiny version exists.
 function rollBossCoinVariant(template) {
-  if (Math.random() >= 0.1) return template;
+  if (Math.random() >= 0.5) return template;
   return WORLD_BOSS_POOL.find((entry) => entry.isShiny && entry.name.replace(/^Shiny\s+/i, '') === template.name) || template;
 }
 
@@ -33207,7 +33207,7 @@ client.once('clientReady', () => {
         const eternamaxTemplate = WORLD_BOSS_POOL.find((entry) => !entry.isShiny && isEternamaxWorldBoss(entry));
         let template = eternamaxTemplate && nowDate.getUTCHours() === eternamaxHour
           ? eternamaxTemplate
-          : Math.random() < 0.05
+          : Math.random() < 0.5
             ? shinyBosses[Math.floor(Math.random() * shinyBosses.length)]
             : regularBosses[Math.floor(Math.random() * regularBosses.length)];
         const previousBoss = getActiveWorldBoss();

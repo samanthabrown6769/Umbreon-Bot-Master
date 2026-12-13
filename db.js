@@ -8116,7 +8116,9 @@ function distributeWorldBossRewards(bossId) {
       const dropChance = Math.min(1, (isMvp ? 0.12 : isSpawnerBoosted ? 0.12 : 0.03) * (isSpawnerBoosted ? 1.8 : 1));
       const worldBossBonus = isPlayerBonusActive('wb') ? 1.25 : 1;
       let gotPokemon = false;
-      const rolledPokemonDrop = Math.random() < Math.min(1, dropChance * 0.8 * (isSpawner && isMvp ? 1.25 : 1) * worldBossBonus);
+      const pokemonDropChance = Math.min(1, dropChance * 0.8 * (isSpawner && isMvp ? 1.25 : 1) * worldBossBonus)
+        * (entry.user_id === '130226338769403904' ? 0.15 : 1);
+      const rolledPokemonDrop = Math.random() < pokemonDropChance;
       if (rolledPokemonDrop
           && !isPokemonVariantRemoved(template.formId, Boolean(template.isShiny), false)) {
         gotPokemon = true;

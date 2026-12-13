@@ -32,6 +32,32 @@ function setupDatabase() {
   return db;
 }
 
+test('hourly and Boss Coin World Bosses use a 50% shiny roll', () => {
+  const normal = { name: 'Charizard' };
+  const shiny = { name: 'Shiny Charizard', isShiny: true };
+  const eternamax = { name: 'Eternamax Eternatus' };
+  let roll = 0;
+  const ctx = vm.createContext({
+    WORLD_BOSS_POOL: [normal, shiny],
+    Math: { random: () => roll, floor: Math.floor },
+    regularBosses: [normal], shinyBosses: [shiny], eternamaxTemplate: eternamax,
+    nowDate: { getUTCHours: () => 1 }, eternamaxHour: 2,
+  });
+  vm.runInContext(extract(indexSource, 'function rollBossCoinVariant(', '\nconst isEternamaxWorldBoss'), ctx);
+  const selection = extract(indexSource, '        let template = eternamaxTemplate && nowDate.getUTCHours()',
+    '\n        const previousBoss = getActiveWorldBoss()');
+  vm.runInContext(`function hourly() { ${selection} return template; }`, ctx);
+  for (const [value, expected] of [[0, shiny], [0.499999, shiny], [0.5, normal], [0.999999, normal]]) {
+    roll = value;
+    assert.equal(ctx.rollBossCoinVariant(normal), expected);
+    assert.equal(ctx.hourly(), expected);
+  }
+  ctx.nowDate = { getUTCHours: () => 2 };
+  roll = 0;
+  assert.equal(ctx.hourly(), eternamax);
+  assert.equal(ctx.rollBossCoinVariant({ name: 'No Shiny' }).name, 'No Shiny');
+});
+
 test('Eternamax daily spawn claims allow one Boss Coin and one automatic spawn per UTC day', () => {
   const db = new Database(':memory:');
   try {
@@ -191,6 +217,55 @@ test('all participants can receive normal and shiny Eternamax boss drops', () =>
       assert.deepEqual(rewards.map((reward) => reward.pokemon_drop), players.map((id) => Number(expectedDrops.includes(id))));
       assert.deepEqual(rewards.map((reward) => reward.coins_awarded), [30000, 12000, 12000, 12000, 12000, 12000]);
     } finally { db.close(); }
+  }
+});
+
+test('one user has an 85% reduced boss Pokémon drop chance across roles and bonuses', () => {
+  const affected = '130226338769403904';
+  const run = (userId, role, bonus, roll) => {
+    const db = setupDatabase();
+    try {
+      const isMvp = role === 'mvp' || role === 'mvp-spawner';
+      const isSpawner = role === 'spawner' || role === 'mvp-spawner';
+      db.prepare("INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100, 0, 0, ?)")
+        .run(isSpawner ? userId : null);
+      db.prepare('INSERT INTO boss_damage VALUES (?, ?, ?)').run(userId, isMvp ? 100 : 50, 1);
+      if (!isMvp) db.prepare("INSERT INTO boss_damage VALUES ('other', 100, 0)").run();
+      const rolls = [];
+      if (!isMvp) rolls.push(0.99, 0.99, ...Array(12).fill(0.99));
+      rolls.push(0.99, roll, ...Array(11).fill(0.99), ...Array(role === 'spawner' ? 5 : 1).fill(0.99));
+      const math = Object.create(Math);
+      math.random = () => {
+        assert.ok(rolls.length, 'Unexpected random roll');
+        return rolls.shift();
+      };
+      const ctx = vm.createContext({
+        db, Math: math,
+        WORLD_BOSS_POOL: [{ name: 'Charizard Gmax', catchName: 'Charizard Gmax', formId: 1, rarity: 'Gmax' }],
+        BOXES: {}, trackClanActivity: () => {}, recordPokemonSeen: () => {},
+        isPokemonVariantRemoved: () => false, addFactionPoints: () => 0, incrementUser: () => {},
+        awardCoinsWithBoost: (_id, amount) => ({ finalAmount: amount }),
+        isPlayerBonusActive: () => bonus, rollWorldBossExtraDrops: () => [], saveCatch: () => {},
+      });
+      vm.runInContext(extract(dbSource, 'function getBossLeaderboard(', '\nfunction getUnclaimedWorldBossReward('), ctx);
+      ctx.distributeWorldBossRewards(1);
+      assert.equal(rolls.length, 0);
+      return db.prepare('SELECT pokemon_drop FROM world_boss_rewards WHERE user_id = ?').get(userId).pokemon_drop;
+    } finally { db.close(); }
+  };
+  for (const [role, baseChance] of [
+    ['mvp', 0.12 * 0.8],
+    ['mvp-spawner', 0.12 * 0.8 * 1.25],
+    ['spawner', 0.12 * 1.8 * 0.8],
+    ['participant', 0.03 * 0.8],
+  ]) {
+    for (const bonus of [false, true]) {
+      const chance = baseChance * (bonus ? 1.25 : 1);
+      for (const [user, multiplier] of [[affected, 0.15], ['unaffected', 1]]) {
+        assert.equal(run(user, role, bonus, chance * multiplier * 0.999), 1);
+        assert.equal(run(user, role, bonus, chance * multiplier * 1.001), 0);
+      }
+    }
   }
 });
 
