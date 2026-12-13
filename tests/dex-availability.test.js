@@ -339,14 +339,18 @@ test('past, current and all future event entries and rewards release only their 
   assert.equal(releases.shinyEventFormIds.has(bySlug('pikachu-cosplay').id), false);
 });
 
-test('Paldea Dex listings and searches require the exact restricted checklist variant', async () => {
+test('Paldea Dex listings honor checklist variants and the Shiny Spidops exception', async () => {
   const catalog = require('../data/pokemon-catalog.json');
   const bySlug = (slug) => catalog.find((form) => form.slug === slug);
-  const selected = ['wooper', 'wooper-paldea', 'sprigatito', 'meowscarada', 'koraidon', 'miraidon', 'walking-wake']
+  const selected = ['wooper', 'wooper-paldea', 'sprigatito', 'meowscarada', 'tarountula', 'spidops',
+    'koraidon', 'miraidon', 'walking-wake']
     .map(bySlug);
   const numbers = getPokemonDexNumbers(catalog);
   const events = [
-    { startsAt: '2020-01-01T00:00:00Z', pokemon: [{ name: 'Meowscarada', shiny: false }] },
+    { startsAt: '2020-01-01T00:00:00Z', pokemon: [
+      { name: 'Meowscarada', shiny: false },
+      { name: 'Shiny Tarountula', matchNames: ['Tarountula'], shiny: true },
+    ] },
     { startsAt: '2026-01-01T00:00:00Z', pokemon: [{ name: 'Shiny Koraidon', matchNames: ['Koraidon'], shiny: true }] },
     { startsAt: '2027-01-01T00:00:00Z', pokemon: [{ name: 'Shiny Paldean Wooper', matchNames: ['Paldean Wooper'], shiny: true }] },
     { startsAt: '2028-01-01T00:00:00Z',
@@ -395,7 +399,7 @@ test('Paldea Dex listings and searches require the exact restricted checklist va
   await vm.runInContext(`(async () => { ${source.slice(listStart, listEnd)} })()`, context);
   const description = initial.embeds[0].data.description;
   for (const name of ['Wooper', 'Shiny Wooper', 'Sprigatito', 'Shiny Sprigatito',
-    'Meowscarada', 'Shiny Koraidon', 'Shiny Paldean Wooper', 'Golden Miraidon']) {
+    'Meowscarada', 'Shiny Tarountula', 'Shiny Spidops', 'Shiny Koraidon', 'Shiny Paldean Wooper', 'Golden Miraidon']) {
     assert.ok(description.includes(`**${name}**`), name);
   }
   for (const name of ['Paldean Wooper', 'Shiny Meowscarada', 'Koraidon', 'Miraidon',
@@ -410,7 +414,7 @@ test('Paldea Dex listings and searches require the exact restricted checklist va
   context.command = 'dex';
   for (const [slug, shiny] of [
     ['sprigatito', false], ['sprigatito', true], ['meowscarada', false],
-    ['koraidon', true], ['wooper-paldea', true], ['wooper', true],
+    ['koraidon', true], ['wooper-paldea', true], ['wooper', true], ['spidops', true],
   ]) {
     const form = bySlug(slug);
     for (const args of [
@@ -438,6 +442,10 @@ test('Paldea Dex listings and searches require the exact restricted checklist va
   }
   context.args = ['golden', 'miraidon'];
   assert.equal((await context.search()).goldenEntry, true);
+  context.args = ['1917'];
+  const tarountula = await context.search();
+  assert.ok(tarountula.relatedForms.some((form) => form.slug === 'spidops'));
+  assert.equal(numbers.get(bySlug('spidops').id).shinyDexNumber, 1918);
 });
 
 test('only the next upcoming checklist releases forms, which remain listed afterward', () => {

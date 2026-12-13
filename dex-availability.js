@@ -183,6 +183,7 @@ function getDexReleaseAllowlist({
 
 function isPaldeaDexVariantReleased(form, shiny, releases) {
   if (!shiny && /^(silver|shadow|gem)$/i.test(form.rarity || '')) return true;
+  if (shiny && form.species_id === 918 && (form.slug || form.form_slug) === 'spidops') return true;
   return !isPaldeaEventOnlyEncounter(form, shiny)
     || (shiny ? releases.shinyChecklistFormIds : releases.normalChecklistFormIds).has(form.id);
 }
