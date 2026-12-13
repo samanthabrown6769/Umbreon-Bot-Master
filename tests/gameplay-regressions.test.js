@@ -4805,6 +4805,43 @@ test('channel boost command shows the current automatic boost separately from ma
   assert.match(dmField.value, /\+5 percentage points.*\+5% relative.*in this DM/);
 });
 
+test('channel boost listing shows Unknown when the viewer cannot access a boosted channel', async () => {
+  const source = extract(indexSource, "    if (command === 'channel') {", "\n    if (command === 'rarespawn')");
+  let canViewChannel = false;
+  const channel = {
+    name: 'private-channel',
+    permissionsFor: () => ({ has: () => canViewChannel }),
+  };
+  const guild = {
+    name: 'Boosted Server',
+    channels: { cache: new Map([['private-channel', channel]]) },
+    members: { cache: new Map([['user', {}]]) },
+  };
+  const ctx = vm.createContext({
+    EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, PermissionsBitField,
+    client: { guilds: { cache: new Map([['boosted-guild', guild]]) } },
+    DIRECT_MESSAGE_CHANNEL_GUILD_ID: '@me',
+    getBoostedChannels: () => [{ guild_id: 'boosted-guild', channel_id: 'private-channel' }],
+    getMessageChannelCatchRateBoost: () => 0,
+    UNLIMITED_CHANNEL_BOOSTER_IDS: new Set(),
+  });
+  vm.runInContext(`async function run(message, args) {
+    const command = 'channel'; const userId = 'user'; ${source}
+  }`, ctx);
+  let payload;
+  const message = {
+    guildId: 'current-guild', channelId: 'current-channel',
+    author: { username: 'Trainer' }, reply: async (value) => { payload = value; return {}; },
+  };
+
+  await ctx.run(message, ['boost']);
+  assert.match(payload.embeds[0].toJSON().description, /\[#Unknown\]/);
+
+  canViewChannel = true;
+  await ctx.run(message, ['boost']);
+  assert.match(payload.embeds[0].toJSON().description, /\[#private-channel\]/);
+});
+
 test('DMs get the automatic Legendary+ rate boost and a private incense scope', () => {
   const ctx = vm.createContext({
     PATREON_TIER_ORDER: ['common', 'uncommon', 'rare', 'superRare', 'legendary', 'shiny', 'golden'],

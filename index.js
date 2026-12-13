@@ -17987,7 +17987,10 @@ async function handleMessageCreate(message) {
           }
           const guild = client.guilds.cache.get(guildId);
           const channel = guild?.channels.cache.get(channelId);
-          const channelName = channel?.name ? `#${channel.name}` : `#${channelId}`;
+          const member = guild?.members.cache.get(userId);
+          const canViewChannel = member && channel?.permissionsFor(member)
+            ?.has(PermissionsBitField.Flags.ViewChannel);
+          const channelName = canViewChannel && channel?.name ? `#${channel.name}` : '#Unknown';
           const guildName = guild?.name || `Server ${guildId}`;
           return `• [${channelName}](${`https://discord.com/channels/${guildId}/${channelId}`}) — **${guildName}**`;
         });
