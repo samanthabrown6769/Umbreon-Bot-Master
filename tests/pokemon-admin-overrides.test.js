@@ -1007,6 +1007,80 @@ test('admin research and item currency removals report the available amount', as
   assert.equal(balances.fishing_tokens, 3);
 });
 
+test('admin emoji multi matches pasted dex-named emojis and validates the whole batch', async () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, slug TEXT, name TEXT);
+      CREATE TABLE pokemon_admin_emojis (slug TEXT, variant TEXT, emoji TEXT, PRIMARY KEY (slug, variant));
+      INSERT INTO pokemon_forms VALUES (1, 'bulbasaur', 'Bulbasaur'), (2, 'iron-bundle', 'Iron Bundle');
+    `);
+    const forms = {
+      1: { id: 1, name: 'Bulbasaur' },
+      1001: { id: 1, name: 'Bulbasaur' },
+      9991: { id: 2, name: 'Iron Bundle' },
+    };
+    const replies = [];
+    let refreshes = 0;
+    const errors = [];
+    const ctx = vm.createContext({
+      command: 'admin', PREFIX: '.', args: [], db,
+      console: { error: (...args) => errors.push(args) },
+      message: { reply: async (value) => { replies.push(value); return value; } },
+      resolvePokemonForm: (number) => forms[Number(number)] || null,
+      getDexQueryMarketVariant: (_form, number) => Number(number) === 1001 ? 'shiny'
+        : Number(number) === 9991 ? 'golden' : 'normal',
+      getPokemonSpriteEmojiOverrides: () => [],
+      refreshPokemonSpriteEmojis: () => { refreshes++; },
+    });
+    vm.runInContext(extract(dbSource, 'function setPokemonSpriteEmoji(', '\nfunction getPokemonSpriteEmojiOverrides('), ctx);
+    const code = extract(indexSource,
+      "      if (command === 'admin' && subtype === 'emoji' && action === 'multi')",
+      "\n      if (command === 'admin' && args.length >= 2");
+    vm.runInContext(`async function run() {
+      const subtype = args[0]?.toLowerCase(); const action = args[1]?.toLowerCase(); ${code}
+    }`, ctx);
+    const normal = '<:001:123456789012345678>';
+    const shiny = '<a:1001:123456789012345679>';
+    const golden = '<:9991:123456789012345680>';
+    ctx.args = ['emoji', 'multi', `${normal}${shiny},`, golden];
+    await ctx.run();
+    assert.deepEqual(db.prepare('SELECT slug, variant, emoji FROM pokemon_admin_emojis ORDER BY variant').all(), [
+      { slug: 'iron-bundle', variant: 'golden', emoji: golden },
+      { slug: 'bulbasaur', variant: 'normal', emoji: normal },
+      { slug: 'bulbasaur', variant: 'shiny', emoji: shiny },
+    ]);
+    assert.equal(refreshes, 1);
+    assert.match(replies.at(-1), /Updated \*\*3\*\*/);
+
+    for (const [input, error] of [
+      ['', /Usage/],
+      [`${normal} <:Bulbasaur:123456789012345678>`, /Usage/],
+      [`${normal} <:888888:123456789012345678>`, /No Pokémon form/],
+      [`${normal} <:01:123456789012345679>`, /More than one emoji/],
+      ['<:00:123456789012345678>', /Invalid Pokédex number/],
+    ]) {
+      ctx.args = ['emoji', 'multi', input];
+      await ctx.run();
+      assert.match(replies.at(-1), error);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM pokemon_admin_emojis').get().count, 3);
+      assert.equal(db.prepare("SELECT emoji FROM pokemon_admin_emojis WHERE variant = 'normal'").get().emoji, normal);
+      assert.equal(refreshes, 1);
+    }
+
+    db.exec(`CREATE TRIGGER reject_shiny BEFORE UPDATE ON pokemon_admin_emojis
+      WHEN NEW.variant = 'shiny' BEGIN SELECT RAISE(ABORT, 'rejected'); END;`);
+    ctx.args = ['emoji', 'multi', '<:001:123456789012345681>', shiny];
+    await ctx.run();
+    assert.match(replies.at(-1), /No emojis were updated/);
+    assert.match(errors[0][1].message, /rejected/);
+    assert.equal(db.prepare("SELECT emoji FROM pokemon_admin_emojis WHERE variant = 'normal'").get().emoji, normal);
+    assert.equal(refreshes, 1);
+  } finally {
+    db.close();
+  }
+});
+
 test('admin emoji command resolves names, variants, and dex numbers', async () => {
   const writes = [];
   const replies = [];

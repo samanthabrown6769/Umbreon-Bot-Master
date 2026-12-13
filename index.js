@@ -18679,6 +18679,50 @@ async function handleMessageCreate(message) {
         );
       }
 
+      if (command === 'admin' && subtype === 'emoji' && action === 'multi') {
+        const usage = `Usage: \`${PREFIX}admin emoji multi <dex-number-named custom emojis...>\`.`;
+        const emojis = [];
+        const remaining = args.slice(2).join(' ').replace(
+          /<a?:(\d{2,32}):\d{15,25}>/g,
+          (emoji, number) => {
+            emojis.push({ emoji, number });
+            return '';
+          }
+        );
+        if (!emojis.length || /[^\s,]/.test(remaining)) return message.reply(usage);
+
+        const entries = [];
+        const targets = new Set();
+        for (const { emoji, number } of emojis) {
+          if (!Number.isSafeInteger(Number(number)) || Number(number) <= 0) {
+            return message.reply(`❌ Invalid Pokédex number in ${emoji}. No emojis were updated.`);
+          }
+          const form = resolvePokemonForm(number);
+          if (!form) return message.reply(`❌ No Pokémon form matching **#${number}** was found. No emojis were updated.`);
+          const variant = getDexQueryMarketVariant(form, number);
+          const target = `${form.id}:${variant}`;
+          if (targets.has(target)) {
+            return message.reply(`❌ More than one emoji targets **${variant} ${form.name}**. No emojis were updated.`);
+          }
+          targets.add(target);
+          entries.push({ form, variant, emoji });
+        }
+        try {
+          db.transaction(() => {
+            for (const { form, variant, emoji } of entries) {
+              if (!setPokemonSpriteEmoji(form.id, variant, emoji)) {
+                throw new Error(`Pokémon form ${form.id} no longer exists.`);
+              }
+            }
+          }).immediate();
+        } catch (error) {
+          console.error('Failed to update Pokémon sprite emojis:', error);
+          return message.reply('❌ Could not update the sprite emojis. No emojis were updated; check the bot logs.');
+        }
+        refreshPokemonSpriteEmojis(getPokemonSpriteEmojiOverrides());
+        return message.reply(`✅ Updated **${entries.length}** Pokémon sprite emoji${entries.length === 1 ? '' : 's'}.`);
+      }
+
       if (command === 'admin' && args.length >= 2
           && (args[args.length - 2]?.toLowerCase() === 'emoji' || action === 'emoji' || subtype === 'emoji'
             || args[args.length - 1]?.toLowerCase() === 'emoji')) {
@@ -19292,6 +19336,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin pokemon rename <Pokémon|form|number> -- <new name>\`\n` +
             `• \`${PREFIX}admin pokemon sprite [shiny|golden] <Pokémon|form|dex number> <https URL>\`\n` +
             `• \`${PREFIX}admin [shiny|golden] <Pokémon|number> emoji <custom emoji>\`\n` +
+            `• \`${PREFIX}admin emoji multi <dex-number-named custom emojis...>\`\n` +
             `• \`${PREFIX}admin pokemon add <rarity> -- <name> [sprite url]\`\n` +
             `• \`${PREFIX}admin set rarity [Pokémon|number] <c|u|r|sr|l|s|m|sm|g|sg>\` — Omit Pokémon to change your last catch\n` +
             `• \`${PREFIX}admin <Pokémon name|Pokédex number> <move name> <learn|remove>\` — Teach one of your Pokémon a move (any move) or remove it from its learned moves\n` +
@@ -20259,6 +20304,7 @@ async function handleMessageCreate(message) {
           `• \`${PREFIX}admin pokemon rename <Pokémon|form|number> -- <new name>\`\n` +
           `• \`${PREFIX}admin pokemon sprite [shiny|golden] <Pokémon|form|dex number> <https URL>\`\n` +
           `• \`${PREFIX}admin [shiny|golden] <Pokémon|number> emoji <custom emoji>\`\n` +
+          `• \`${PREFIX}admin emoji multi <dex-number-named custom emojis...>\`\n` +
           `• \`${PREFIX}admin giveaway remove <@User|user ID>\` — remove a user from the most recent active giveaway in this channel\n` +
           `• \`${PREFIX}admin rarity list|set ...\`\n` +
           `• \`${PREFIX}admin pokemon add|rarity ...\`\n` +
