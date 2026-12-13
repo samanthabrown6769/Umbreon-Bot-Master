@@ -154,7 +154,7 @@ test('Mega sprites use the matching normal and shiny emojis from the requested s
   assert.match(context.renderPcLine({ dex_number: 7004, name: 'Mega Charizard X', rarity: 'Mega' }), /M <:7004:/);
 });
 
-test('Pokédex lists forms once and filters Mega, Gmax, Golden, Silver and Shadow', async () => {
+test('Pokédex lists only event-specified normal and shiny forms while preserving special variants', async () => {
   const catalog = require('../data/pokemon-catalog.json');
   const selected = ['charizard', 'charizard-mega-x', 'charizard-gmax', 'marowak-alola',
     'silver-lapras', 'shadow-groudon', 'shadow-kyogre', 'shadow-lugia']
@@ -163,7 +163,12 @@ test('Pokédex lists forms once and filters Mega, Gmax, Golden, Silver and Shado
   const releases = getDexReleaseAllowlist({
     forms: selected,
     chambers: [{ pokemonId: 6, megaSlug: 'charizard-mega-x' }],
-    events: [{ pokemon: [{ name: regional.name, golden: true }] }],
+    events: [
+      { startsAt: '2027-01-01T00:00:00Z', pokemon: [
+        { name: regional.name, golden: true }, { name: mega.name, shiny: true },
+      ] },
+      { startsAt: '2999-01-01T00:00:00Z', pokemon: [{ name: gmax.name, shiny: false }] },
+    ],
   });
   const handlers = {};
   const edits = [];
@@ -203,13 +208,13 @@ test('Pokédex lists forms once and filters Mega, Gmax, Golden, Silver and Shado
   assert.ok(start >= 0 && end > start);
   await vm.runInContext(`(async () => { ${source.slice(start, end)} })()`, context);
   const description = initial.embeds[0].data.description;
-  assert.match(description, /Charizard Mega X/);
+  assert.doesNotMatch(description, /\*\*Charizard Mega X\*\*/);
   assert.match(description, /Shiny Charizard Mega X/);
   assert.match(description, /Charizard Gmax/);
   assert.doesNotMatch(description, /Shiny Charizard Gmax/);
   assert.match(description, /Silver Lapras/);
   assert.match(description, /Shadow Groudon/);
-  assert.match(initial.embeds[0].data.footer.text, /Total: 11 • Unique: 2\/11/);
+  assert.match(initial.embeds[0].data.footer.text, /Total: 8 • Unique: 2\/8/);
   const buttons = initial.components.flatMap((row) => row.toJSON().components);
   for (const [rarity, id] of [['golden', '123456789012345671'], ['silver', '123456789012345672'], ['shadow', '123456789012345673']]) {
     assert.equal(buttons.find((button) => button.custom_id === `pokedex:rarity:${rarity}`).emoji.id, id);
@@ -251,7 +256,7 @@ test('all next event checklist entries resolve to available dex forms', () => {
   }
 });
 
-test('upcoming checklist forms appear in the Pokédex and their normal and shiny rarity filters', async () => {
+test('upcoming checklist forms appear only in their specified variant filters', async () => {
   const catalog = require('../data/pokemon-catalog.json');
   const bySlug = (slug) => catalog.find((form) => form.slug === slug);
   const base = bySlug('scream-tail');
@@ -310,7 +315,29 @@ test('upcoming checklist forms appear in the Pokédex and their normal and shiny
   assert.match(await click('super rare'), /Greninja Ash/);
   const shiny = await click('shiny');
   assert.match(shiny, /Shiny Greninja Ash/);
-  assert.match(shiny, /Shiny Floette Eternal/);
+  assert.doesNotMatch(shiny, /Shiny Floette Eternal/);
+});
+
+test('past, current and all future event entries and rewards release only their exact form variants', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const bySlug = (slug) => catalog.find((form) => form.slug === slug);
+  const events = [
+    { startsAt: '2020-01-01T00:00:00Z', pokemon: [{ name: 'Deerling Winter', shiny: true }] },
+    { startsAt: '2026-01-01T00:00:00Z', pokemon: [{ name: 'Floette Eternal', shiny: false }] },
+    { startsAt: '2027-01-01T00:00:00Z', rewards: { full: { pokemonSlug: 'charizard-mega-x', shiny: true } } },
+    { startsAt: '2028-01-01T00:00:00Z', pokemon: [{ name: 'Charizard Gmax', shiny: false },
+      { name: 'Golden Pikachu Cosplay', golden: true }] },
+  ];
+  const releases = getDexReleaseAllowlist({ forms: catalog, events, now: Date.parse('2026-12-13T00:00:00Z') });
+  assert.ok(releases.shinyEventFormIds.has(bySlug('deerling-winter').id));
+  assert.equal(releases.normalEventFormIds.has(bySlug('deerling-winter').id), false);
+  assert.ok(releases.normalEventFormIds.has(bySlug('floette-eternal').id));
+  assert.equal(releases.shinyEventFormIds.has(bySlug('floette-eternal').id), false);
+  assert.ok(releases.shinyEventFormIds.has(bySlug('charizard-mega-x').id));
+  assert.equal(releases.normalEventFormIds.has(bySlug('charizard-mega-x').id), false);
+  assert.ok(releases.normalEventFormIds.has(bySlug('charizard-gmax').id));
+  assert.equal(releases.normalEventFormIds.has(bySlug('pikachu-cosplay').id), false);
+  assert.equal(releases.shinyEventFormIds.has(bySlug('pikachu-cosplay').id), false);
 });
 
 test('only the next upcoming checklist releases forms, which remain listed afterward', () => {
@@ -396,6 +423,8 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
     ['floette-eternal', ['floette', 'eternal']],
     ['kyogre-primal', [String(numbers.get(catalog.find((form) => form.slug === 'kyogre-primal').id).dexNumber)]],
     ['greninja-ash', ['shiny', 'greninja', 'ash']],
+    ['deerling-winter', ['shiny', 'deerling', 'winter']],
+    ['deerling-winter', [String(numbers.get(catalog.find((form) => form.slug === 'deerling-winter').id).shinyDexNumber)]],
   ]) {
     context.args = args;
     const result = await context.search();
@@ -405,6 +434,20 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
   }
   context.args = ['shiny', 'silver', 'lapras'];
   assert.match(await context.search(), /No Pokémon or form found/);
+  for (const args of [
+    ['shiny', 'floette', 'eternal'],
+    ['deerling', 'winter'],
+    [String(numbers.get(catalog.find((form) => form.slug === 'deerling-winter').id).dexNumber)],
+    ['sableye', 'mega'],
+    ['charizard', 'gmax'],
+  ]) {
+    context.args = args;
+    assert.match(await context.search(), /No Pokémon or form found|out of range/, args.join(' '));
+  }
+  context.args = ['charizard'];
+  const normalCharizard = await context.search();
+  assert.equal(normalCharizard.relatedForms.some((form) => form.slug === 'charizard-gmax'), false);
+  assert.equal(normalCharizard.relatedForms.some((form) => form.slug === 'charizard-mega-x'), false);
 });
 
 test('a Golden alternate form does not release its base species Golden entry', () => {

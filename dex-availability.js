@@ -62,6 +62,8 @@ function getDexReleaseAllowlist({
   const availableMegaFormIds = getAvailableMegaFormIds({ forms, events, chambers, ownedFormIds: ownedMegaFormIds, now });
   const formIds = new Set(availableMegaFormIds);
   const checklistFormIds = new Set();
+  const normalEventFormIds = new Set();
+  const shinyEventFormIds = new Set();
   const nextEventStart = Math.min(...events
     .map((event) => Date.parse(event.startsAt))
     .filter((start) => Number.isFinite(start) && start > now));
@@ -93,6 +95,13 @@ function getDexReleaseAllowlist({
     const checklistEligible = !future || startsAt === nextEventStart;
     for (const entry of event.pokemon || []) {
       const golden = Boolean(entry.golden || entry.isGolden || /^golden\s/i.test(entry.name || ''));
+      if (!golden) {
+        const shiny = Boolean(entry.shiny || entry.isShiny || /^shiny\s/i.test(entry.name || ''));
+        for (const name of entry.matchNames || [entry.name]) {
+          const form = formsByName.get(normalizeDexName(name).replace(/^(golden|shiny)/, ''));
+          if (form && !form.is_default) (shiny ? shinyEventFormIds : normalEventFormIds).add(form.id);
+        }
+      }
       if (!checklistEligible && !golden) continue;
       for (const name of entry.matchNames || [entry.name]) {
         addReleasedForm(name, golden, checklistEligible);
@@ -100,6 +109,11 @@ function getDexReleaseAllowlist({
     }
     for (const reward of Object.values(event.rewards || {})) {
       const golden = Boolean(reward.golden || reward.isGolden || /^golden$/i.test(reward.rarity || ''));
+      if (!golden && !/^(silver|shadow)$/i.test(reward.rarity || '')) {
+        const form = formsByName.get(normalizeDexName(reward.pokemonSlug || reward.displayName).replace(/^shiny/, ''));
+        const shiny = Boolean(reward.shiny || reward.isShiny || /^shiny\s/i.test(reward.displayName || ''));
+        if (form && !form.is_default) (shiny ? shinyEventFormIds : normalEventFormIds).add(form.id);
+      }
       if (future && !golden && !/^(silver|shadow)$/i.test(reward.rarity || '')) continue;
       if (reward.pokemonSlug) addReleasedForm(reward.pokemonSlug, golden);
       if (golden) {
@@ -153,7 +167,7 @@ function getDexReleaseAllowlist({
     }
   }
 
-  return { formIds, checklistFormIds, goldenFormIds, goldenSpeciesIds };
+  return { formIds, checklistFormIds, normalEventFormIds, shinyEventFormIds, goldenFormIds, goldenSpeciesIds };
 }
 
 module.exports = { getDexReleaseAllowlist, getAvailableMegaFormIds };

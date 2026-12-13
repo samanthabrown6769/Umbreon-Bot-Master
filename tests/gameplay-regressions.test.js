@@ -2536,6 +2536,7 @@ test('Pokédex card lays out variant-adjusted base stats in three columns', () =
   };
   const ctx = vm.createContext({
     EmbedBuilder, pokemon, goldenEntry: false, shinyEntry: false, userId: 'user',
+    message: { channel: {} }, isDexFormReleased: () => true,
     relatedForms: [pokemon],
     dexNumbersByFormId: new Map([[1, { dexNumber: 1, shinyDexNumber: 1001 }]]),
     dexIndexOffset: 1000,
@@ -2568,6 +2569,10 @@ test('Pokédex card lays out variant-adjusted base stats in three columns', () =
       { name: 'Base Stat Total', value: total, inline: true },
     ]);
   }
+  ctx.goldenEntry = false;
+  assert.match(ctx.renderDexCard(pokemon).toJSON().description, /shiny variant/);
+  ctx.isDexFormReleased = () => false;
+  assert.doesNotMatch(ctx.renderDexCard(pokemon).toJSON().description, /shiny variant/);
 });
 
 test('sent and claimed gifts display each Pokémon rarity and variant emblem', async () => {

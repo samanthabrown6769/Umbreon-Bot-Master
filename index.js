@@ -22834,15 +22834,13 @@ async function handleMessageCreate(message) {
         FROM pokemon_forms
         WHERE is_default = 0
       `).all();
-      const formEntryRows = alternateForms.filter((pokemon) => dexReleases.formIds.has(pokemon.id)
-        && (/gmax|gigantamax|eternamax|\bmega\b/i.test(`${pokemon.name} ${pokemon.form_slug}`)
-          || /^(silver|shadow)$/i.test(pokemon.rarity)
-          || dexReleases.checklistFormIds.has(pokemon.id)
-          || ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug)));
-      for (const pokemon of formEntryRows) {
+      for (const pokemon of alternateForms) {
         const numbers = dexNumberByFormId.get(pokemon.id);
         if (!numbers) continue;
         for (const shiny of [false, true]) {
+          const eventForms = shiny ? dexReleases.shinyEventFormIds : dexReleases.normalEventFormIds;
+          if (!eventForms.has(pokemon.id)
+              && !(!shiny && dexReleases.formIds.has(pokemon.id) && /^(silver|shadow)$/i.test(pokemon.rarity))) continue;
           if (shiny && numbers.shinyDexNumber === undefined) continue;
           if (!isPokemonVariantRemoved(pokemon.id, shiny, false)) {
             dexEntries.push({ ...pokemon, is_form: 1, is_custom: ['shadow-mewtwo', 'pink-rhyhorn'].includes(pokemon.form_slug) ? 1 : 0,
@@ -23147,20 +23145,25 @@ async function handleMessageCreate(message) {
         'SELECT * FROM pokemon_forms ORDER BY species_id, id'
       ).all();
       const dexReleases = getCurrentDexReleases(catalogForms);
-      const isDexFormReleased = (form) =>
-        Boolean(form.is_default) || dexReleases.formIds.has(form.id);
+      const isDexFormReleased = (form, shiny = false) =>
+        Boolean(form.is_default)
+        || (shiny ? dexReleases.shinyEventFormIds : dexReleases.normalEventFormIds).has(form.id)
+        || (!shiny && dexReleases.formIds.has(form.id) && /^(silver|shadow)$/i.test(form.rarity));
       const dexNumbersByFormId = getPokemonDexNumbers(catalogForms);
       const numericDex = /^\d+$/.test(query) ? Number(query) : null;
       const numericMatch = numericDex === null
         ? null
         : catalogForms
-          .filter(isDexFormReleased)
           .filter((pokemon) => !pokemon.is_default)
           .concat(catalogForms.filter((pokemon) => pokemon.is_default))
           .find((pokemon) => {
             const numbers = dexNumbersByFormId.get(pokemon.id);
-            return numbers?.dexNumber === numericDex
-              || numbers?.shinyDexNumber === numericDex;
+            return (numbers?.dexNumber === numericDex
+                && (previewGolden ? pokemon.is_default || dexReleases.goldenFormIds.has(pokemon.id)
+                  : isDexFormReleased(pokemon, previewShiny)))
+              || (numbers?.shinyDexNumber === numericDex
+                && (previewGolden ? pokemon.is_default || dexReleases.goldenFormIds.has(pokemon.id)
+                  : isDexFormReleased(pokemon, true)));
           });
       const numericMatchIsShiny = numericMatch
         && dexNumbersByFormId.get(numericMatch.id)?.shinyDexNumber === numericDex;
@@ -23208,7 +23211,9 @@ async function handleMessageCreate(message) {
       } else {
         const normalizedQuery = shinyEntry ? query.replace(/^shiny\s+/i, '') : query;
         const matches = findPokemonForms(normalizedQuery, 50).filter((form) =>
-          isDexFormReleased(form) || (goldenEntry && dexReleases.goldenFormIds.has(form.id))
+          goldenEntry
+            ? Boolean(form.is_default) || dexReleases.goldenFormIds.has(form.id)
+            : isDexFormReleased(form, shinyEntry)
         );
         const normalizedName = normalizedQuery.toLowerCase();
         selectedPokemon = matches.find((pokemon) =>
@@ -23218,6 +23223,9 @@ async function handleMessageCreate(message) {
         ) || matches[0];
       }
       if (!selectedPokemon) return message.reply(`No Pokémon or form found for **${query}**.`);
+      if (!goldenEntry && !isDexFormReleased(selectedPokemon, shinyEntry)) {
+        return message.reply(`No Pokémon or form found for **${query}**.`);
+      }
       if (shinyEntry && dexNumbersByFormId.get(selectedPokemon.id)?.shinyDexNumber === undefined) {
         return message.reply(`No Pokémon or form found for **${query}**.`);
       }
@@ -23257,8 +23265,9 @@ async function handleMessageCreate(message) {
       `).all(
         selectedPokemon.evolution_chain_id || -1,
         selectedPokemon.species_id
-      ).filter((form) => (isDexFormReleased(form)
-          || (goldenEntry && dexReleases.goldenFormIds.has(form.id)))
+      ).filter((form) => (goldenEntry
+          ? Boolean(form.is_default) || dexReleases.goldenFormIds.has(form.id)
+          : isDexFormReleased(form, shinyEntry))
         && (!goldenEntry || dexReleases.goldenFormIds.has(form.id)
           || (form.is_default && dexReleases.goldenSpeciesIds.has(form.species_id)))
         && (!shinyEntry || dexNumbersByFormId.get(form.id)?.shinyDexNumber !== undefined)
@@ -23332,7 +23341,7 @@ async function handleMessageCreate(message) {
           .join(' → ');
         const hasShinyVariant = numbers?.shinyDexNumber !== undefined || pokemon.is_default;
         const variantIds = [
-          ...(hasShinyVariant && !isPokemonVariantRemoved(pokemon.id, true, false)
+          ...(hasShinyVariant && isDexFormReleased(pokemon, true) && !isPokemonVariantRemoved(pokemon.id, true, false)
             ? [`${EMOJIS.shiny} variant: \`${PREFIX}dex ${shinyDexNumber}\``] : []),
           ...(goldenDexNumber
             && (dexReleases.goldenFormIds.has(pokemon.id)
