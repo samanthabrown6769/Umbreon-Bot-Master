@@ -427,10 +427,45 @@ test('Dex entries retain supplied sprites when names have multiple aliases', () 
   }
 });
 
+test('World Boss buttons recognize local Discord.js guild emojis without external emoji permission', () => {
+  const { Client, Collection, GuildEmoji, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require('discord.js');
+  const discordClient = new Client({ intents: [] });
+  const makeEmoji = (name, id, guildId, available = true) =>
+    new GuildEmoji(discordClient, { name, id, available }, { id: guildId });
+  const muk = makeEmoji('89', '1581334182553067631', 'home');
+  const externalSmeargle = makeEmoji('235', '1580000000000000001', 'other');
+  const localSmeargle = makeEmoji('235', '1580000000000000002', 'home');
+  const override = makeEmoji('custommuk', '1580000000000000003', 'home');
+  const cache = new Collection([muk, externalSmeargle, localSmeargle, override].map((emoji) => [emoji.id, emoji]));
+  const context = vm.createContext({
+    client: { user: {}, emojis: { cache } }, PermissionsBitField, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+    getPokemonSpriteDexNumber: (pokemon) => pokemon.pokemon_id,
+    isWorldBossTeamFainted: () => false,
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getWorldBossPokemonButtonEmoji(', '\nfunction createWorldBossPlayerMoveRows('), context);
+  const channel = { guildId: 'home', permissionsFor: () => ({ has: () => false }) };
+  const team = [
+    { id: 1, team_slot: 1, pokemon_id: 89, name: 'Muk' },
+    { id: 2, team_slot: 2, pokemon_id: 235, name: 'Smeargle' },
+  ];
+  const emojis = (rows) => rows[0].toJSON().components.map((button) => button.emoji.id);
+  assert.deepEqual(emojis(context.createWorldBossSelectRows(1, team, channel)), [muk.id, localSmeargle.id]);
+  assert.deepEqual(emojis(context.createWorldBossPlayerSelectRows(1, team, new Set(), new Map(), channel)), [muk.id, localSmeargle.id]);
+  assert.deepEqual(emojis(context.createWorldBossSwitchRows(1, team, 1, new Set(), channel)), [localSmeargle.id]);
+  context.refreshPokemonSpriteEmojis([{ slug: 'muk', name: 'Muk', variant: 'normal', emoji: override.toString() }]);
+  assert.equal(context.getWorldBossPokemonButtonEmoji(team[0], channel), override.toString());
+  localSmeargle.available = false;
+  assert.equal(context.getWorldBossPokemonButtonEmoji(team[1], channel), '❔');
+  const externalAllowed = { ...channel, permissionsFor: () => ({ has: () => true }) };
+  assert.equal(context.getWorldBossPokemonButtonEmoji(team[1], externalAllowed), externalSmeargle.toString());
+  discordClient.destroy();
+});
+
 test('Dex and World Boss resolve uploaded sprites by variant and prefer usable local emojis', () => {
   const { Collection, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require('discord.js');
   const emoji = (name, id, guildId, available = true) => ({
-    name, id, guildId, available, toString: () => `<:${name}:${id}>`,
+    name, id, guild: { id: guildId }, available, toString: () => `<:${name}:${id}>`,
   });
   const cache = new Collection([
     ['10', emoji('001', '10', 'other')],
@@ -870,7 +905,7 @@ test('remaining reported Dex sprite migration replaces only the four normal over
 
 test('Mew never substitutes another emoji named 151 when its configured ID is unavailable', () => {
   const { Collection, PermissionsBitField } = require('discord.js');
-  const wrong = { name: '151', guildId: 'home', available: true, toString: () => '<:151:1567608125257941102>' };
+  const wrong = { name: '151', guild: { id: 'home' }, available: true, toString: () => '<:151:1567608125257941102>' };
   const warnings = [];
   const ctx = vm.createContext({
     client: { user: {}, isReady: () => true, emojis: { cache: new Collection([['1567608125257941102', wrong]]) } },

@@ -4366,7 +4366,7 @@ function refreshPokemonSpriteEmojis(rows) {
 
 function canUseCachedEmoji(emoji, channel = null) {
   return emoji && emoji.available !== false
-    && (!channel?.guildId || emoji.guildId === channel.guildId
+    && (!channel?.guildId || emoji.guild?.id === channel.guildId
       || channel.permissionsFor?.(client.user)?.has(PermissionsBitField.Flags.UseExternalEmojis));
 }
 
@@ -4377,7 +4377,7 @@ function resolveFactionServerEmoji(emoji, channel = null) {
   if (canUseCachedEmoji(exactEmoji, channel)) return exactEmoji.toString();
   if (channel?.guildId) {
     const localEmoji = client.emojis?.cache?.find?.((candidate) =>
-      candidate.name === match[2] && candidate.guildId === channel.guildId && canUseCachedEmoji(candidate, channel)
+      candidate.name === match[2] && candidate.guild?.id === channel.guildId && canUseCachedEmoji(candidate, channel)
     );
     if (localEmoji) return localEmoji.toString();
   }
@@ -4476,7 +4476,7 @@ function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false 
     const names = [String(number), String(number).padStart(3, '0')];
     const available = (emoji) => names.includes(emoji.name) && canUseCachedEmoji(emoji, channel);
     const local = channel?.guildId && client.emojis?.cache?.find?.((emoji) =>
-      emoji.guildId === channel.guildId && available(emoji)
+      emoji.guild?.id === channel.guildId && available(emoji)
     );
     const cached = local || client.emojis?.cache?.find?.(available);
     return cached ? resolveFactionServerEmoji(cached.toString(), channel) : '';

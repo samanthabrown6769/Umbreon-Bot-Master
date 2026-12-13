@@ -97,7 +97,7 @@ test('Mega sprites use the matching normal and shiny emojis from the requested s
     7040, 7041, 7055, 7056, 7070, 7071, 7076, 7077, 7079, 7080, 7091, 7092,
     7109, 7110, 7115, 7116, 7121, 7122, 7124, 7125, 7142, 7143]);
   const emojis = [...observed].map((number) => ({
-    name: String(number), id: String(1581425169000000000n + BigInt(number)), guildId: serverId,
+    name: String(number), id: String(1581425169000000000n + BigInt(number)), guild: { id: serverId },
     toString: () => `<:${number}:${1581425169000000000n + BigInt(number)}>`,
   }));
   const cachedEmojis = new Map(emojis.map((emoji) => [emoji.id, emoji]));
@@ -146,7 +146,7 @@ test('Mega sprites use the matching normal and shiny emojis from the requested s
   assert.deepEqual(buttonNames(context.createWorldBossSwitchRows(1, team, 1, new Set(), allowed)), ['7041', '❔']);
   assert.equal(context.getWorldBossPokemonButtonEmoji(team[0], noExternal), '❔');
 
-  const custom = { id: '1580000000000000001', name: 'custommega', guildId: 'other',
+  const custom = { id: '1580000000000000001', name: 'custommega', guild: { id: 'other' },
     toString: () => '<:custommega:1580000000000000001>' };
   cachedEmojis.set(custom.id, custom);
   context.refreshPokemonSpriteEmojis([

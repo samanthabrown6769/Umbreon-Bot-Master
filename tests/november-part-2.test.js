@@ -307,7 +307,7 @@ test('event checklist displays the requested Patreon and fishing labels with pro
     ['1092', '1573347794121523250'],
   ];
   const cache = new Collection(emojis.map(([name, id]) => [id, {
-    name, guildId: 'home', available: true, toString: () => `<:${name}:${id}>`,
+    name, guild: { id: 'home' }, available: true, toString: () => `<:${name}:${id}>`,
   }]));
   const ctx = vm.createContext({
     db, halloweenEvent: event, EmbedBuilder, EVENT_EMBED_COLOR: 0x123456,
@@ -336,8 +336,8 @@ test('event checklist uses the dex form sprite and admin override instead of sta
   const db = catalogDatabase();
   try {
     const cache = new Collection([
-      ['111', { name: 'custom', guildId: 'home', available: true, toString: () => '<:custom:111>' }],
-      ['222', { name: '1778', guildId: 'home', available: true, toString: () => '<:1778:222>' }],
+      ['111', { name: 'custom', guild: { id: 'home' }, available: true, toString: () => '<:custom:111>' }],
+      ['222', { name: '1778', guild: { id: 'home' }, available: true, toString: () => '<:1778:222>' }],
     ]);
     const numbers = getPokemonDexNumbers(catalog);
     const ctx = vm.createContext({
