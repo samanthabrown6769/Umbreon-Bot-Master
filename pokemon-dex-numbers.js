@@ -21,6 +21,7 @@ const NO_SHINY_SLUGS = new Set([
 ]);
 const FIXED_FORM_DEX_SLUGS = new Set([
   'deerling-summer', 'sawsbuck-summer', 'deerling-winter', 'sawsbuck-winter',
+  'topaz-teddiursa', 'topaz-ursaring',
   'turquoise-rookidee', 'turquoise-corvisquire', 'turquoise-corviknight',
   'pink-rhyhorn', 'silver-lapras', 'shadow-lugia', 'shadow-groudon', 'shadow-kyogre',
 ]);
@@ -302,6 +303,8 @@ const DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
   ['shadow-groudon', 10383],
   ['shadow-kyogre', 10382],
   ['pink-rhyhorn', 8301],
+  ['topaz-teddiursa', 10216],
+  ['topaz-ursaring', 10217],
   ['turquoise-rookidee', 10821],
   ['turquoise-corvisquire', 10822],
   ['turquoise-corviknight', 10823],

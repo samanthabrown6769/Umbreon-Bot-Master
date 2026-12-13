@@ -8,6 +8,23 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 
+test('Topaz Ursaring and Turquoise forms resolve to their requested Dex numbers', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const rarities = require('../data/pokemon-rarities.json');
+  const { getPokemonDexNumbers } = require('../pokemon-dex-numbers');
+  const numbers = getPokemonDexNumbers(catalog);
+
+  for (const [slug, dexNumber] of [
+    ['topaz-ursaring', 10217],
+    ['turquoise-corvisquire', 10822],
+    ['turquoise-corviknight', 10823],
+  ]) {
+    const pokemon = catalog.find((entry) => entry.slug === slug);
+    assert.equal(numbers.get(pokemon.id).dexNumber, dexNumber);
+    assert.equal(rarities.find((entry) => entry.id === pokemon.id).dex_number, dexNumber);
+  }
+});
+
 test('Pink and Purple Shards are research shop items with the existing shard price', () => {
   const researchData = require('../research-data');
   const pink = researchData.RESEARCH_SHOP_ITEMS_BY_NAME.get('pinkshard');
