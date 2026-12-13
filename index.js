@@ -23231,7 +23231,8 @@ async function handleMessageCreate(message) {
         isPaldeaDexVariantReleased(form, shiny, dexReleases) && (Boolean(form.is_default)
         || dexReleases.battleFormIds.has(form.id)
         || (shiny ? dexReleases.shinyEventFormIds : dexReleases.normalEventFormIds).has(form.id)
-        || (!shiny && dexReleases.formIds.has(form.id) && /^(silver|shadow)$/i.test(form.rarity)));
+        || (!shiny && dexReleases.formIds.has(form.id)
+          && /^(silver|shadow|gem)$/i.test(form.rarity)));
       const dexNumbersByFormId = getPokemonDexNumbers(catalogForms);
       const numericDex = /^\d+$/.test(query) ? Number(query) : null;
       const numericMatch = numericDex === null

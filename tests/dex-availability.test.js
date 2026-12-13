@@ -20,9 +20,14 @@ test('Gem forms are released into the permanent Pokédex', () => {
   const slugs = ['topaz-ursaring', 'turquoise-corvisquire', 'turquoise-corviknight'];
   const gemForms = slugs.map((slug) => catalog.find((form) => form.slug === slug));
   const releases = getDexReleaseAllowlist({ forms: gemForms, events: [], chambers: [] });
+  const numbers = getPokemonDexNumbers(catalog);
 
   assert.ok(gemForms.every((form) => releases.formIds.has(form.id)));
   assert.ok(gemForms.every((form) => isPaldeaDexVariantReleased(form, false, releases)));
+  assert.deepEqual(
+    gemForms.map((form) => numbers.get(form.id).dexNumber),
+    [10217, 10822, 10823]
+  );
 });
 
 test('only releases Golden entries from promos, checklists, faction shops, or distribution', () => {
