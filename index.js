@@ -17981,70 +17981,142 @@ async function handleMessageCreate(message) {
       const setting = args[1]?.toLowerCase();
       if (args.length === 1 && action === 'boost') {
         const boostedChannels = getBoostedChannels(userId);
-        const channelLines = boostedChannels.map(({ guild_id: guildId, channel_id: channelId }) => {
-          if (guildId === DIRECT_MESSAGE_CHANNEL_GUILD_ID) {
-            return `• [Your DM channel](https://discord.com/channels/@me/${channelId}) — **Direct Messages**`;
-          }
-          const guild = client.guilds.cache.get(guildId);
-          const channel = guild?.channels.cache.get(channelId);
-          const member = guild?.members.cache.get(userId);
-          const canViewChannel = member && channel?.permissionsFor(member)
-            ?.has(PermissionsBitField.Flags.ViewChannel);
-          const channelName = canViewChannel && channel?.name ? `#${channel.name}` : '#Unknown';
-          const guildName = guild?.name || `Server ${guildId}`;
-          return `• [${channelName}](${`https://discord.com/channels/${guildId}/${channelId}`}) — **${guildName}**`;
-        });
         const boostsPerPage = 10;
-        const totalBoostPages = Math.max(1, Math.ceil(channelLines.length / boostsPerPage));
+        const totalBoostPages = Math.max(1, Math.ceil(boostedChannels.length / boostsPerPage));
         const currentChannelBoost = getMessageChannelCatchRateBoost(userId, message);
-        let boostPage = 0;
-        const buildBoostPayload = (disabled = false) => {
-          const pageLines = channelLines.slice(boostPage * boostsPerPage, (boostPage + 1) * boostsPerPage);
-          const embed = new EmbedBuilder()
-            .setColor(0x5865f2)
-            .setTitle(`${message.author.username}'s Boosted Channels`)
-            .setDescription(pageLines.length ? pageLines.join('\n') : 'You have not manually boosted any channels.')
-            .addFields({
-              name: 'Manual boosts',
-              value: '+5% catch, shiny, and Legendary rates for everyone in each listed channel.',
-            })
-            .setFooter({
-              text: `Page ${boostPage + 1}/${totalBoostPages} • ${boostedChannels.length} / ${UNLIMITED_CHANNEL_BOOSTER_IDS.has(userId) ? '∞' : '10'} channels boosted`,
-            });
-          embed.addFields({
+        const embed = new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setTitle(`${message.author.username}'s Boosted Channels`)
+          .setDescription(boostedChannels.length
+            ? 'Use the button to view channels you can access.'
+            : 'You have not manually boosted any channels.')
+          .addFields({
+            name: 'Manual boosts',
+            value: '+5% catch, shiny, and Legendary rates for everyone in each listed channel.',
+          }, {
             name: message.guildId ? 'Current channel' : 'Your DM channel',
             value: currentChannelBoost > 0
               ? `+${currentChannelBoost} percentage points catch rate and +${currentChannelBoost}% relative shiny and Legendary rates` +
                 (message.guildId ? ' for everyone, including any server-wide boost.' : ' in this DM.')
               : message.guildId ? 'No channel or server-wide rate boost is active here.' : 'No rate boost is active in this DM.',
+          })
+          .setFooter({
+            text: `${boostedChannels.length} / ${UNLIMITED_CHANNEL_BOOSTER_IDS.has(userId) ? '∞' : '10'} channels boosted`,
           });
-          const payload = { embeds: [embed], components: [] };
-          if (totalBoostPages > 1) {
-            payload.components = [new ActionRowBuilder().addComponents(
-              new ButtonBuilder().setCustomId('chboost:prev').setLabel('Previous')
-                .setStyle(ButtonStyle.Secondary).setDisabled(disabled || boostPage === 0),
-              new ButtonBuilder().setCustomId('chboost:next').setLabel('Next')
-                .setStyle(ButtonStyle.Secondary).setDisabled(disabled || boostPage >= totalBoostPages - 1)
-            )];
-          }
-          return payload;
-        };
-        const boostMessage = await message.reply(buildBoostPayload());
-        if (totalBoostPages > 1) {
+        const viewButton = (disabled = false) => new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('chboost:view').setLabel('View boosted channels')
+            .setStyle(ButtonStyle.Secondary).setDisabled(disabled)
+        );
+        const boostMessage = await message.reply({
+          embeds: [embed],
+          components: boostedChannels.length ? [viewButton()] : [],
+        });
+        if (boostedChannels.length) {
           const boostCollector = boostMessage.createMessageComponentCollector({
             componentType: ComponentType.Button,
             time: 120000,
           });
           boostCollector.on('collect', async (interaction) => {
-            if (interaction.user.id !== userId) {
-              return interaction.reply({ content: 'These buttons are not for you.', ephemeral: true });
+            await interaction.deferReply({ ephemeral: true });
+            try {
+              const viewerId = interaction.user.id;
+              const getChannelLine = async ({ guild_id: guildId, channel_id: channelId }, members) => {
+                if (guildId === DIRECT_MESSAGE_CHANNEL_GUILD_ID) {
+                  return viewerId === userId
+                    ? `• [Your DM channel](https://discord.com/channels/@me/${channelId})`
+                    : '• #Unknown';
+                }
+                const guild = client.guilds.cache.get(guildId);
+                if (!guild) return '• #Unknown';
+                try {
+                  if (!members.has(guildId)) {
+                    members.set(guildId, guild.members.fetch({ user: viewerId, force: true }));
+                  }
+                  const [member, channel] = await Promise.all([
+                    members.get(guildId),
+                    guild.channels.fetch(channelId, { force: true }),
+                  ]);
+                  if (channel?.isThread() && channel.parentId) {
+                    await guild.channels.fetch(channel.parentId, { force: true });
+                  }
+                  const permissions = channel?.permissionsFor(member);
+                  if (!channel?.name || !permissions?.has(PermissionsBitField.Flags.ViewChannel)) {
+                    return '• #Unknown';
+                  }
+                  if (channel.type === ChannelType.PrivateThread && !permissions.has(PermissionsBitField.Flags.ManageThreads)) {
+                    let after;
+                    let threadMembers;
+                    do {
+                      threadMembers = await channel.members.fetch({ withMember: true, limit: 100, after });
+                      if (threadMembers.has(viewerId)) break;
+                      after = threadMembers.lastKey();
+                    } while (threadMembers.size === 100);
+                    if (!threadMembers.has(viewerId)) return '• #Unknown';
+                  }
+                  return `• [#${channel.name}](https://discord.com/channels/${guildId}/${channelId})`;
+                } catch (error) {
+                  if ([10003, 10007, 50001].includes(error.code)) return '• #Unknown';
+                  throw error;
+                }
+              };
+              let boostPage = 0;
+              const buildPageButtons = (disabled = false) => {
+                if (totalBoostPages > 1) {
+                  return [new ActionRowBuilder().addComponents(
+                    new ButtonBuilder().setCustomId('chboost:prev').setLabel('Previous')
+                      .setStyle(ButtonStyle.Secondary).setDisabled(disabled || boostPage === 0),
+                    new ButtonBuilder().setCustomId('chboost:next').setLabel('Next')
+                      .setStyle(ButtonStyle.Secondary).setDisabled(disabled || boostPage >= totalBoostPages - 1)
+                  )];
+                }
+                return [];
+              };
+              const buildBoostPayload = async () => {
+                const channels = boostedChannels.slice(boostPage * boostsPerPage, (boostPage + 1) * boostsPerPage);
+                const members = new Map();
+                const pageLines = await Promise.all(channels.map((channel) => getChannelLine(channel, members)));
+                const privateEmbed = new EmbedBuilder()
+                  .setColor(0x5865f2)
+                  .setTitle(`${message.author.username}'s Boosted Channels`)
+                  .setDescription(pageLines.join('\n'))
+                  .setFooter({ text: `Page ${boostPage + 1}/${totalBoostPages}` });
+                return { embeds: [privateEmbed], components: buildPageButtons() };
+              };
+              const privateMessage = await interaction.editReply(await buildBoostPayload());
+              if (totalBoostPages > 1) {
+                const pageCollector = privateMessage.createMessageComponentCollector({
+                  componentType: ComponentType.Button,
+                  time: 120000,
+                });
+                pageCollector.on('collect', async (pageInteraction) => {
+                  if (pageInteraction.user.id !== viewerId) {
+                    return pageInteraction.reply({ content: 'These buttons are not for you.', ephemeral: true });
+                  }
+                  boostPage += pageInteraction.customId === 'chboost:next' ? 1 : -1;
+                  boostPage = Math.min(Math.max(boostPage, 0), totalBoostPages - 1);
+                  await pageInteraction.deferUpdate();
+                  try {
+                    await pageInteraction.editReply(await buildBoostPayload());
+                  } catch (error) {
+                    console.error('Failed to load boosted channel page:', error);
+                    await pageInteraction.editReply({ content: 'Could not load boosted channels. Please try again.', embeds: [], components: [] });
+                  }
+                });
+                pageCollector.on('end', () => {
+                  privateMessage.edit({ components: buildPageButtons(true) }).catch((error) => {
+                    console.error('Failed to disable boosted channel page buttons:', error);
+                  });
+                });
+              }
+            } catch (error) {
+              console.error('Failed to load boosted channels for viewer:', error);
+              await interaction.editReply({ content: 'Could not load boosted channels. Please try again.' });
             }
-            boostPage += interaction.customId === 'chboost:next' ? 1 : -1;
-            boostPage = Math.min(Math.max(boostPage, 0), totalBoostPages - 1);
-            return interaction.update(buildBoostPayload());
           });
           boostCollector.on('end', () => {
-            boostMessage.edit(buildBoostPayload(true)).catch(() => {});
+            boostMessage.edit({ components: [viewButton(true)] }).catch((error) => {
+              console.error('Failed to disable boosted channel view button:', error);
+            });
           });
         }
         return;

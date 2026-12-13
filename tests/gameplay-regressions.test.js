@@ -4805,23 +4805,27 @@ test('channel boost command shows the current automatic boost separately from ma
   assert.match(dmField.value, /\+5 percentage points.*\+5% relative.*in this DM/);
 });
 
-test('channel boost listing shows Unknown when the viewer cannot access a boosted channel', async () => {
+test('channel boost listing checks each viewer and hides server names', async () => {
   const source = extract(indexSource, "    if (command === 'channel') {", "\n    if (command === 'rarespawn')");
-  let canViewChannel = false;
+  const handlers = {};
   const channel = {
     name: 'private-channel',
-    permissionsFor: () => ({ has: () => canViewChannel }),
+    isThread: () => false,
+    permissionsFor: (member) => ({ has: () => member.id === 'allowed' }),
   };
   const guild = {
     name: 'Boosted Server',
-    channels: { cache: new Map([['private-channel', channel]]) },
-    members: { cache: new Map([['user', {}]]) },
+    channels: { fetch: async () => channel },
+    members: { fetch: async ({ user }) => ({ id: user }) },
   };
   const ctx = vm.createContext({
-    EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, PermissionsBitField,
+    EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ComponentType, PermissionsBitField,
     client: { guilds: { cache: new Map([['boosted-guild', guild]]) } },
     DIRECT_MESSAGE_CHANNEL_GUILD_ID: '@me',
-    getBoostedChannels: () => [{ guild_id: 'boosted-guild', channel_id: 'private-channel' }],
+    getBoostedChannels: () => [
+      { guild_id: 'boosted-guild', channel_id: 'private-channel' },
+      { guild_id: '@me', channel_id: 'dm-channel' },
+    ],
     getMessageChannelCatchRateBoost: () => 0,
     UNLIMITED_CHANNEL_BOOSTER_IDS: new Set(),
   });
@@ -4831,15 +4835,120 @@ test('channel boost listing shows Unknown when the viewer cannot access a booste
   let payload;
   const message = {
     guildId: 'current-guild', channelId: 'current-channel',
-    author: { username: 'Trainer' }, reply: async (value) => { payload = value; return {}; },
+    author: { username: 'Trainer' },
+    reply: async (value) => {
+      payload = value;
+      return { createMessageComponentCollector: () => ({ on: (event, handler) => { handlers[event] = handler; } }) };
+    },
   };
 
   await ctx.run(message, ['boost']);
-  assert.match(payload.embeds[0].toJSON().description, /\[#Unknown\]/);
+  assert.doesNotMatch(payload.embeds[0].toJSON().description, /private-channel|Boosted Server/);
+  const view = async (viewerId) => {
+    let response;
+    await handlers.collect({
+      user: { id: viewerId },
+      deferReply: async (options) => assert.equal(options.ephemeral, true),
+      editReply: async (value) => { response = value; return {}; },
+    });
+    return response.embeds[0].toJSON().description;
+  };
+  assert.equal(await view('allowed'), '• [#private-channel](https://discord.com/channels/boosted-guild/private-channel)\n• #Unknown');
+  assert.equal(await view('denied'), '• #Unknown\n• #Unknown');
+  assert.equal(await view('user'), '• #Unknown\n• [Your DM channel](https://discord.com/channels/@me/dm-channel)');
+});
 
-  canViewChannel = true;
-  await ctx.run(message, ['boost']);
-  assert.match(payload.embeds[0].toJSON().description, /\[#private-channel\]/);
+test('channel boost listing checks private thread membership and reports lookup errors', async () => {
+  const source = extract(indexSource, "    if (command === 'channel') {", "\n    if (command === 'rarespawn')");
+  const handlers = {};
+  let members = new Collection();
+  let failure = null;
+  const channel = {
+    name: 'private-thread', type: ChannelType.PrivateThread,
+    isThread: () => true,
+    permissionsFor: () => ({ has: (permission) => permission === PermissionsBitField.Flags.ViewChannel }),
+    members: { fetch: async () => { if (failure) throw failure; return members; } },
+  };
+  const errors = [];
+  const ctx = vm.createContext({
+    EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ComponentType, PermissionsBitField,
+    console: { error: (...args) => errors.push(args) },
+    client: { guilds: { cache: new Map([['guild', {
+      channels: { fetch: async () => channel },
+      members: { fetch: async () => ({}) },
+    }]]) } },
+    DIRECT_MESSAGE_CHANNEL_GUILD_ID: '@me',
+    getBoostedChannels: () => [{ guild_id: 'guild', channel_id: 'thread' }],
+    getMessageChannelCatchRateBoost: () => 0,
+    UNLIMITED_CHANNEL_BOOSTER_IDS: new Set(),
+  });
+  vm.runInContext(`async function run(message, args) {
+    const command = 'channel'; const userId = 'user'; ${source}
+  }`, ctx);
+  await ctx.run({
+    guildId: 'guild', author: { username: 'Trainer' },
+    reply: async () => ({ createMessageComponentCollector: () => ({ on: (event, handler) => { handlers[event] = handler; } }) }),
+  }, ['boost']);
+  const view = async () => {
+    let response;
+    await handlers.collect({
+      user: { id: 'viewer' }, deferReply: async () => {},
+      editReply: async (value) => { response = value; return {}; },
+    });
+    return response;
+  };
+  assert.equal((await view()).embeds[0].toJSON().description, '• #Unknown');
+  members = new Collection([['viewer', {}]]);
+  assert.match((await view()).embeds[0].toJSON().description, /\[#private-thread\]/);
+  failure = new Error('network error');
+  assert.match((await view()).content, /Could not load boosted channels/);
+  assert.equal(errors.length, 1);
+});
+
+test('channel boost pages recheck viewer access and only load the requested page', async () => {
+  const source = extract(indexSource, "    if (command === 'channel') {", "\n    if (command === 'rarespawn')");
+  const publicHandlers = {};
+  const pageHandlers = {};
+  const fetched = [];
+  let allowed = true;
+  const ctx = vm.createContext({
+    EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ComponentType, PermissionsBitField,
+    client: { guilds: { cache: new Map([['guild', {
+      channels: { fetch: async (id) => {
+        fetched.push(id);
+        return { name: id, isThread: () => false, permissionsFor: () => ({ has: () => allowed }) };
+      } },
+      members: { fetch: async () => ({}) },
+    }]]) } },
+    DIRECT_MESSAGE_CHANNEL_GUILD_ID: '@me',
+    getBoostedChannels: () => Array.from({ length: 11 }, (_, i) => ({ guild_id: 'guild', channel_id: `channel-${i}` })),
+    getMessageChannelCatchRateBoost: () => 0,
+    UNLIMITED_CHANNEL_BOOSTER_IDS: new Set(),
+  });
+  vm.runInContext(`async function run(message, args) {
+    const command = 'channel'; const userId = 'user'; ${source}
+  }`, ctx);
+  await ctx.run({
+    guildId: 'guild', author: { username: 'Trainer' },
+    reply: async () => ({ createMessageComponentCollector: () => ({ on: (event, handler) => { publicHandlers[event] = handler; } }) }),
+  }, ['boost']);
+  let payload;
+  await publicHandlers.collect({
+    user: { id: 'viewer' }, deferReply: async () => {},
+    editReply: async (value) => {
+      payload = value;
+      return { createMessageComponentCollector: () => ({ on: (event, handler) => { pageHandlers[event] = handler; } }) };
+    },
+  });
+  assert.equal(fetched.length, 10);
+  assert.match(payload.embeds[0].toJSON().description, /#channel-0/);
+  allowed = false;
+  await pageHandlers.collect({
+    user: { id: 'viewer' }, customId: 'chboost:next', deferUpdate: async () => {},
+    editReply: async (value) => { payload = value; },
+  });
+  assert.equal(fetched.length, 11);
+  assert.equal(payload.embeds[0].toJSON().description, '• #Unknown');
 });
 
 test('DMs get the automatic Legendary+ rate boost and a private incense scope', () => {
