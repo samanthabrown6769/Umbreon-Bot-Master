@@ -8,6 +8,35 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 
+test('Pink and Purple Shards are research shop items with the existing shard price', () => {
+  const researchData = require('../research-data');
+  const pink = researchData.RESEARCH_SHOP_ITEMS_BY_NAME.get('pinkshard');
+  const purple = researchData.RESEARCH_SHOP_ITEMS_BY_NAME.get('purpleshard');
+
+  assert.deepEqual(pink.unlocks, ['Mew']);
+  assert.equal(pink.price, 50);
+  assert.equal(pink.emoji, '<:pinkshard:1581764265172541611>');
+  assert.equal(pink.unlocksShiny, true);
+  assert.deepEqual(purple.unlocks, ['Mewtwo']);
+  assert.equal(purple.price, 50);
+  assert.equal(purple.emoji, '<:purpleshard:1581764278791311500>');
+  assert.equal(purple.unlocksShiny, true);
+  assert.ok(researchData.RESEARCH_HOLDABLE_ITEM_NAMES.includes('Pink Shard'));
+  assert.ok(researchData.RESEARCH_HOLDABLE_ITEM_NAMES.includes('Purple Shard'));
+});
+
+test('Dex 6143 database records are Super Rare', () => {
+  const baseEntries = require('../pokemon-database/base-dex.json');
+  const formeEntries = require('../pokemon-database/formes.json');
+  const entries = [
+    baseEntries.find((entry) => entry.slug === 'maushold-family-of-four'),
+    formeEntries.find((entry) => entry.slug === 'unown-c'),
+  ];
+
+  assert.ok(entries.every((entry) => entry?.dex_number === 6143));
+  assert.ok(entries.every((entry) => entry.rarity === 'Super Rare'));
+});
+
 test('requested late species Dex numbers resolve uniquely without renumbering other variants', () => {
   const catalog = require('../data/pokemon-catalog.json');
   const rarities = require('../data/pokemon-rarities.json');

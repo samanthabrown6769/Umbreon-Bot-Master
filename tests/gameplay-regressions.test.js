@@ -6168,6 +6168,16 @@ test('Grimer, Muk, and Walking Wake use their supplied sprite emojis', () => {
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Gimmighoul', isGolden: true }), '<:9999:1579561068114747465>');
 });
 
+test('Durant and Deino use their dex sprite emoji IDs', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('),
+    ctx
+  );
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Durant' }), '<:632:1581368304587505695>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Deino' }), '<:633:1581367255323779082>');
+});
+
 test('new shiny and golden sprite emojis are used for their Pokémon variants', () => {
   const spriteMap = extract(indexSource, 'const POKEMON_SPRITE_EMOJIS = Object.freeze(', '\nconst EXACT_ONLY_SPRITE_KEYS');
   const exactOnly = extract(indexSource, 'const EXACT_ONLY_SPRITE_KEYS =', '\nfunction getPokemonSpriteEmoji(');

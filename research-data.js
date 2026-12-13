@@ -56,6 +56,24 @@ const RESEARCH_SHOP_ITEMS = [
     unlocks: ['Zapdos', 'Jirachi'],
     unlocksShiny: true,
   },
+  {
+    id: 42,
+    name: 'Pink Shard',
+    emoji: '<:pinkshard:1581764265172541611>',
+    price: 50,
+    description: 'Unlocks Mew outside of events and is consumed automatically upon a single encounter.',
+    unlocks: ['Mew'],
+    unlocksShiny: true,
+  },
+  {
+    id: 43,
+    name: 'Purple Shard',
+    emoji: '<:purpleshard:1581764278791311500>',
+    price: 50,
+    description: 'Unlocks Mewtwo outside of events and is consumed automatically upon a single encounter.',
+    unlocks: ['Mewtwo'],
+    unlocksShiny: true,
+  },
 ];
 
 const RESEARCH_SHOP_ITEMS_BY_ID = new Map(
@@ -120,6 +138,8 @@ const RESEARCH_HOLDABLE_ITEM_NAMES = Object.freeze([
   'Blue Shard',
   'Green Shard',
   'Yellow Shard',
+  'Pink Shard',
+  'Purple Shard',
   ...RESEARCH_HELD_ITEMS.map((item) => item.name),
 ]);
 const RESEARCH_ITEM_NAMES = Object.freeze([
