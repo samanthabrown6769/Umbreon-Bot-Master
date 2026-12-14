@@ -462,6 +462,66 @@ test('World Boss buttons recognize local Discord.js guild emojis without externa
   discordClient.destroy();
 });
 
+test('World Boss buttons use existing application emojis when server sprites are unavailable', () => {
+  const { Collection, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require('discord.js');
+  const emoji = (name, id) => ({ id, name, available: true, toString: () => `<:${name}:${id}>` });
+  const appEmojis = new Collection([
+    ['1580000000000000010', emoji('001', '1580000000000000010')],
+    ['1580000000000000011', emoji('1001', '1580000000000000011')],
+    ['1580000000000000012', emoji('9001', '1580000000000000012')],
+  ]);
+  const context = vm.createContext({
+    client: { user: {}, emojis: { cache: new Collection() }, application: { emojis: { cache: appEmojis } } },
+    PermissionsBitField, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+    getPokemonSpriteDexNumber: (_pokemon, shiny, golden) => golden ? 9001 : shiny ? 1001 : 1,
+    isWorldBossTeamFainted: () => false,
+  });
+  vm.runInContext(extract(indexSource, 'const POKEMON_SPRITE_EMOJIS =', '\nfunction formatFactionFavorites('), context);
+  vm.runInContext(extract(indexSource, 'function getWorldBossPokemonButtonEmoji(', '\nfunction createWorldBossPlayerMoveRows('), context);
+  const channel = { guildId: 'home', permissionsFor: () => ({ has: () => false }) };
+  const team = [
+    { id: 1, pokemon_id: 1, team_slot: 1, name: 'Bulbasaur' },
+    { id: 2, pokemon_id: 1, team_slot: 2, name: 'Bulbasaur', is_shiny: 1 },
+    { id: 3, pokemon_id: 1, team_slot: 3, name: 'Bulbasaur', is_golden: 1 },
+  ];
+  const ids = (rows) => rows[0].toJSON().components.map((button) => button.emoji.id);
+  assert.deepEqual(ids(context.createWorldBossSelectRows(1, team, channel)), ['1580000000000000010', '1580000000000000011', '1580000000000000012']);
+  assert.deepEqual(ids(context.createWorldBossPlayerSelectRows(1, team, new Set(), new Map(), channel)), ['1580000000000000010', '1580000000000000011', '1580000000000000012']);
+  assert.deepEqual(ids(context.createWorldBossSwitchRows(1, team, 1, new Set(), channel)), ['1580000000000000011', '1580000000000000012']);
+  appEmojis.get('1580000000000000011').available = false;
+  assert.equal(context.getWorldBossPokemonButtonEmoji(team[1], channel), '❔');
+});
+
+test('World Boss application emoji refresh shares requests and removes deleted emojis', async () => {
+  const { Collection } = require('discord.js');
+  const cache = new Collection([['old', { id: 'old' }], ['current', { id: 'current' }]]);
+  let fetches = 0;
+  let finish;
+  let now = 1_000_000;
+  const context = vm.createContext({
+    client: { application: { emojis: { cache, fetch: () => {
+      fetches++;
+      return new Promise((resolve) => { finish = resolve; });
+    } } } },
+    Date: { now: () => now }, console,
+  });
+  vm.runInContext(extract(indexSource, 'let worldBossApplicationEmojiFetch =',
+    '\nasync function startWorldBossBattle('), context);
+  const first = context.refreshWorldBossApplicationEmojis();
+  const second = context.refreshWorldBossApplicationEmojis();
+  assert.equal(fetches, 1);
+  finish(new Collection([['current', cache.get('current')]]));
+  await Promise.all([first, second]);
+  assert.equal(cache.has('old'), false);
+  await context.refreshWorldBossApplicationEmojis();
+  assert.equal(fetches, 1);
+  now += 5 * 60 * 1000;
+  const next = context.refreshWorldBossApplicationEmojis();
+  assert.equal(fetches, 2);
+  finish(new Collection([['current', cache.get('current')]]));
+  await next;
+});
+
 test('Dex and World Boss resolve uploaded sprites by variant and prefer usable local emojis', () => {
   const { Collection, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionsBitField } = require('discord.js');
   const emoji = (name, id, guildId, available = true) => ({

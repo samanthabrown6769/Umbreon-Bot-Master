@@ -7315,7 +7315,21 @@ function refreshWorldBossMoves(playerState, playerTeam) {
 }
 
 function getWorldBossPokemonButtonEmoji(pokemon, channel = null) {
-  return getPokemonSpriteEmoji(pokemon, channel, { requireUsable: true }) || '❔';
+  const sprite = getPokemonSpriteEmoji(pokemon, channel, { requireUsable: true });
+  if (sprite) return sprite;
+  const emojis = client.application?.emojis?.cache;
+  if (!emojis) return '❔';
+  const configured = getPokemonSpriteEmoji(pokemon);
+  const configuredId = configured?.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/)?.[1];
+  const exact = configuredId && emojis.get(configuredId);
+  if (exact && exact.available !== false) return exact.toString();
+  const isShiny = Boolean(pokemon.isShiny ?? pokemon.is_shiny);
+  const isGolden = Boolean(pokemon.isGolden ?? pokemon.is_golden);
+  const number = pokemon.dex_number ?? getPokemonSpriteDexNumber(pokemon, isShiny, isGolden);
+  if (!Number.isSafeInteger(number) || number <= 0) return '❔';
+  const names = [String(number), String(number).padStart(3, '0')];
+  const uploaded = emojis.find((emoji) => emoji.available !== false && names.includes(emoji.name));
+  return uploaded?.toString() || '❔';
 }
 
 function createWorldBossSelectRows(bossId, team, channel = null) {
@@ -7938,7 +7952,28 @@ async function closeFinishedWorldBossPanel(interaction, bossMessage, bossId) {
   return true;
 }
 
+let worldBossApplicationEmojiFetch = null;
+let worldBossApplicationEmojiFetchedAt = 0;
+
+async function refreshWorldBossApplicationEmojis() {
+  if (Date.now() - worldBossApplicationEmojiFetchedAt < 5 * 60 * 1000) return;
+  if (!worldBossApplicationEmojiFetch) {
+    worldBossApplicationEmojiFetch = client.application.emojis.fetch()
+      .then((emojis) => {
+        client.application.emojis.cache.sweep((emoji) => !emojis.has(emoji.id));
+        worldBossApplicationEmojiFetchedAt = Date.now();
+      })
+      .finally(() => { worldBossApplicationEmojiFetch = null; });
+  }
+  try {
+    await worldBossApplicationEmojiFetch;
+  } catch (error) {
+    console.error('Failed to fetch application emojis for World Boss buttons:', error);
+  }
+}
+
 async function startWorldBossBattle(message, boss, userId, team) {
+  await refreshWorldBossApplicationEmojis();
   const bossMessage = await message.reply({
     embeds: [createWorldBossEmbed(boss, message.client.user)],
     components: createWorldBossSelectRows(boss.id, team, message.channel),
@@ -14713,6 +14748,7 @@ function getNextHuntReset(timestamp = Date.now()) {
 }
 const LOTTERY_PING_ROLE_ID = '1560284020653433013';
 const LOTTERY_CHANNEL_ID = '1560104474268278934';
+const GIVEAWAY_NOTIFICATION_USER_ID = '1514082847609061541';
 const DAILY_GIVEAWAY = {
   winners: 50,
   durationMs: 12 * 60 * 60 * 1000,
@@ -14764,6 +14800,11 @@ function rollGiveawayItems() {
   return result;
 }
 
+async function sendGiveawayNotification(content) {
+  const recipient = await client.users.fetch(GIVEAWAY_NOTIFICATION_USER_ID);
+  await recipient.send({ content, allowedMentions: { parse: [] } });
+}
+
 async function postGiveaway(guildId, channel, prizeTitle, prizeData, winnerCount, durationMs, startedBy = null) {
   const endsAt = Date.now() + durationMs;
   const startEmbed = new EmbedBuilder()
@@ -14801,6 +14842,18 @@ async function postGiveaway(guildId, channel, prizeTitle, prizeData, winnerCount
     console.log(`[giveaway] ${startedBy.username} (${startedBy.id}) started "${prizeTitle}" in guild ${guildId}`);
   }
   scheduleGiveaway(Number(lastInsertRowid), endsAt);
+  try {
+    await sendGiveawayNotification(
+      `Giveaway started in ${channel.guild.name} (${guildId}).\n` +
+      `Prize: ${prizeTitle}\n` +
+      `Giveaway: https://discord.com/channels/${guildId}/${channel.id}/${giveawayMessage.id}\n` +
+      `Started by: ${startedBy ? `${startedBy.username} (${startedBy.id})` : 'Automatic'}`
+    );
+    return true;
+  } catch (error) {
+    console.error(`Failed to send giveaway start notification for guild ${guildId}:`, error);
+    return false;
+  }
 }
 
 async function runDailyGiveaways() {
@@ -14873,6 +14926,10 @@ async function cancelCloneGiveaway(giveaway, reason = 'Clone Pokémon have been 
   const cancelled = db.prepare('UPDATE active_giveaways SET ended = 1 WHERE id = ? AND ended = 0')
     .run(giveaway.id).changes;
   if (!cancelled) return;
+  await announceGiveawayCancellation(giveaway, reason);
+}
+
+async function announceGiveawayCancellation(giveaway, reason) {
   try {
     const channel = await client.channels.fetch(giveaway.channel_id);
     const message = await channel.messages.fetch(giveaway.message_id);
@@ -14887,6 +14944,24 @@ async function cancelCloneGiveaway(giveaway, reason = 'Clone Pokémon have been 
   } catch (error) {
     console.error(`Failed to announce cancellation of giveaway ${giveaway.id}:`, error);
   }
+}
+
+function clearOtherServerGiveaways() {
+  const migrationKey = 'giveaway_cleanup_20261214';
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM bot_settings WHERE key = ?').get(migrationKey)) return [];
+    const cancelled = db.prepare('SELECT * FROM active_giveaways WHERE ended = 0 AND guild_id <> ?')
+      .all(WORLD_BOSS_GUILD_ID);
+    db.prepare('UPDATE active_giveaways SET ended = 1 WHERE ended = 0 AND guild_id <> ?')
+      .run(WORLD_BOSS_GUILD_ID);
+    db.prepare(`
+      INSERT OR IGNORE INTO lottery_channels (guild_id, channel_id)
+      SELECT guild_id, channel_id FROM giveaway_channels WHERE guild_id <> ?
+    `).run(WORLD_BOSS_GUILD_ID);
+    db.prepare('DELETE FROM giveaway_channels WHERE guild_id <> ?').run(WORLD_BOSS_GUILD_ID);
+    db.prepare('INSERT INTO bot_settings (key, value) VALUES (?, ?)').run(migrationKey, 'done');
+    return cancelled;
+  }).immediate();
 }
 
 async function concludeGiveaway(giveawayId) {
@@ -17248,7 +17323,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}evoitems\` — View your evolution stones/items and what they evolve\n` +
             `• \`${PREFIX}evolve <Pokémon> [item]\` / \`${PREFIX}use <item> <Pokémon>\` — Evolve with an item, level, or high friendship (catch Pokémon with a buddy to raise it)\n` +
             `• \`${PREFIX}hold <item> <Pokémon>\` / \`${PREFIX}unhold <Pokémon>\` — Hold an evolution item\n` +
-            `• \`${PREFIX}giveaway set [#channel]\` / \`${PREFIX}gstart items|coins|pokemon ...\` — Manage Server: run giveaways\n` +
+            `• \`${PREFIX}giveaway set [#channel]\` / \`${PREFIX}gstart items|coins|pokemon ...\` — Bot admins: run giveaways\n` +
             `• \`${PREFIX}autospawn set [#channel]\` / \`${PREFIX}autospawn disable\` — Configure button-guess wild spawns for this server\n` +
             `• \`${PREFIX}clan add co-owner @member\` — Add up to 3 co-owners (one primary owner)\n` +
             `• \`${PREFIX}clan transfer ownership @member\` — Transfer leadership to a current clan member\n` +
@@ -17323,7 +17398,7 @@ async function handleMessageCreate(message) {
           `• \`${PREFIX}lottery\` / \`${PREFIX}lot\` — View the lottery; \`${PREFIX}lottery buy <amount>\` buys tickets\n` +
           `• \`${PREFIX}lottery channel [#channel]\` — Manage Channels: set the lottery results channel\n` +
           `• \`${PREFIX}autospawn set [#channel]\` / \`${PREFIX}autospawn disable\` — Configure wild spawns for this server\n` +
-          `• \`${PREFIX}giveaway set [#channel]\` — Manage Server: set the giveaway channel\n` +
+          `• \`${PREFIX}giveaway set [#channel]\` — Bot admins: set the giveaway channel\n` +
           `• \`${PREFIX}help\` — Show this list; admins can use \`${PREFIX}admin help\``
         );
       helpPages.more = new EmbedBuilder()
@@ -17384,8 +17459,10 @@ async function handleMessageCreate(message) {
         || message.member?.permissions.has(PermissionsBitField.Flags.ManageGuild);
       if (!canManage) return message.reply('⛔ Only server managers can manage giveaways.');
       const type = args[0]?.toLowerCase();
-      const isConfig = type === 'set' || type === 'role';
-      if (!isConfig && !isBotAdmin(message)) {
+      if (type === 'set' && !isBotAdmin(message)) {
+        return message.reply('⛔ Only bot admins can set giveaway channels.');
+      }
+      if (type !== 'set' && type !== 'role' && !isBotAdmin(message)) {
         return message.reply('⛔ Only bot admins can start giveaways.');
       }
       const giveawayUsage =
@@ -17402,6 +17479,16 @@ async function handleMessageCreate(message) {
           return message.reply('Choose a text channel in this server.');
         }
         setGiveawayChannel(message.guildId, channel.id);
+        try {
+          await sendGiveawayNotification(
+            `Giveaway channel configured in ${message.guild.name} (${message.guildId}).\n` +
+            `Channel: https://discord.com/channels/${message.guildId}/${channel.id}\n` +
+            `Set by: ${message.author.username} (${message.author.id})`
+          );
+        } catch (error) {
+          console.error(`Failed to send giveaway channel setup notification for guild ${message.guildId}:`, error);
+          return message.reply(`✅ Giveaway channel set to <#${channel.id}>, but the setup notification could not be sent.`);
+        }
         return message.reply(`✅ Giveaway channel set to <#${channel.id}>.`);
       }
 
@@ -17489,10 +17576,13 @@ async function handleMessageCreate(message) {
         ? await client.channels.fetch(savedChannel.channel_id).catch(() => null)
         : null;
       if (!targetChannel || targetChannel.guildId !== message.guildId) targetChannel = message.channel;
-      await postGiveaway(
+      const notificationSent = await postGiveaway(
         message.guildId, targetChannel, prizeTitle, prizeData, winnerCount, durationMinutes * 60 * 1000,
         message.author
       );
+      if (!notificationSent) {
+        return message.reply(`✅ Giveaway started in <#${targetChannel.id}>, but the start notification could not be sent.`);
+      }
       if (targetChannel.id !== message.channel.id || message.isSlashCommand) {
         return message.reply(`✅ Giveaway started in <#${targetChannel.id}>!`);
       }
@@ -19381,7 +19471,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}rarespawns setup [server/global]\` — Create the rare-spawn channel and choose whether it shows this server's or global catches\n` +
             `• \`${PREFIX}admin rarespawns channel #channel [server|global]\` / \`channel off\` — Set or disable the channel and choose its scope\n` +
             `• \`${PREFIX}admin rarespawns mode server|global\` — Change this server channel's scope\n` +
-            `• \`${PREFIX}giveaway set [#channel]\` — Giveaway channel (Manage Server)\n` +
+            `• \`${PREFIX}giveaway set [#channel]\` — Giveaway channel (bot admins)\n` +
             `• \`${PREFIX}lottery channel [#channel]\` — Lottery results channel (Manage Channels)\n` +
             `• \`${PREFIX}channel add boost\` — eligible Patreon supporters boost a channel for everyone with a +5% rate boost (up to 10 channels)\n` +
             `• \`${PREFIX}channel remove all\` — remove all of your personal channel boosts\n` +
@@ -33172,6 +33262,9 @@ client.once('clientReady', () => {
   setWorldBossAnnouncementChannel(WORLD_BOSS_GUILD_ID, WORLD_BOSS_CHANNEL_ID);
   setGiveawayChannel(WORLD_BOSS_GUILD_ID, GIVEAWAY_CHANNEL_ID);
   setLotteryChannel(WORLD_BOSS_GUILD_ID, LOTTERY_CHANNEL_ID);
+  for (const cancelled of clearOtherServerGiveaways()) {
+    void announceGiveawayCancellation(cancelled, 'giveaways were stopped in this server.');
+  }
   for (const pending of db.prepare('SELECT * FROM active_giveaways WHERE ended = 0').all()) {
     const prize = JSON.parse(pending.prize_data);
     if (CLONE_FORM_IDS.includes(Number(prize.pokemon?.id))) cancelCloneGiveaway(pending);

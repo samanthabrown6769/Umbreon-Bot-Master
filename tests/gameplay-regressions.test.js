@@ -8305,6 +8305,146 @@ test('World Boss team types respect Ghost Arceus and held plates', () => {
   assert.equal(ctx.getBattleTypes({ held_item: 'Spooky Plate' }, { species_id: 493, types: '["normal"]' })[0], 'ghost');
 });
 
+test('one-time giveaway cleanup cancels other servers and preserves lottery destinations', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE bot_settings (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE active_giveaways (id INTEGER PRIMARY KEY, guild_id TEXT, ended INTEGER);
+      CREATE TABLE giveaway_channels (guild_id TEXT PRIMARY KEY, channel_id TEXT);
+      CREATE TABLE lottery_channels (guild_id TEXT PRIMARY KEY, channel_id TEXT);
+      INSERT INTO active_giveaways VALUES (1, 'keep', 0), (2, 'other', 0), (3, 'other', 1);
+      INSERT INTO giveaway_channels VALUES ('keep', 'a'), ('other', 'b'), ('third', 'c');
+      INSERT INTO lottery_channels VALUES ('third', 'existing');
+    `);
+    const ctx = vm.createContext({ db, WORLD_BOSS_GUILD_ID: 'keep' });
+    vm.runInContext(extract(indexSource, 'function clearOtherServerGiveaways(', '\nasync function concludeGiveaway('), ctx);
+    assert.deepEqual(Array.from(ctx.clearOtherServerGiveaways(), (row) => row.id), [2]);
+    assert.deepEqual(db.prepare('SELECT id, ended FROM active_giveaways ORDER BY id').all(),
+      [{ id: 1, ended: 0 }, { id: 2, ended: 1 }, { id: 3, ended: 1 }]);
+    assert.deepEqual(db.prepare('SELECT * FROM giveaway_channels').all(), [{ guild_id: 'keep', channel_id: 'a' }]);
+    assert.deepEqual(db.prepare('SELECT * FROM lottery_channels ORDER BY guild_id').all(),
+      [{ guild_id: 'other', channel_id: 'b' }, { guild_id: 'third', channel_id: 'existing' }]);
+    db.exec("INSERT INTO giveaway_channels VALUES ('other', 'new'); INSERT INTO active_giveaways VALUES (4, 'other', 0)");
+    assert.equal(ctx.clearOtherServerGiveaways().length, 0);
+    assert.equal(db.prepare('SELECT ended FROM active_giveaways WHERE id = 4').get().ended, 0);
+    assert.equal(db.prepare("SELECT channel_id FROM giveaway_channels WHERE guild_id = 'other'").get().channel_id, 'new');
+  } finally { db.close(); }
+});
+
+test('giveaway channel setup requires bot admin, but managers can still set the role', async () => {
+  const branch = extract(indexSource, "    if (command === 'giveaway' || command === 'gstart') {",
+    "\n    if (command === 'autospawn') {");
+  let botAdmin = false;
+  let canManage = true;
+  const changes = [];
+  const notifications = [];
+  let dmFails = false;
+  const channel = { id: 'channel', guildId: 'guild', type: ChannelType.GuildText };
+  const ctx = vm.createContext({
+    command: 'giveaway', args: ['set'], PREFIX: '.', ChannelType, PermissionsBitField,
+    GIVEAWAY_NOTIFICATION_USER_ID: '1514082847609061541',
+    client: { users: { fetch: async (id) => {
+      assert.equal(id, '1514082847609061541');
+      return { send: async (payload) => {
+        if (dmFails) throw new Error('DM closed');
+        notifications.push(payload);
+      } };
+    } } },
+    console: { error: () => {} },
+    isBotAdmin: () => botAdmin,
+    setGiveawayChannel: (...args) => changes.push(args),
+    setGiveawayRole: (...args) => changes.push(args),
+    message: { guild: { name: 'Test server' }, guildId: 'guild', channel,
+      author: { id: 'admin', username: 'Admin' }, mentions: { channels: { first: () => null } },
+      member: { permissions: { has: () => canManage } }, reply: (text) => text },
+  });
+  vm.runInContext(extract(indexSource, 'async function sendGiveawayNotification(', '\nasync function postGiveaway('), ctx);
+  const run = () => vm.runInContext(`(async () => { ${branch} })()`, ctx);
+  assert.match(await run(), /Only bot admins/);
+  assert.equal(changes.length, 0);
+  assert.equal(notifications.length, 0);
+  botAdmin = true;
+  canManage = false;
+  assert.match(await run(), /Giveaway channel set/);
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0].content, /Test server \(guild\)/);
+  assert.match(notifications[0].content, /discord\.com\/channels\/guild\/channel/);
+  assert.match(notifications[0].content, /Admin \(admin\)/);
+  assert.equal(notifications[0].allowedMentions.parse.length, 0);
+  dmFails = true;
+  assert.match(await run(), /notification could not be sent/);
+  botAdmin = false;
+  canManage = true;
+  ctx.args = ['role', 'clear'];
+  assert.match(await run(), /role cleared/);
+  assert.equal(notifications.length, 1);
+  assert.deepEqual(changes, [['guild', 'channel'], ['guild', 'channel'], ['guild', null]]);
+});
+
+test('manual and automatic giveaway starts send a log after saving and scheduling', async () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`CREATE TABLE active_giveaways (
+      id INTEGER PRIMARY KEY, message_id TEXT, channel_id TEXT, guild_id TEXT, prize_title TEXT,
+      prize_data TEXT, winner_count INTEGER, ends_at INTEGER, started_by TEXT, started_by_name TEXT
+    )`);
+    const notifications = [];
+    const scheduled = [];
+    const errors = [];
+    let dmFails = false;
+    let messageId = 0;
+    const channel = { id: 'channel', guild: { name: 'Test server' },
+      send: async () => ({ id: String(++messageId) }) };
+    const ctx = vm.createContext({
+      db, channel, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+      GIVEAWAY_NOTIFICATION_USER_ID: '1514082847609061541',
+      WORLD_BOSS_GUILD_ID: 'other', GIVEAWAY_PING_ROLE_ID: 'role',
+      getGiveawayRole: () => null, getGiveawayPokemonSprite: () => null,
+      formatGiveawayRewards: () => 'reward',
+      scheduleGiveaway: (id) => scheduled.push(id),
+      console: { log: () => {}, error: (...args) => errors.push(args) },
+      client: { users: { fetch: async (id) => {
+        assert.equal(id, '1514082847609061541');
+        return { send: async (payload) => {
+          assert.equal(db.prepare('SELECT COUNT(*) AS n FROM active_giveaways').get().n, scheduled.length);
+          if (dmFails) throw new Error('DM closed');
+          notifications.push(payload);
+        } };
+      } } },
+    });
+    vm.runInContext(extract(indexSource, 'async function sendGiveawayNotification(', '\nasync function runDailyGiveaways('), ctx);
+    assert.equal(await ctx.postGiveaway('guild', channel, 'Coins', {}, 1, 60000,
+      { id: 'admin', username: 'Admin' }), true);
+    assert.match(notifications[0].content, /Test server \(guild\)/);
+    assert.match(notifications[0].content, /Prize: Coins/);
+    assert.match(notifications[0].content, /discord\.com\/channels\/guild\/channel\/1/);
+    assert.match(notifications[0].content, /Admin \(admin\)/);
+    assert.equal(notifications[0].allowedMentions.parse.length, 0);
+    assert.equal(await ctx.postGiveaway('guild', channel, 'Daily Items', {}, 1, 60000), true);
+    assert.match(notifications[1].content, /Started by: Automatic/);
+    dmFails = true;
+    assert.equal(await ctx.postGiveaway('guild', channel, 'Coins', {}, 1, 60000), false);
+    assert.equal(scheduled.length, 3);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM active_giveaways').get().n, 3);
+    assert.equal(errors.length, 1);
+  } finally { db.close(); }
+});
+
+test('manual giveaway reports a failed log DM without claiming the giveaway failed', async () => {
+  const branch = extract(indexSource, "    if (command === 'giveaway' || command === 'gstart') {",
+    "\n    if (command === 'autospawn') {");
+  const channel = { id: 'channel', guildId: 'guild' };
+  const ctx = vm.createContext({
+    command: 'gstart', args: ['items', '1'], PREFIX: '.', PermissionsBitField,
+    isBotAdmin: () => true, rollGiveawayItems: () => ({}), GIVEAWAY_MAX_MINUTES: 100,
+    getGiveawayChannel: () => null, postGiveaway: async () => false,
+    message: { guild: {}, guildId: 'guild', channel, author: {}, reply: (text) => text },
+  });
+  const result = await vm.runInContext(`(async () => { ${branch} })()`, ctx);
+  assert.match(result, /Giveaway started.*notification could not be sent/);
+});
+
 test('World Boss Pokémon buttons show names with sprites or a question mark', () => {
   const source = extract(
     indexSource,
