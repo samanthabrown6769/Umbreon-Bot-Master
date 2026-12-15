@@ -6103,25 +6103,28 @@ function applyPokemonEvolution(userId, row, target, itemName = null, consumesHel
   };
 }
 
-function findOwnedPokemonRows(userId, query) {
+function findOwnedPokemonRows(userId, query, { newestNonTeam = false } = {}) {
   const rawQuery = query.trim().toLowerCase();
   const variantMatch = rawQuery.match(/^(shiny|golden)[\s_-]+(.+)$/);
   const requestedVariant = variantMatch?.[1] || null;
   const needle = (variantMatch ? variantMatch[2] : rawQuery).trim();
   const numericDex = /^\d+$/.test(needle) ? Number(needle) : null;
-  const owned = db.prepare(`
+  const ownedQuery = db.prepare(`
     SELECT catches.*, pokemon_forms.species_id AS form_species, pokemon_forms.slug AS form_slug,
       pokemon_forms.name AS form_name, pokemon_forms.species_name AS form_species_name,
       pokemon_forms.is_default AS form_default, pokemon_forms.rarity AS form_rarity
     FROM catches
     JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
-    WHERE catches.user_id = ?
-    ORDER BY (catches.id = COALESCE((SELECT buddy_catch_id FROM users WHERE id = catches.user_id), -1)) DESC,
-      catches.in_team DESC, catches.id DESC
-  `).all(userId);
+    WHERE catches.user_id = ? ${newestNonTeam ? 'AND catches.in_team = 0' : ''}
+    ORDER BY ${newestNonTeam
+      ? 'catches.id DESC'
+      : `(catches.id = COALESCE((SELECT buddy_catch_id FROM users WHERE id = catches.user_id), -1)) DESC,
+        catches.in_team DESC, catches.id DESC`}
+  `);
+  let matches;
   if (numericDex !== null) {
     const dexNumbers = getPokemonDexNumbersForForms();
-    return owned.filter((row) => {
+    matches = (row) => {
       if (row.is_golden) {
         return (!requestedVariant || requestedVariant === 'golden')
           && isGoldenFormSupported(row.form_species, row.form_slug, Boolean(row.form_default))
@@ -6133,22 +6136,28 @@ function findOwnedPokemonRows(userId, query) {
       const numbers = dexNumbers.get(row.pokemon_id);
       const expectedDex = row.is_shiny ? numbers?.shinyDexNumber : numbers?.dexNumber;
       return expectedDex === numericDex;
-    });
+    };
+  } else {
+    const normalizeName = (value) => `${value || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normalizedNeedle = normalizeName(needle);
+    const needleWords = sortedNameWords(needle);
+    matches = (row) => {
+      if (requestedVariant === 'golden' ? !row.is_golden : Boolean(row.is_golden)) return false;
+      if (requestedVariant === 'shiny' ? !row.is_shiny : Boolean(row.is_shiny)) return false;
+      return [
+        row.name,
+        row.form_name,
+        row.form_slug,
+        ...(row.form_default ? [row.form_species_name] : []),
+      ].some((name) => normalizeName(name) === normalizedNeedle
+        || (needleWords.includes(' ') && sortedNameWords(name) === needleWords));
+    };
   }
-  const normalizeName = (value) => `${value || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const normalizedNeedle = normalizeName(needle);
-  const needleWords = sortedNameWords(needle);
-  return owned.filter((row) => {
-    if (requestedVariant === 'golden' ? !row.is_golden : Boolean(row.is_golden)) return false;
-    if (requestedVariant === 'shiny' ? !row.is_shiny : Boolean(row.is_shiny)) return false;
-    return [
-      row.name,
-      row.form_name,
-      row.form_slug,
-      ...(row.form_default ? [row.form_species_name] : []),
-    ].some((name) => normalizeName(name) === normalizedNeedle
-      || (needleWords.includes(' ') && sortedNameWords(name) === needleWords));
-  });
+  if (!newestNonTeam) return ownedQuery.all(userId).filter(matches);
+  for (const row of ownedQuery.iterate(userId)) {
+    if (matches(row)) return [row];
+  }
+  return [];
 }
 
 function findUserPokemonMatches(userId, query) {

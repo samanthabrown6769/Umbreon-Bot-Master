@@ -30608,9 +30608,7 @@ async function handleMessageCreate(message) {
             updateUser(userId, { swaps_today: 0, last_swap_reset: now });
             user = getUser(userId);
           }
-          const offeredMatch = findOwnedPokemonRows(userId, pokemonName)
-            .filter((pokemon) => !pokemon.in_team)
-            .sort((left, right) => right.id - left.id)[0];
+          const offeredMatch = findOwnedPokemonRows(userId, pokemonName, { newestNonTeam: true })[0];
           const offered = offeredMatch
             ? db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ? AND in_team = 0')
               .get(offeredMatch.id, userId)
@@ -30634,17 +30632,18 @@ async function handleMessageCreate(message) {
           const goldenChance = Math.min(1, multiplier * goldenBonus * swapBonus * (1 + swapPerks.goldenBoost) / 2500);
           const exclusiveShinyHits = SWAP_EXCLUSIVE_SHINIES.filter((exclusive) =>
             (!exclusive.patreonOnly || user.has_patreon)
+            && Math.random() < shinyChance
             && findPokemonForms(exclusive.name, 50).some((form) =>
               form.is_default && form.species_name === exclusive.name
               && !isPokemonVariantRemoved(form.id, true, false))
-            && Math.random() < shinyChance
           );
           const exclusiveShiny = exclusiveShinyHits.length
             ? exclusiveShinyHits[Math.floor(Math.random() * exclusiveShinyHits.length)]
             : null;
-          const goomy = findPokemonForms(SWAP_GOLDEN_EXCLUSIVE, 50).find((pokemon) => pokemon.is_default);
-          const receivedGolden = Boolean(goomy && !isPokemonVariantRemoved(goomy.id, false, true))
-            && Math.random() < goldenChance;
+          const goomy = Math.random() < goldenChance
+            ? findPokemonForms(SWAP_GOLDEN_EXCLUSIVE, 50).find((pokemon) => pokemon.is_default)
+            : null;
+          const receivedGolden = Boolean(goomy && !isPokemonVariantRemoved(goomy.id, false, true));
           const receivedRegularShiny = Math.random() < shinyChance / 2;
           const receivedShiny = !receivedGolden && (Boolean(exclusiveShiny) || receivedRegularShiny);
           db.prepare('UPDATE users SET buddy_catch_id = NULL WHERE buddy_catch_id = ?')

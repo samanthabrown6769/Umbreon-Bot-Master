@@ -2376,7 +2376,52 @@ test('swap names and variant dex numbers select the same owned variant', () => {
       assert.equal(ctx.findOwnedPokemonRows('user', query)[0]?.id, id, query);
     }
     assert.equal(ctx.findOwnedPokemonRows('user', 'golden 197').length, 0);
+    db.exec(`INSERT INTO catches VALUES
+      (4, 'user', 197, 'Umbreon', 0, 0, 0),
+      (5, 'user', 197, 'Umbreon', 0, 0, 1),
+      (6, 'user', 197, 'Umbreon', 1, 0, 0),
+      (7, 'user', 197, 'Umbreon', 0, 1, 0)`);
+    for (const [query, id] of [['umbreon', 4], ['197', 4], ['shiny umbreon', 6],
+      ['1197', 6], ['golden umbreon', 7], ['9197', 7]]) {
+      assert.equal(ctx.findOwnedPokemonRows('user', query, { newestNonTeam: true })[0]?.id, id, query);
+    }
+    db.exec('UPDATE catches SET in_team = 1');
+    assert.equal(ctx.findOwnedPokemonRows('user', 'umbreon', { newestNonTeam: true }).length, 0);
+    assert.equal(ctx.findOwnedPokemonRows('user', 'umbreon').length, 3);
   } finally { db.close(); }
+});
+
+test('swap only looks up rare reward forms after successful rolls', () => {
+  const swapBranch = extract(indexSource, "    if (command === 'swap' || command === 'sw'", "\n    if (command === 'collection'");
+  const rolls = extract(swapBranch, '          const exclusiveShinyHits', '\n          const receivedRegularShiny');
+  const lookups = [];
+  const ctx = vm.createContext({
+    SWAP_EXCLUSIVE_SHINIES: [{ name: 'Available' }, { name: 'Patreon', patreonOnly: true },
+      { name: 'Removed' }, { name: 'Missing' }],
+    SWAP_GOLDEN_EXCLUSIVE: 'Goomy',
+    user: { has_patreon: false },
+    Math: Object.assign(Object.create(Math), { random: () => 0.1 }),
+    findPokemonForms: (name) => {
+      lookups.push(name);
+      return name === 'Missing' ? [] : [{ id: name, species_name: name, is_default: 1 }];
+    },
+    isPokemonVariantRemoved: (id) => id === 'Removed' || id === 'Goomy',
+  });
+  vm.runInContext(`function run(shinyChance, goldenChance) {
+    ${rolls}
+    return { exclusiveShinyHits, exclusiveShiny, receivedGolden };
+  }`, ctx);
+  let result = ctx.run(0, 0);
+  assert.equal(lookups.length, 0);
+  assert.equal(result.exclusiveShiny, null);
+  assert.equal(result.receivedGolden, false);
+  result = ctx.run(1, 1);
+  assert.deepEqual(lookups, ['Available', 'Removed', 'Missing', 'Goomy']);
+  assert.equal(result.exclusiveShinyHits.length, 1);
+  assert.equal(result.exclusiveShiny.name, 'Available');
+  assert.equal(result.receivedGolden, false);
+  ctx.isPokemonVariantRemoved = () => false;
+  assert.equal(ctx.run(1, 1).receivedGolden, true);
 });
 
 test('swap rejects a variant prefix with any numeric dex input', async () => {
