@@ -7136,6 +7136,9 @@ test('spawn selection applies chamber weights and Legendary Box exclusions', () 
       id INTEGER PRIMARY KEY, species_id INTEGER, evolution_chain_id INTEGER, is_default INTEGER,
       rarity TEXT, is_water INTEGER, name TEXT, species_name TEXT
     );
+    CREATE TABLE removed_pokemon_variants (
+      pokemon_id INTEGER, variant TEXT, PRIMARY KEY (pokemon_id, variant)
+    );
     INSERT INTO pokemon_forms VALUES (1,1,1,1,'Common',0,'Ordinary','Ordinary');
     INSERT INTO pokemon_forms VALUES (2,2,2,1,'Common',0,'Chamber','Chamber');
     INSERT INTO pokemon_forms VALUES (3,2,2,0,'Common',0,'Chamber Alternate','Chamber');
@@ -7143,13 +7146,11 @@ test('spawn selection applies chamber weights and Legendary Box exclusions', () 
     INSERT INTO pokemon_forms VALUES (898,898,898,1,'Legendary',0,'Calyrex','Calyrex');
   `);
   let roll = 0;
-  const removed = new Set();
   const math = Object.create(Math);
   math.random = () => roll;
   const ctx = vm.createContext({
     db, Math: math, pickWeighted: (candidates, weightOf) => pickWeighted(candidates, weightOf, () => roll),
     randomPokemonCache: new Map(), RANDOM_POKEMON_CACHE_MS: 5000,
-    isPokemonVariantRemoved: (id, shiny, golden) => removed.has(`${id}:${golden ? 'golden' : shiny ? 'shiny' : 'base'}`),
     getStarterChainIds: () => new Set(), STARTER_SPAWN_WEIGHT: 1,
     getCachedPokemonForm: (id) => ({ ...db.prepare('SELECT * FROM pokemon_forms WHERE id=?').get(id), types: '["normal"]' }),
   });
@@ -7158,9 +7159,13 @@ test('spawn selection applies chamber weights and Legendary Box exclusions', () 
   assert.equal(ctx.getRandomPokemon('Common', false, true, true, [], [], null, [2]).speciesId, 2);
   assert.equal(ctx.getRandomPokemon('Common', false, true, true, [], [], null, []).speciesId, 1);
   assert.equal(ctx.getRandomPokemon('Common', false, true, true, []).id, 1);
-  removed.add('1:base');
+  db.prepare('INSERT INTO removed_pokemon_variants VALUES (?, ?)').run(1, 'base');
   assert.equal(ctx.getRandomPokemon('Common', false, true, true, [], [], null, [], 'base').id, 2);
   assert.equal(ctx.getRandomPokemon('Common', false, true, true, [], [], null, [], 'shiny').id, 1);
+  db.prepare('DELETE FROM removed_pokemon_variants WHERE pokemon_id = ? AND variant = ?').run(1, 'base');
+  assert.equal(ctx.getRandomPokemon('Common', false, true, true, [], [], null, [], 'base').id, 1);
+  db.prepare('INSERT INTO removed_pokemon_variants VALUES (?, ?)').run(1, 'golden');
+  assert.equal(ctx.getRandomPokemon('Common', false, true, true, [], [], null, [], 'golden').id, 2);
   assert.equal(
     ctx.getRandomPokemon('Legendary', false, true, true, [], BOXES['Legendary Box'].excludedSpeciesNames).speciesId,
     898

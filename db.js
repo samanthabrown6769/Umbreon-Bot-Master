@@ -7501,6 +7501,10 @@ function getRandomPokemon(
   `);
   const getForm = { get: (id) => getCachedPokemonForm(id) };
   const starters = getStarterChainIds();
+  const removedIds = variant === null ? null : new Set(
+    db.prepare('SELECT pokemon_id FROM removed_pokemon_variants WHERE variant = ?')
+      .all(variant).map((row) => row.pokemon_id)
+  );
 
   const attempts = [
     [rarity, waterOnly],
@@ -7526,9 +7530,9 @@ function getRandomPokemon(
       entry = { rows, total: null };
       attemptCandidates[attemptIndex] = entry;
     }
-    const candidates = variant === null ? entry.rows : entry.rows.filter((row) =>
-      !isPokemonVariantRemoved(row.id, variant === 'shiny', variant === 'golden')
-    );
+    const candidates = removedIds === null
+      ? entry.rows
+      : entry.rows.filter((row) => !removedIds.has(row.id));
     if (!candidates.length) continue;
     const boosted = new Set(boostedSpeciesIds);
     const chosen = pickWeighted(candidates, (candidate) =>
