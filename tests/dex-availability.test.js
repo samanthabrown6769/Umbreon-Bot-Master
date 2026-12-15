@@ -665,6 +665,7 @@ test('dex release calculation uses the live lottery schedule and recorded prize 
     getDexReleaseAllowlist,
     CHAMBER_CONFIG: {},
     getCurrentMegaForms: () => [],
+    EXPLORE_GOLDENS: require('../exploreData').EXPLORE_GOLDENS,
     ALL_EVENTS: [{ ...require('../events/december-2026'), startsAt: '2999-01-01T00:00:00Z' }],
     FACTION_TEAMS: {},
     getDexPromos: () => require('../promo').getDexPromos(),
@@ -689,8 +690,14 @@ test('dex release calculation uses the live lottery schedule and recorded prize 
     999, 1000, 132, 300, 301, 133, 134, 570, 571, 25, 26,
     704, 705, 706, 60, 61, 62, 72, 73, 320, 321, 382,
     304, 305, 306, 333, 334, 95, 208, 383, 225, 440, 113, 242, 360, 202,
+    252, 253, 254, 725, 726, 727, 393, 394, 395,
   ]) {
     assert.ok(releases.goldenSpeciesIds.has(speciesId), `Golden species ${speciesId}`);
+  }
+  const exploreGoldenSpeciesIds = new Set(Object.values(require('../exploreData').EXPLORE_GOLDENS));
+  for (const form of catalog.filter((pokemon) => isMega(pokemon)
+      && exploreGoldenSpeciesIds.has(pokemon.species_id))) {
+    assert.equal(releases.goldenFormIds.has(form.id), false, form.slug);
   }
   for (const slug of ['silver-lapras', 'shadow-groudon']) {
     assert.ok(releases.formIds.has(catalog.find((form) => form.slug === slug).id), slug);

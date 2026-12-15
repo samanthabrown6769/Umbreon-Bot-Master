@@ -50,6 +50,7 @@ function getDexReleaseAllowlist({
   factionTeams = [],
   distributedGoldenForms = [],
   lotteryGoldenSpeciesIds = [],
+  exploreGoldenSpeciesIds = [],
   releasedGoldenNames = [],
   now = Date.now(),
 }) {
@@ -145,6 +146,7 @@ function getDexReleaseAllowlist({
   for (const team of factionTeams) addReleasedForm(team.goldenPokemon, true);
   for (const name of releasedGoldenNames) addReleasedForm(name, true);
   for (const speciesId of lotteryGoldenSpeciesIds) addGoldenSpecies(speciesId);
+  for (const speciesId of exploreGoldenSpeciesIds) addGoldenSpecies(speciesId);
   for (const form of distributedGoldenForms) {
     if (isMega(form) && !availableMegaFormIds.has(form.id)) continue;
     if (form.is_default) addGoldenSpecies(form.species_id);

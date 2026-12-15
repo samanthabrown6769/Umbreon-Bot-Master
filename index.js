@@ -4588,6 +4588,7 @@ function getCurrentDexReleases(forms) {
       ...Object.values(LOTTERY_SCHEDULE).filter(Boolean).map((prize) => prize.speciesId),
       ...lotteryHistory.map((prize) => prize.species_id),
     ],
+    exploreGoldenSpeciesIds: Object.values(EXPLORE_GOLDENS),
     distributedGoldenForms: db.prepare(`
       SELECT DISTINCT pokemon_forms.id, pokemon_forms.species_id, pokemon_forms.is_default
       FROM catches
