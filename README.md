@@ -430,7 +430,7 @@ World Boss announcements can be configured per server with `.admin worldboss cha
 
 Mega-form Pokémon use the `Mega` rarity; Gmax, Gigantamax, and Eternamax forms use `Gmax` (including Eternatus-Eternamax). Shiny encounters and catches are displayed as `Shiny`, `Shiny Mega`, or `Shiny Gmax`, with shiny encounter rates reflecting the independent 1% shiny roll. Mega and Gmax variants do not have catch streaks. Mega and Gmax each start with spawn weight 50 and 25% catch chance; shiny variants are not independently spawn-weighted, and their catch chances can be configured with `.admin rarity set`.
 
-Gigantamax forms have twice their calculated HP, after IV, EV, and variant bonuses; their other stats and Pokédex base stats are unchanged. Eternamax is not Gigantamax and retains its own stats.
+Gigantamax forms have twice their calculated HP, after IV, EV, and variant bonuses. Their Pokédex cards also display double base HP and adjust the displayed total; other base stats remain unchanged. Eternamax is not Gigantamax and retains its own stats.
 
 The Halloween event's dates, shop prices, checklist, rewards, and links are configured in `events/halloween-2026.js`; edit that file to update the event.
 

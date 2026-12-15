@@ -138,6 +138,29 @@ test('Pokédex base stats include Golden, Silver, and Shadow bonuses', () => {
   assert.equal(ctx.getVariantAdjustedBaseStats({ ...pokemon, rarity: 'Shadow' }).spd, 115);
 });
 
+test('Pokédex displays doubled Gigantamax base HP and the adjusted total', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(
+    extract(indexSource, 'function getVariantAdjustedBaseStats(', '\nconst EVENT_EMBED_COLOR'),
+    ctx
+  );
+  const pokemon = {
+    name: 'Charizard', slug: 'charizard', rarity: 'Gmax',
+    base_hp: 78, base_atk: 84, base_def: 78, base_spa: 109, base_spdef: 85, base_spd: 100,
+  };
+  const normal = ctx.getVariantAdjustedBaseStats(pokemon);
+  const gmax = { ...pokemon, name: 'Charizard Gmax', slug: 'charizard-gmax' };
+  for (const shiny of [false, true]) {
+    const stats = ctx.getVariantAdjustedBaseStats(gmax, shiny);
+    assert.equal(stats.hp, 156);
+    assert.equal(stats.total, normal.total + 78);
+    assert.equal(stats.atk, normal.atk);
+    assert.equal(stats.spd, normal.spd);
+  }
+  assert.equal(normal.hp, 78);
+  assert.equal(ctx.getVariantAdjustedBaseStats({ ...pokemon, name: 'Eternatus Eternamax', slug: 'eternatus-eternamax' }).hp, 78);
+});
+
 test('concurrent battle ability lookups share one PokéAPI request', async () => {
   let requests = 0;
   let resolveResponse;

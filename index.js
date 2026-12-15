@@ -2711,7 +2711,7 @@ function getVariantAdjustedBaseStats(pokemon, isShiny = false, isGolden = false)
     + (normalizedRarity === 'silver' ? 10 : 0)
     + (normalizedRarity === 'shadow' ? 15 : 0);
   const adjust = (base) => Number(base || 0) + statBonus;
-  const hp = adjust(pokemon.base_hp);
+  const hp = adjust(pokemon.base_hp) * (/gmax|gigantamax/i.test(`${pokemon.slug} ${pokemon.name}`) ? 2 : 1);
   const atk = adjust(pokemon.base_atk);
   const def = adjust(pokemon.base_def);
   const spa = adjust(pokemon.base_spa);
