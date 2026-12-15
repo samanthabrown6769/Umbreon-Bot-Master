@@ -531,7 +531,7 @@ function rerollBuddyIv(userId, stat, confirmMaxed = false, expectedBuddyId = nul
     };
     for (const field of rerolledIvFields) nextValues[field] = newIv;
     if (stat === 'hp') {
-      nextValues.max_hp = calculateStat(buddy.base_hp ?? 50, newIv, buddy.level, true, buddy.is_shiny, buddy.ev_hp, Boolean(buddy.is_golden), buddy.rarity);
+      nextValues.max_hp = calculateStat(buddy.base_hp ?? 50, newIv, buddy.level, true, buddy.is_shiny, buddy.ev_hp, Boolean(buddy.is_golden), buddy.rarity, buddy.pokemon_id);
       nextValues.hp = Math.min(
         nextValues.max_hp,
         buddy.hp + (nextValues.max_hp - buddy.max_hp)
@@ -3825,7 +3825,8 @@ function calculateStat(
   isShiny = false,
   ev = 0,
   isGolden = false,
-  rarity = null
+  rarity = null,
+  formId = null
 ) {
   const points = 2 * base + iv + Math.floor((ev || 0) / 4);
   const stat = isHp
@@ -3838,7 +3839,16 @@ function calculateStat(
     + (normalizedRarity === 'silver' ? 10 : 0)
     + (normalizedRarity === 'shadow' ? 15 : 0);
   const variantStat = isShiny ? Math.floor(statWithRarityBonus * SHINY_STAT_MULTIPLIER) : statWithRarityBonus;
-  return iv === 31 ? Math.floor(variantStat * 11 / 10) : variantStat;
+  const result = iv === 31 ? Math.floor(variantStat * 11 / 10) : variantStat;
+  if (isHp && formId != null) {
+    if (!calculateStat.formLookup) {
+      calculateStat.formLookup = db.prepare('SELECT slug, name FROM pokemon_forms WHERE id = ?');
+    }
+    const form = calculateStat.formLookup.get(formId);
+    if (!form) throw new Error(`Missing Pokémon form ${formId} while calculating HP.`);
+    if (/gmax|gigantamax/i.test(`${form.slug} ${form.name}`)) return result * 2;
+  }
+  return result;
 }
 
 const DUPLICATE_CATCH_STATE_FIELDS = [
@@ -4022,7 +4032,7 @@ function rebaseTransferredPokemon(userId, catchId) {
   const spdIv = recipientCopy?.spd_iv ?? snapshot?.spd_iv ?? Math.floor(Math.random() * 32);
   const maxHp = calculateStat(
     pokemon.base_hp ?? 50, hpIv, level, true, Boolean(pokemon.is_shiny), evs.hp,
-    Boolean(pokemon.is_golden), pokemon.rarity
+    Boolean(pokemon.is_golden), pokemon.rarity, pokemon.pokemon_id
   );
   const atk = calculateStat(
     pokemon.base_atk ?? 50, atkIv, level, false, Boolean(pokemon.is_shiny), evs.atk,
@@ -4087,7 +4097,7 @@ function reconcileDuplicateCatchStates(userId = null) {
 // Existing shinies were stored without the shiny bonus; recomputing is idempotent.
 function applyShinyStatBonus() {
   const rows = db.prepare(`
-    SELECT catches.id, catches.level, catches.hp, catches.max_hp, catches.atk, catches.def, catches.spd,
+    SELECT catches.id, catches.pokemon_id, catches.level, catches.hp, catches.max_hp, catches.atk, catches.def, catches.spd,
       catches.hp_iv, catches.atk_iv, catches.def_iv, catches.spd_iv,
       catches.ev_hp, catches.ev_atk, catches.ev_def, catches.ev_spe,
       catches.is_golden, catches.rarity,
@@ -4098,7 +4108,7 @@ function applyShinyStatBonus() {
   const update = db.prepare('UPDATE catches SET hp = ?, max_hp = ?, atk = ?, def = ?, spd = ? WHERE id = ?');
   db.transaction(() => {
     for (const row of rows) {
-      const maxHp = calculateStat(row.base_hp ?? 50, row.hp_iv, row.level, true, true, row.ev_hp, Boolean(row.is_golden), row.rarity);
+      const maxHp = calculateStat(row.base_hp ?? 50, row.hp_iv, row.level, true, true, row.ev_hp, Boolean(row.is_golden), row.rarity, row.pokemon_id);
       const atk = calculateStat(row.base_atk ?? 50, row.atk_iv, row.level, false, true, row.ev_atk, Boolean(row.is_golden), row.rarity);
       const def = calculateStat(row.base_def ?? 50, row.def_iv, row.level, false, true, row.ev_def, Boolean(row.is_golden), row.rarity);
       const spd = calculateStat(row.base_spd ?? 50, row.spd_iv, row.level, false, true, row.ev_spe, Boolean(row.is_golden), row.rarity);
@@ -4113,7 +4123,7 @@ function applyShinyStatBonus() {
 
 function applyRarityStatBonus() {
   const rows = db.prepare(`
-    SELECT catches.id, catches.level, catches.hp, catches.max_hp, catches.atk, catches.def, catches.spd,
+    SELECT catches.id, catches.pokemon_id, catches.level, catches.hp, catches.max_hp, catches.atk, catches.def, catches.spd,
       catches.hp_iv, catches.atk_iv, catches.def_iv, catches.spd_iv,
       catches.ev_hp, catches.ev_atk, catches.ev_def, catches.ev_spe,
       catches.is_shiny, catches.is_golden, catches.rarity,
@@ -4126,7 +4136,7 @@ function applyRarityStatBonus() {
   const update = db.prepare('UPDATE catches SET hp = ?, max_hp = ?, atk = ?, def = ?, spd = ? WHERE id = ?');
   db.transaction(() => {
     for (const row of rows) {
-      const maxHp = calculateStat(row.base_hp ?? 50, row.hp_iv, row.level, true, Boolean(row.is_shiny), row.ev_hp, Boolean(row.is_golden), row.rarity);
+      const maxHp = calculateStat(row.base_hp ?? 50, row.hp_iv, row.level, true, Boolean(row.is_shiny), row.ev_hp, Boolean(row.is_golden), row.rarity, row.pokemon_id);
       const atk = calculateStat(row.base_atk ?? 50, row.atk_iv, row.level, false, Boolean(row.is_shiny), row.ev_atk, Boolean(row.is_golden), row.rarity);
       const def = calculateStat(row.base_def ?? 50, row.def_iv, row.level, false, Boolean(row.is_shiny), row.ev_def, Boolean(row.is_golden), row.rarity);
       const spd = calculateStat(row.base_spd ?? 50, row.spd_iv, row.level, false, Boolean(row.is_shiny), row.ev_spe, Boolean(row.is_golden), row.rarity);
@@ -4146,7 +4156,7 @@ function migratePerfectIvStats() {
   db.transaction(() => {
     if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migrationName)) return;
     const rows = db.prepare(`
-      SELECT catches.id, catches.level, catches.hp, catches.max_hp, catches.atk, catches.def, catches.spd,
+      SELECT catches.id, catches.pokemon_id, catches.level, catches.hp, catches.max_hp, catches.atk, catches.def, catches.spd,
         catches.hp_iv, catches.atk_iv, catches.def_iv, catches.spd_iv,
         catches.ev_hp, catches.ev_atk, catches.ev_def, catches.ev_spe,
         catches.is_shiny, catches.is_golden, catches.rarity,
@@ -4158,7 +4168,8 @@ function migratePerfectIvStats() {
     const update = db.prepare('UPDATE catches SET hp = ?, max_hp = ?, atk = ?, def = ?, spd = ? WHERE id = ?');
     for (const row of rows) {
       const stat = (base, iv, isHp, ev) => calculateStat(
-        base ?? 50, iv, row.level, isHp, Boolean(row.is_shiny), ev, Boolean(row.is_golden), row.rarity
+        base ?? 50, iv, row.level, isHp, Boolean(row.is_shiny), ev, Boolean(row.is_golden), row.rarity,
+        row.base_hp == null ? null : row.pokemon_id
       );
       const maxHp = row.hp_iv === 31 ? stat(row.base_hp, row.hp_iv, true, row.ev_hp) : row.max_hp;
       const hp = row.hp_iv !== 31 ? row.hp : row.hp <= 0 ? 0 : row.max_hp > 0
@@ -4176,6 +4187,39 @@ function migratePerfectIvStats() {
 
 migratePerfectIvStats();
 reconcileDuplicateCatchStates();
+
+function migrateGigantamaxHp() {
+  const migrationName = 'gigantamax_double_hp';
+  db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migrationName)) return;
+    const rows = db.prepare(`
+      SELECT catches.*, f.base_hp
+      FROM catches JOIN pokemon_forms f ON f.id = catches.pokemon_id
+      WHERE lower(f.slug) LIKE '%gmax%' OR lower(f.slug) LIKE '%gigantamax%'
+        OR lower(f.name) LIKE '%gmax%' OR lower(f.name) LIKE '%gigantamax%'
+    `).all();
+    const update = db.prepare('UPDATE catches SET hp = ?, max_hp = ? WHERE id = ?');
+    for (const row of rows) {
+      const maxHp = calculateStat(row.base_hp ?? 50, row.hp_iv, row.level, true,
+        Boolean(row.is_shiny), row.ev_hp, Boolean(row.is_golden), row.rarity, row.pokemon_id);
+      const hp = row.hp <= 0 ? 0 : row.max_hp > 0
+        ? Math.min(maxHp, Math.max(1, Math.round(row.hp / row.max_hp * maxHp)))
+        : maxHp;
+      update.run(hp, maxHp, row.id);
+    }
+    db.prepare(`
+      UPDATE market SET hp = hp * 2, max_hp = max_hp * 2
+      WHERE pokemon_id IN (
+        SELECT id FROM pokemon_forms
+        WHERE lower(slug) LIKE '%gmax%' OR lower(slug) LIKE '%gigantamax%'
+          OR lower(name) LIKE '%gmax%' OR lower(name) LIKE '%gigantamax%'
+      )
+    `).run();
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migrationName);
+  }).immediate();
+}
+
+migrateGigantamaxHp();
 
 function migrateSharedAttackAndDefenseIvs() {
   const migrationName = 'shared_attack_special_attack_and_defense_special_defense_ivs';
@@ -4218,7 +4262,7 @@ function saveCatch(
   const baseDef = pokemon.baseDef ?? 50;
   const baseSpd = pokemon.baseSpd ?? 50;
   const rarity = pokemon.rarity || (isGolden ? 'Golden' : 'Common');
-  const maxHp = calculateStat(baseHp, hpIv, level, true, isShiny, 0, isGolden, rarity);
+  const maxHp = calculateStat(baseHp, hpIv, level, true, isShiny, 0, isGolden, rarity, pokemon.id);
   const atk = calculateStat(baseAtk, atkIv, level, false, isShiny, 0, isGolden, rarity);
   const def = calculateStat(baseDef, defIv, level, false, isShiny, 0, isGolden, rarity);
   const spd = calculateStat(baseSpd, spdIv, level, false, isShiny, 0, isGolden, rarity);
@@ -5998,7 +6042,7 @@ function resetPreEvolutionCopies(userId, row) {
   `);
   for (const copy of copies) {
     const isGolden = Boolean(row.is_golden);
-    const maxHp = calculateStat(oldForm.base_hp, hpIv, 1, true, row.is_shiny, 0, isGolden, copy.rarity);
+    const maxHp = calculateStat(oldForm.base_hp, hpIv, 1, true, row.is_shiny, 0, isGolden, copy.rarity, row.pokemon_id);
     update.run(
       hpIv, atkIv, defIv, atkIv, defIv, spdIv,
       maxHp, maxHp,
@@ -6015,7 +6059,7 @@ function applyPokemonEvolution(userId, row, target, itemName = null, consumesHel
     return { error: 'variant_removed' };
   }
   const targetHeldItem = prepareEvolutionHeldItems(userId, row, target.id, consumesHeldItem);
-  const maxHp = calculateStat(target.base_hp, row.hp_iv, row.level, true, row.is_shiny, row.ev_hp, Boolean(row.is_golden), row.rarity);
+  const maxHp = calculateStat(target.base_hp, row.hp_iv, row.level, true, row.is_shiny, row.ev_hp, Boolean(row.is_golden), row.rarity, target.id);
   const atk = calculateStat(target.base_atk, row.atk_iv, row.level, false, row.is_shiny, row.ev_atk, Boolean(row.is_golden), row.rarity);
   const def = calculateStat(target.base_def, row.def_iv, row.level, false, row.is_shiny, row.ev_def, Boolean(row.is_golden), row.rarity);
   const spd = calculateStat(target.base_spd, row.spd_iv, row.level, false, row.is_shiny, row.ev_spe, Boolean(row.is_golden), row.rarity);
@@ -6877,7 +6921,7 @@ function awardCatchExperience(userId, amount = 200) {
       const baseAtk = pokemon.base_atk ?? 50;
       const baseDef = pokemon.base_def ?? 50;
       const baseSpd = pokemon.base_spd ?? 50;
-      const maxHp = calculateStat(baseHp, pokemon.hp_iv, level, true, pokemon.is_shiny, pokemon.ev_hp, Boolean(pokemon.is_golden), pokemon.rarity);
+      const maxHp = calculateStat(baseHp, pokemon.hp_iv, level, true, pokemon.is_shiny, pokemon.ev_hp, Boolean(pokemon.is_golden), pokemon.rarity, pokemon.pokemon_id);
       const atk = calculateStat(baseAtk, pokemon.atk_iv, level, false, pokemon.is_shiny, pokemon.ev_atk, Boolean(pokemon.is_golden), pokemon.rarity);
       const def = calculateStat(baseDef, pokemon.def_iv, level, false, pokemon.is_shiny, pokemon.ev_def, Boolean(pokemon.is_golden), pokemon.rarity);
       const spd = calculateStat(baseSpd, pokemon.spd_iv, level, false, pokemon.is_shiny, pokemon.ev_spe, Boolean(pokemon.is_golden), pokemon.rarity);
@@ -6951,7 +6995,7 @@ function useRareCandy(userId, amount = 1) {
     const levelsGained = Math.min(requested, user.rare_candies, 100 - pokemon.level);
     const level = pokemon.level + levelsGained;
     const experience = Math.max(pokemon.experience, experienceForNextLevel(level - 1));
-    const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, level, true, pokemon.is_shiny, pokemon.ev_hp, Boolean(pokemon.is_golden), pokemon.rarity);
+    const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, level, true, pokemon.is_shiny, pokemon.ev_hp, Boolean(pokemon.is_golden), pokemon.rarity, pokemon.pokemon_id);
     const atk = calculateStat(pokemon.base_atk ?? 50, pokemon.atk_iv, level, false, pokemon.is_shiny, pokemon.ev_atk, Boolean(pokemon.is_golden), pokemon.rarity);
     const def = calculateStat(pokemon.base_def ?? 50, pokemon.def_iv, level, false, pokemon.is_shiny, pokemon.ev_def, Boolean(pokemon.is_golden), pokemon.rarity);
     const spd = calculateStat(pokemon.base_spd ?? 50, pokemon.spd_iv, level, false, pokemon.is_shiny, pokemon.ev_spe, Boolean(pokemon.is_golden), pokemon.rarity);
@@ -7004,7 +7048,7 @@ function useExpCandy(userId, itemName, amount = 1) {
     const experience = pokemon.experience + used * perCandy;
     let level = pokemon.level;
     while (level < 100 && experience >= experienceForNextLevel(level)) level += 1;
-    const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, level, true, pokemon.is_shiny, pokemon.ev_hp, Boolean(pokemon.is_golden), pokemon.rarity);
+    const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, level, true, pokemon.is_shiny, pokemon.ev_hp, Boolean(pokemon.is_golden), pokemon.rarity, pokemon.pokemon_id);
     const atk = calculateStat(pokemon.base_atk ?? 50, pokemon.atk_iv, level, false, pokemon.is_shiny, pokemon.ev_atk, Boolean(pokemon.is_golden), pokemon.rarity);
     const def = calculateStat(pokemon.base_def ?? 50, pokemon.def_iv, level, false, pokemon.is_shiny, pokemon.ev_def, Boolean(pokemon.is_golden), pokemon.rarity);
     const spd = calculateStat(pokemon.base_spd ?? 50, pokemon.spd_iv, level, false, pokemon.is_shiny, pokemon.ev_spe, Boolean(pokemon.is_golden), pokemon.rarity);
@@ -7062,7 +7106,7 @@ function awardPokemonEvs(userId, catchIds, stat, amount = EV_PER_BATTLE, { apply
         bonus: powerStat ? { stat: powerStat, gained: bonusGained, item: pokemon.held_item } : null,
       });
       if (!gained && !bonusGained) continue;
-      const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, pokemon.level, true, pokemon.is_shiny, evs.hp, Boolean(pokemon.is_golden), pokemon.rarity);
+      const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, pokemon.level, true, pokemon.is_shiny, evs.hp, Boolean(pokemon.is_golden), pokemon.rarity, pokemon.pokemon_id);
       const atk = calculateStat(pokemon.base_atk ?? 50, pokemon.atk_iv, pokemon.level, false, pokemon.is_shiny, evs.atk, Boolean(pokemon.is_golden), pokemon.rarity);
       const def = calculateStat(pokemon.base_def ?? 50, pokemon.def_iv, pokemon.level, false, pokemon.is_shiny, evs.def, Boolean(pokemon.is_golden), pokemon.rarity);
       const spd = calculateStat(pokemon.base_spd ?? 50, pokemon.spd_iv, pokemon.level, false, pokemon.is_shiny, evs.spe, Boolean(pokemon.is_golden), pokemon.rarity);
@@ -8838,7 +8882,7 @@ function stockMarketPokemon(pokemonId, quantity, price, isShiny = false) {
     const spaIv = atkIv;
     const spdefIv = defIv;
     const spdIv = Math.floor(Math.random() * 32);
-    const maxHp = calculateStat(pokemon.base_hp, hpIv, 1, true, isShiny);
+    const maxHp = calculateStat(pokemon.base_hp, hpIv, 1, true, isShiny, 0, false, null, pokemon.id);
     const inserted = insert.run(
       sellerId,
       pokemon.id,
@@ -11861,7 +11905,7 @@ function eatBuddyBerry(userId, itemName, amount = 1) {
     if (!takeUserItem(userId, itemName, eaten)) return { error: 'not_enough_items' };
     const evs = Object.fromEntries(EV_STATS.map((key) => [key, pokemon[`ev_${key}`] || 0]));
     evs[entry.evStat] = after;
-    const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, pokemon.level, true, pokemon.is_shiny, evs.hp, Boolean(pokemon.is_golden), pokemon.rarity);
+    const maxHp = calculateStat(pokemon.base_hp ?? 50, pokemon.hp_iv, pokemon.level, true, pokemon.is_shiny, evs.hp, Boolean(pokemon.is_golden), pokemon.rarity, pokemon.pokemon_id);
     const atk = calculateStat(pokemon.base_atk ?? 50, pokemon.atk_iv, pokemon.level, false, pokemon.is_shiny, evs.atk, Boolean(pokemon.is_golden), pokemon.rarity);
     const def = calculateStat(pokemon.base_def ?? 50, pokemon.def_iv, pokemon.level, false, pokemon.is_shiny, evs.def, Boolean(pokemon.is_golden), pokemon.rarity);
     const spd = calculateStat(pokemon.base_spd ?? 50, pokemon.spd_iv, pokemon.level, false, pokemon.is_shiny, evs.spe, Boolean(pokemon.is_golden), pokemon.rarity);

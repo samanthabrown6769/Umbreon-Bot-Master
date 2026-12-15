@@ -8117,7 +8117,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           return;
         }
         const activeFx = playerState.battle ? battleFx.fx(playerState.battle.mon) : null;
-        if (playerState.hp >= playerState.pokemon.max_hp && !activeFx?.status) {
+        if (playerState.hp >= playerState.pokemon.max_hp && !activeFx?.status && !(activeFx?.confuse > 0)) {
           await interaction.reply({
             content: `**${playerState.pokemon.name}** is already at full health with no status condition.`,
             ephemeral: true,
@@ -8135,6 +8135,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
         if (playerState.battle) {
           playerState.battle.mon.hp = playerState.hp;
           battleFx.cureStatus(playerState.battle.mon);
+          activeFx.confuse = 0;
         }
         await interaction.update({
           embeds: [createWorldBossPanelEmbed(currentBoss, {

@@ -27,6 +27,83 @@ function mon(name, types) {
   return { name, types, hp: 100, max_hp: 100, atk: 50, def: 50, spd: 50, level: 50 };
 }
 
+test('Full Restore cures major status and confusion even at full HP', async () => {
+  const action = extract(indexSource, "      if (action === 'restore') {", "\n      if (action === 'revive') {");
+  for (const [status, confusion, hp, expectedUse, hasItem = true] of [
+    ['tox', 3, 100, true], [null, 2, 100, true], [null, 0, 100, false],
+    [null, 0, 50, true], ['slp', 0, 0, false], ['par', 1, 50, false, false],
+  ]) {
+    const pokemon = { name: 'Test', max_hp: 100 };
+    const battleMon = { hp, fx: { status, confuse: confusion, sleep: 2, tox: 3 } };
+    let consumed = 0;
+    let updated = false;
+    const ctx = vm.createContext({
+      action: 'restore', playerState: { pokemon, hp, battle: { mon: battleMon }, moves: [] },
+      battleFx: battle, playerId: 'player', takeUserItem: () => { if (hasItem) consumed += 1; return hasItem; },
+      interaction: { user: {}, channel: {}, reply: async () => {}, update: async () => { updated = true; } },
+      EMOJIS: { fullrestore: 'restore' }, PREFIX: '.', currentBoss: {}, boss: { id: 1 },
+      playerTeam: [], faintedTeam: new Set(), createWorldBossPanelEmbed: () => ({}),
+      createWorldBossPlayerMoveRows: () => [], createWorldBossSwitchRows: () => [],
+      createWorldBossForfeitRow: () => [],
+    });
+    vm.runInContext(`async function run() { ${action} }`, ctx);
+    await ctx.run();
+    assert.equal(consumed, Number(expectedUse));
+    assert.equal(updated, expectedUse);
+    if (expectedUse) {
+      assert.equal(ctx.playerState.hp, 100);
+      assert.equal(battleMon.hp, 100);
+      assert.equal(battleMon.fx.status, null);
+      assert.equal(battleMon.fx.confuse, 0);
+      assert.equal(battleMon.fx.sleep, 0);
+      assert.equal(battleMon.fx.tox, 0);
+    } else if (!hasItem) {
+      assert.equal(battleMon.fx.status, status);
+      assert.equal(battleMon.fx.confuse, confusion);
+      assert.equal(ctx.playerState.hp, hp);
+    }
+  }
+});
+
+test('Gigantamax HP is doubled for new and existing forms without changing other stats', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, slug TEXT, name TEXT, base_hp INTEGER);
+      INSERT INTO pokemon_forms VALUES
+        (1, 'charizard', 'Charizard', 78), (2, 'charizard-gmax', 'Charizard Gmax', 78),
+        (3, 'eternatus-eternamax', 'Eternatus Eternamax', 255);
+      CREATE TABLE catches (id INTEGER PRIMARY KEY, pokemon_id INTEGER, level INTEGER, hp INTEGER,
+        max_hp INTEGER, hp_iv INTEGER, ev_hp INTEGER, is_shiny INTEGER, is_golden INTEGER, rarity TEXT);
+      CREATE TABLE market (pokemon_id INTEGER, hp INTEGER, max_hp INTEGER);
+      CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
+    `);
+    const ctx = vm.createContext({ db, SHINY_STAT_MULTIPLIER: 1.05 });
+    vm.runInContext(extract(dbSource, 'function calculateStat(', '\nconst DUPLICATE_CATCH_STATE_FIELDS'), ctx);
+    for (const shiny of [false, true]) {
+      const base = ctx.calculateStat(78, 31, 50, true, shiny, 100, false, 'Common', 1);
+      assert.equal(ctx.calculateStat(78, 31, 50, true, shiny, 100, false, 'Common', 2), 2 * base);
+      assert.equal(ctx.calculateStat(78, 31, 50, false, shiny, 100, false, 'Common', 2),
+        ctx.calculateStat(78, 31, 50, false, shiny, 100, false, 'Common', 1));
+    }
+    assert.equal(ctx.calculateStat(255, 0, 50, true, false, 0, false, 'Gmax', 3),
+      ctx.calculateStat(255, 0, 50, true));
+    const oldMax = ctx.calculateStat(78, 20, 50, true);
+    db.prepare('INSERT INTO catches VALUES (?, ?, 50, ?, ?, 20, 0, 0, 0, ?)').run(1, 2, oldMax, oldMax, 'Common');
+    db.prepare('INSERT INTO catches VALUES (?, ?, 50, ?, ?, 20, 0, 0, 0, ?)').run(2, 2, 0, oldMax, 'Gmax');
+    db.prepare('INSERT INTO catches VALUES (?, ?, 50, ?, ?, 20, 0, 0, 0, ?)').run(3, 1, oldMax, oldMax, 'Gmax');
+    db.exec('INSERT INTO market VALUES (2, 5, 10), (1, 5, 10)');
+    vm.runInContext(extract(dbSource, 'function migrateGigantamaxHp()', '\nmigrateGigantamaxHp();'), ctx);
+    ctx.migrateGigantamaxHp();
+    ctx.migrateGigantamaxHp();
+    assert.deepEqual(db.prepare('SELECT hp, max_hp FROM catches ORDER BY id').all(), [
+      { hp: oldMax * 2, max_hp: oldMax * 2 }, { hp: 0, max_hp: oldMax * 2 }, { hp: oldMax, max_hp: oldMax },
+    ]);
+    assert.deepEqual(db.prepare('SELECT hp, max_hp FROM market ORDER BY pokemon_id').all(),
+      [{ hp: 5, max_hp: 10 }, { hp: 10, max_hp: 20 }]);
+  } finally { db.close(); }
+});
+
 test('box egg rewards are tripled without changing drop chances', () => {
   for (const boxName of ['Rare Box', 'Super Rare Box', 'Legendary Box']) {
     assert.deepEqual(BOXES[boxName].eggs, [BOXES[boxName].eggs[0], 1, 3]);
@@ -401,8 +478,8 @@ test('perfect IV migration updates existing stats once and preserves fainted HP'
     db.exec(`
       CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
       CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER,
-        base_def INTEGER, base_spd INTEGER);
-      INSERT INTO pokemon_forms VALUES (1, 80, 90, 100, 110);
+        base_def INTEGER, base_spd INTEGER, slug TEXT, name TEXT);
+      INSERT INTO pokemon_forms VALUES (1, 80, 90, 100, 110, 'test', 'Test');
       CREATE TABLE catches (id INTEGER PRIMARY KEY, pokemon_id INTEGER, level INTEGER, hp INTEGER,
         max_hp INTEGER, atk INTEGER, def INTEGER, spd INTEGER, hp_iv INTEGER, atk_iv INTEGER,
         def_iv INTEGER, spd_iv INTEGER, ev_hp INTEGER, ev_atk INTEGER, ev_def INTEGER, ev_spe INTEGER,
@@ -440,8 +517,8 @@ test('perfect IV migration rolls back stat updates and its flag on failure', () 
   try {
     db.exec(`
       CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
-      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER);
-      INSERT INTO pokemon_forms VALUES (1, 50, 50, 50, 50);
+      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER, slug TEXT, name TEXT);
+      INSERT INTO pokemon_forms VALUES (1, 50, 50, 50, 50, 'test', 'Test');
       CREATE TABLE catches (id INTEGER PRIMARY KEY, pokemon_id INTEGER, level INTEGER, hp INTEGER, max_hp INTEGER,
         atk INTEGER, def INTEGER, spd INTEGER, hp_iv INTEGER, atk_iv INTEGER, def_iv INTEGER, spd_iv INTEGER,
         ev_hp INTEGER, ev_atk INTEGER, ev_def INTEGER, ev_spe INTEGER, is_shiny INTEGER, is_golden INTEGER, rarity TEXT);
@@ -4023,8 +4100,8 @@ test('Eevee evolves with every specified stone from inventory or while held', as
 test('vitamins raise the correct buddy EV, refresh stats and sync copies without power-item bonuses', () => {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER);
-    INSERT INTO pokemon_forms VALUES (1, 50, 50, 50, 50);
+    CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER, slug TEXT, name TEXT);
+    INSERT INTO pokemon_forms VALUES (1, 50, 50, 50, 50, 'buddy', 'Buddy');
     CREATE TABLE catches (
       id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, name TEXT, rarity TEXT, is_shiny INTEGER,
       is_golden INTEGER, level INTEGER, experience INTEGER, hp_iv INTEGER, atk_iv INTEGER, def_iv INTEGER,
@@ -4074,14 +4151,21 @@ test('vitamins raise the correct buddy EV, refresh stats and sync copies without
   const [training] = ctx.awardPokemonEvs('user', [1], 'spe', 9);
   assert.equal(training.bonus.gained, 8);
   assert.equal(db.prepare('SELECT ev_atk FROM catches WHERE id=1').get().ev_atk, 18);
+  db.exec("UPDATE pokemon_forms SET slug = 'buddy-gmax', name = 'Buddy Gmax' WHERE id = 1");
+  const gmaxHp = ctx.calculateStat(50, 0, 100, true, false, 10, false, 'Common', 1);
+  db.prepare('UPDATE catches SET hp = ?, max_hp = ?').run(gmaxHp, gmaxHp);
+  db.prepare('UPDATE user_items SET amount = 1 WHERE item_name = ?').run('HP Up');
+  ctx.useBuddyVitamin('user', 'HP Up');
+  assert.equal(db.prepare('SELECT max_hp FROM catches WHERE id = 1').get().max_hp,
+    2 * ctx.calculateStat(50, 0, 100, true, false, 20, false, 'Common'));
   db.close();
 });
 
 test('vitamins consume only useful quantities, respect EV caps and reject missing inventory', () => {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER);
-    INSERT INTO pokemon_forms VALUES (1,50,50,50,50);
+    CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER, slug TEXT, name TEXT);
+    INSERT INTO pokemon_forms VALUES (1,50,50,50,50,'buddy','Buddy');
     CREATE TABLE catches (
       id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, name TEXT, rarity TEXT, is_shiny INTEGER,
       is_golden INTEGER, level INTEGER, hp_iv INTEGER, atk_iv INTEGER, def_iv INTEGER, spd_iv INTEGER,
