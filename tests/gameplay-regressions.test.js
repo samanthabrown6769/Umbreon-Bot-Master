@@ -375,7 +375,7 @@ test('vote rewards and preview include next-streak milestones and Patreon bonuse
     new RegExp(`Your next vote:\\*\\* :coin: ${bonusToday ? 9 : 8} `));
 });
 
-test('egg ability progress only uses the buddy and stacks with the global hatch bonus', async () => {
+test('egg ability progress uses the buddy or team and stacks with the global hatch bonus', async () => {
   const db = new Database(':memory:');
   try {
     db.exec(`
@@ -399,14 +399,19 @@ test('egg ability progress only uses the buddy and stacks with the global hatch 
     }
 
     let buddy = null;
+    let team = [];
     let fetched = 0;
     Object.assign(ctx, {
       getUserBuddy: () => buddy,
+      getUserTeam: () => team,
       fetchPokemonAbilities: async () => { fetched += 1; return [{ name: 'Flame Body', hidden: false }]; },
       console,
     });
     vm.runInContext(extract(indexSource, 'const EGG_BOOST_ABILITIES =', '\nfunction getOverworldEncounterMultiplier('), ctx);
     assert.equal(await ctx.hasEggBoostAbility('player'), false);
+    team = [{ id: 2, pokemon_id: 2, ability: 'Flame Body' }];
+    assert.equal(await ctx.hasEggBoostAbility('player'), true);
+    team = [];
     buddy = { id: 1, pokemon_id: 1, ability: 'Magma Armor' };
     assert.equal(await ctx.hasEggBoostAbility('player'), true);
     buddy = { id: 2, pokemon_id: 2, ability: 'Other' };
@@ -417,6 +422,30 @@ test('egg ability progress only uses the buddy and stacks with the global hatch 
   } finally {
     db.close();
   }
+});
+
+test('overworld abilities resolve from the buddy or team', async () => {
+  const ctx = vm.createContext({
+    fetchPokemonAbilities: async () => [{ name: 'Swarm', hidden: false }],
+  });
+  let buddy = null;
+  let team = [];
+  Object.assign(ctx, {
+    getUserBuddy: () => buddy,
+    getUserTeam: () => team,
+  });
+  vm.runInContext(extract(indexSource, 'function getLeadOverworldAbility(', '\nconst EGG_BOOST_ABILITIES'), ctx);
+  assert.equal(await ctx.resolveLeadOverworldAbility('player'), '');
+  buddy = { id: 1, pokemon_id: 1, ability: 'Illuminate' };
+  assert.equal(await ctx.resolveLeadOverworldAbility('player'), 'illuminate');
+  buddy = null;
+  team = [{ id: 2, pokemon_id: 2, ability: 'Arena Trap' }];
+  assert.equal(await ctx.resolveLeadOverworldAbility('player'), 'arena-trap');
+  team = [{ id: 3, pokemon_id: 3, ability: 'Suction Cups' }];
+  assert.equal(await ctx.resolveLeadOverworldAbility('player'), 'suction-cups');
+  vm.runInContext(extract(indexSource, 'function getFishingAbilityMultiplier(', '\n// Fills'), ctx);
+  assert.equal(ctx.getFishingAbilityMultiplier('suction-cups'), 2);
+  assert.equal(ctx.getFishingAbilityMultiplier('sticky-hold'), 2);
 });
 
 test('gameplay override users have a displayed and applied 100% catch rate', () => {
@@ -6100,15 +6129,15 @@ test('ordinary Legendary and event rolls use their fixed base thresholds', () =>
   assert.equal(ctx.chooseEncounterRarity('normal', true, 0), 'Legendary');
   roll = 1 / 250;
   assert.equal(ctx.chooseEncounterRarity('normal', true, 0), 'Common');
-  assert.equal(ctx.getEventSpawnChance(), 1 / 150);
-  assert.equal(ctx.getEventSpawnChance(50), 1 / 150);
-  assert.equal(ctx.getEventSpawnChance(0, 30, true), 1 / 150);
-  assert.equal(ctx.getEventSpawnChance(50, 30, true), 1 / 150);
+  assert.equal(ctx.getEventSpawnChance(), 1 / 300);
+  assert.equal(ctx.getEventSpawnChance(50), 1 / 300);
+  assert.equal(ctx.getEventSpawnChance(0, 30, true), 1 / 300);
+  assert.equal(ctx.getEventSpawnChance(50, 30, true), 1 / 300);
   const shinyRate = 0.001 * 1.5 * (1 / (1 - 1 / 100));
   assert.equal(ctx.getChanceFromFlooredOdds(shinyRate), 1 / 660);
 });
 
-test('event shiny targets use a 1-in-300 base rate for all users', () => {
+test('event shiny targets use a 1-in-500 base rate for all users', () => {
   const ctx = vm.createContext({});
   vm.runInContext(
     extract(indexSource, 'const EVENT_TICKET_SHINY_RATES = Object.freeze({', '\nconst CATCHBOT_GOLDEN_BASE_CHANCE')
@@ -6116,8 +6145,8 @@ test('event shiny targets use a 1-in-300 base rate for all users', () => {
     ctx
   );
   const rates = JSON.parse(JSON.stringify(ctx.rates));
-  assert.equal(rates.standard.event, 1 / 300);
-  assert.equal(rates.patreon.event, 1 / 300);
+  assert.equal(rates.standard.event, 1 / 500);
+  assert.equal(rates.patreon.event, 1 / 500);
 });
 
 test('specific help lookup matches command names, subcommands, and aliases', () => {
@@ -7541,11 +7570,11 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     rolls = [0, selectionRoll];
     return ctx.rollSpawn('water', 'user', rod, options);
   };
-  rolls = [1 / 150 - 1e-10, 0];
+  rolls = [1 / 300 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).id, 1);
-  rolls = [1 / 150 - 1e-10, 0];
+  rolls = [1 / 300 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, true);
-  rolls = [1 / 150, 0.5, 1];
+  rolls = [1 / 300, 0.5, 1];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, undefined);
   rolls = [ctx.getEventSpawnChance(5) - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 1);
@@ -7650,7 +7679,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   bonusActive = false;
 
   // A non-event encounter above the fixed event threshold stays non-shiny.
-  rolls = [1 / 150 + 1e-10, 0.5, 0.001];
+  rolls = [1 / 300 + 1e-10, 0.5, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false);
   ticket = false;
   rolls = [0.5, 0.001];

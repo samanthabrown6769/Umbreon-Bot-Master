@@ -698,7 +698,7 @@ function getChanceFromFlooredOdds(chance) {
   return 1 / Math.max(1, flooredDenominator);
 }
 
-const EVENT_SPAWN_ODDS = 150;
+const EVENT_SPAWN_ODDS = 300;
 function getEventSpawnChance() {
   return 1 / EVENT_SPAWN_ODDS;
 }
@@ -714,6 +714,7 @@ const eventSpeciesName = (id) => db.prepare('SELECT species_name FROM pokemon_fo
 function buildEventSpawnData(event) {
   eventSpawnFormIds = Array.from(new Set(
     event.pokemon.flatMap((eventPokemon) =>
+      eventPokemon.eggOnly ? [] :
       eventPokemon.matchNames.flatMap((matchName) => {
         const normalizedName = matchName.toLowerCase().replace(/[^a-z0-9]/g, '');
         return findPokemonForms(matchName, 50)
@@ -725,7 +726,7 @@ function buildEventSpawnData(event) {
       })
     )
   ));
-  eventSpawnEntries = event.pokemon.map((eventPokemon) => {
+  eventSpawnEntries = event.pokemon.filter((eventPokemon) => !eventPokemon.eggOnly).map((eventPokemon) => {
     const names = eventPokemon.matchNames.map((name) => name.toLowerCase().replace(/[^a-z0-9]/g, ''));
     const ids = Array.from(new Set(eventPokemon.matchNames.flatMap((matchName) =>
       findPokemonForms(matchName, 50)
@@ -2044,43 +2045,64 @@ async function fetchPokemonAbilities(formId) {
 }
 
 function getLeadOverworldAbility(userId) {
-  const ability = getUserBuddy(userId)?.ability;
-  return String(ability || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const buddy = getUserBuddy(userId);
+  const team = getUserTeam(userId);
+  const candidates = [buddy, ...team].filter(Boolean);
+  for (const mon of candidates) {
+    const ability = String(mon.ability || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    if (ability) return ability;
+  }
+  return '';
 }
 
 async function resolveLeadOverworldAbility(userId) {
   const buddy = getUserBuddy(userId);
-  const storedAbility = getLeadOverworldAbility(userId);
-  if (storedAbility) return storedAbility;
-  if (!buddy) return '';
-  try {
-    const abilities = await fetchPokemonAbilities(buddy.form_id || buddy.pokemon_id);
-    return String((abilities.find((entry) => !entry.hidden) || abilities[0]).name)
-      .toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  } catch (error) {
-    console.error(`Failed to resolve overworld ability for buddy ${buddy.id}:`, error);
-    return '';
+  const team = getUserTeam(userId);
+  const candidates = [buddy, ...team].filter(Boolean);
+  const seenIds = new Set();
+  for (const mon of candidates) {
+    if (seenIds.has(mon.id)) continue;
+    seenIds.add(mon.id);
+    const storedAbility = String(mon.ability || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    if (storedAbility) return storedAbility;
+    if (!mon.form_id && !mon.pokemon_id) continue;
+    try {
+      const abilities = await fetchPokemonAbilities(mon.form_id || mon.pokemon_id);
+      const ability = String((abilities.find((entry) => !entry.hidden) || abilities[0])?.name || '')
+        .toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      if (ability) return ability;
+    } catch (error) {
+      console.error(`Failed to resolve overworld ability for catch ${mon.id}:`, error);
+    }
   }
+  return '';
 }
 
 const EGG_BOOST_ABILITIES = new Set(['magma-armor', 'flame-body']);
 
-// Only the buddy's ability affects Egg progress.
+// The buddy's or any team Pokémon's ability affects Egg progress.
 async function hasEggBoostAbility(userId) {
-  const mon = getUserBuddy(userId);
-  if (!mon) return false;
-  let ability = String(mon.ability || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  if (!ability) {
-    try {
-      const abilities = await fetchPokemonAbilities(mon.form_id || mon.pokemon_id);
-      ability = String((abilities.find((entry) => !entry.hidden) || abilities[0]).name)
-        .toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    } catch (error) {
-      console.error(`Failed to resolve egg-boost ability for catch ${mon.id}:`, error);
-      return false;
+  const buddy = getUserBuddy(userId);
+  const team = getUserTeam(userId);
+  const candidates = [buddy, ...team].filter(Boolean);
+  const seenIds = new Set();
+  for (const mon of candidates) {
+    if (seenIds.has(mon.id)) continue;
+    seenIds.add(mon.id);
+    let ability = String(mon.ability || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    if (!ability) {
+      try {
+        const abilities = await fetchPokemonAbilities(mon.form_id || mon.pokemon_id);
+        ability = String((abilities.find((entry) => !entry.hidden) || abilities[0])?.name || '')
+          .toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      } catch (error) {
+        console.error(`Failed to resolve egg-boost ability for catch ${mon.id}:`, error);
+        continue;
+      }
     }
+    if (EGG_BOOST_ABILITIES.has(ability)) return true;
   }
-  return EGG_BOOST_ABILITIES.has(ability);
+  return false;
 }
 
 function getOverworldEncounterMultiplier(ability) {
@@ -4982,8 +5004,8 @@ const BASE_SHINY_RATE = 1 / 3000;
 // Incense: +10% shiny encounter rate and +10% promo item drop rate while context charges last.
 const INCENSE_BOOST = 1.1;
 const EVENT_TICKET_SHINY_RATES = Object.freeze({
-  patreon: { event: 1 / 300 },
-  standard: { event: 1 / 300 },
+  patreon: { event: 1 / 500 },
+  standard: { event: 1 / 500 },
 });
 const CATCHBOT_GOLDEN_BASE_CHANCE = 1 / 250000;
 const CATCHBOT_LEGENDARY_DENOMINATORS = Object.freeze([

@@ -49,6 +49,7 @@ module.exports = {
       patreonOnly: true,
       checklistDisplay: '<:1235:1580946077043916930> Shiny Smeargle <:patreonlogo:1573357109058470039>' },
     { key: 'floette_eternal', name: 'Floette Eternal', matchNames: ['Floette Eternal'], shiny: false,
+      eggOnly: true,
       checklistDisplay: '<:8191:1580946074573733958> Floette Eternal (`egg hatch`)' },
     { key: 'primal_kyogre', name: 'Primal Kyogre', matchNames: ['Kyogre Primal', 'Primal Kyogre'], shiny: false,
       fishOnly: true,
