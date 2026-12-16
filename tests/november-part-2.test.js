@@ -146,6 +146,41 @@ test('all event checklist entries resolve to the requested spawn forms and regis
   }
 });
 
+test('active checklist encounter variants use event classification and event shiny catch rates', () => {
+  let open = true;
+  const ctx = vm.createContext({
+    halloweenEvent: nextEvent,
+    isEventOpen: () => open,
+    getRaritySettings: () => [
+      { name: 'Common', encounter_rate: 70, catch_chance: 70 },
+      { name: 'Shiny', catch_chance: 64 },
+      { name: 'Event Shiny', catch_chance: 0 },
+    ],
+  });
+  vm.runInContext(extract(indexSource, 'function getEventPokemonKey(', '\nconst PREMIERBALL_RATES ='), ctx);
+  vm.runInContext(extract(indexSource, 'function isEventChecklistSpawn(', '\nconst exploreCatalogCache'), ctx);
+  vm.runInContext(extract(indexSource, 'const HELD_ITEM_CATCH_RATES =', '\nfunction '), ctx);
+  vm.runInContext(extract(indexSource, 'const PREMIERBALL_RATES =', '\nfunction getCatchCoinReward('), ctx);
+  for (const entry of nextEvent.pokemon) {
+    const target = { name: entry.matchNames[0], rarity: 'Common', isShiny: entry.shiny };
+    const classified = ctx.classifyEventEncounter(target);
+    assert.equal(classified.isEventSpawn, true, entry.key);
+    assert.equal(classified.isEventShiny, entry.shiny, entry.key);
+    if (entry.shiny) {
+      const info = ctx.getRarityInfo('Common', 'Shiny', true, classified.isEventShiny);
+      assert.equal(info.catchChance, 0, entry.key);
+      assert.equal(ctx.getBallCatchRate('pb', { bonus: 10 }, classified, 'Shiny', info.catchChance, 0, 0), 10, entry.key);
+      assert.equal(ctx.getBallCatchRate('prb', { bonus: 50 }, { ...classified, heldItem: 'Nugget' }, 'Shiny', info.catchChance, 0, 0), 100, entry.key);
+    }
+    assert.equal(ctx.classifyEventEncounter({ ...target, isShiny: !entry.shiny }).isEventSpawn, undefined, entry.key);
+    assert.equal(ctx.classifyEventEncounter({ ...target, isGolden: true }).isEventSpawn, undefined, entry.key);
+  }
+  open = false;
+  assert.equal(ctx.classifyEventEncounter({ name: 'Cubone', rarity: 'Common', isShiny: true }).isEventShiny, undefined);
+  const encounter = extract(indexSource, 'async function askForBall(', '\nasync function ');
+  assert.ok(encounter.indexOf('target = classifyEventEncounter(target)') < encounter.indexOf('const rarityData = getRarityInfo('));
+});
+
 test('only Patreon ticket holders spawn Shiny Oricorio and Walking Wake spawns only while fishing', () => {
   const db = catalogDatabase();
   try {

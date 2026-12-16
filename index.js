@@ -4563,6 +4563,17 @@ function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false 
   return resolveSprite(variants.normal);
 }
 
+function getChamberIcon(config, channel) {
+  const sprite = getPokemonSpriteEmoji(
+    { name: config.name, slug: config.megaSlug }, channel, { requireUsable: true }
+  );
+  if (sprite) return sprite;
+  const icon = resolveFactionServerEmoji(config.icon, channel);
+  const match = icon.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
+  if (!match) return icon;
+  return canUseCachedEmoji(client.emojis?.cache?.get?.(match[1]), channel) ? icon : '';
+}
+
 function formatFactionFavorites(factionKey) {
   return `${getFactionFavorites(factionKey)
     .map((entry) => getPokemonSpriteEmoji({ name: entry.species_name }) || entry.species_name)
@@ -5747,7 +5758,14 @@ function rollSpawn(
 }
 
 function isEventChecklistSpawn(pokemon) {
-  return Boolean(getEventPokemonKey(pokemon));
+  return !pokemon.isGolden && !pokemon.is_golden
+    && String(pokemon.rarity).toLowerCase() !== 'golden'
+    && Boolean(getEventPokemonKey(pokemon));
+}
+
+function classifyEventEncounter(pokemon) {
+  if (!isEventOpen(halloweenEvent) || !isEventChecklistSpawn(pokemon)) return pokemon;
+  return { ...pokemon, isEventSpawn: true, isEventShiny: Boolean(pokemon.isShiny) };
 }
 
 const exploreCatalogCache = new Map();
@@ -9911,7 +9929,7 @@ function buildRareEncounterAlert(target, options) {
   }) : null;
   const rarityEmoji = getRarityEmojis(catchDisplayRarity, target.name, target.isShiny, target.isGolden || target.is_golden);
   const label = target.isShiny ? `Shiny ${target.name}` : target.isGolden || target.is_golden ? `Golden ${target.name}` : target.name;
-  const category = target.isShiny ? 'Shiny' : isEvent ? 'event' : 'Legendary';
+  const category = isEvent ? 'event' : target.isShiny ? 'Shiny' : 'Legendary';
   const embed = new EmbedBuilder()
     .setColor(isEvent ? EVENT_EMBED_COLOR : getRarityColor(target.rarity, target.name, target.isShiny))
     .setTitle(`${rarityEmoji ? `${rarityEmoji} ` : ''}${label}${dexNumber != null ? ` #${dexNumber}` : ''}`)
@@ -9921,7 +9939,7 @@ function buildRareEncounterAlert(target, options) {
       (options.allowAnyUserCatch ? '\nBased on the encounter initiator’s bonuses.' : '')
     );
   return {
-    content: `<@${userId}> ${isEvent && !target.isShiny ? 'an' : 'a'} ${category} Pokémon has appeared!`,
+    content: `<@${userId}> ${isEvent ? 'an' : 'a'} ${category} Pokémon has appeared!`,
     allowedMentions: { users: [userId] },
     embeds: [embed],
   };
@@ -10063,6 +10081,7 @@ async function askForBall(
     overworldAbility,
     friskReveal: String(overworldAbility).toLowerCase() === 'frisk',
   };
+  target = classifyEventEncounter(target);
   if (mode === 'catch' && counterSource === 'pokemon') {
     const researchTools = applyResearchTools(userId);
     target.researchToolBoosts = researchTools.boosts;
@@ -10160,7 +10179,7 @@ async function askForBall(
         ? `🔬 Research tool consumed: ${target.researchToolsConsumed.join(', ')}\n`
         : '') +
       `${isFishing ? `${getFishingRodEmoji(user)} Rod used: **${user.fish_rods}**\n` : ''}` +
-      `\n**${target.isShiny && !target.isEventShiny && (!target.shinyMode || target.shinyMode === 'full-odds') ? 'Full Odds Shiny' : catchDisplayRarity} ` +
+      `\n**${target.isEventShiny ? 'Event Shiny' : target.isShiny && (!target.shinyMode || target.shinyMode === 'full-odds') ? 'Full Odds Shiny' : catchDisplayRarity} ` +
       `(${rarityData.rateText})**\n` +
       catchRateText +
       `${Array.isArray(target.types) && target.types.length ? `Type: ${formatTypes(target.types)}\n` : ''}` +
@@ -11565,7 +11584,8 @@ async function runMegaChamberGauntlet(message, userId, config) {
   let resultSummary = '';
   let awaitingContinue = false;
   const field = createBattleField();
-  const log = [`🏟️ **Challenging the ${config.icon} ${config.name} Chamber!**`];
+  const chamberIcon = getChamberIcon(config, message.channel);
+  const log = [`🏟️ **Challenging the ${chamberIcon ? `${chamberIcon} ` : ''}${config.name} Chamber!**`];
   const roundLabel = (index) => `**Battle ${Math.floor(index / 3) + 1}/3 — Pokémon ${(index % 3) + 1}/3:**`;
   const currentMoves = () => getSelectableMoves(party[partyIndex]);
   const battleComponents = () => awaitingContinue
@@ -11583,7 +11603,7 @@ async function runMegaChamberGauntlet(message, userId, config) {
     const enemy = opponents[opponentIndex];
     const embed = new EmbedBuilder()
       .setColor(finished ? (won ? 0x2ecc71 : 0xe74c3c) : 0x9b59b6)
-      .setTitle(`${config.icon} Mega Chamber Gauntlet: ${config.name}`)
+      .setTitle(`Mega Chamber Gauntlet: ${config.name}`)
       .setDescription(finished
         ? resultSummary || 'No battle rewards were earned.'
         : awaitingContinue
@@ -26506,8 +26526,9 @@ async function handleMessageCreate(message) {
       const chamberText = openChambers.map((config) => {
         const progress = chambers[config.key];
         const required = getChamberRequirement(config, userId);
+        const icon = getChamberIcon(config, message.channel);
         return (
-          `${config.icon} **${config.id}. ${config.name} Chamber** — sacrifice ${config.monReq} ×${required}\n` +
+          `${icon ? `${icon} ` : ''}**${config.id}. ${config.name} Chamber** — sacrifice ${config.monReq} ×${required}\n` +
           `Bank: ${formatMegaChamberSacrifices(progress.sacrifices, required)} • Clears: **${progress.clears}**\n` +
           `Reward: ${stoneLabel(config.rewardStone)} + 15,000 PokéCoins`
         );

@@ -167,6 +167,36 @@ test('Mega sprites use the matching normal and shiny emojis from the requested s
   const pcEnd = source.indexOf('\n      const pageEmbed =', pcStart);
   vm.runInContext(`function renderPcLine(pokemon) { ${source.slice(pcStart, pcEnd)} return lineFor(pokemon); }`, context);
   assert.match(context.renderPcLine({ dex_number: 7004, name: 'Mega Charizard X', rarity: 'Mega' }), /M <:7004:/);
+
+  const dbSource = fs.readFileSync(path.join(__dirname, '..', 'db.js'), 'utf8');
+  const configStart = dbSource.indexOf('const CHAMBER_CONFIG =');
+  const configEnd = dbSource.indexOf('\n// Every Mega Stone', configStart);
+  vm.runInContext(`${dbSource.slice(configStart, configEnd)}\nthis.CHAMBER_CONFIG = CHAMBER_CONFIG;`, context);
+  const chamberKeys = ['gardevoir', 'garchomp', 'blaziken', 'manectric'];
+  Object.assign(context, {
+    command: 'mc', args: [], userId: 'trainer', PREFIX: '.', EmbedBuilder,
+    isChamberOpen: (chamber) => chamberKeys.includes(chamber.key),
+    getUserChambers: () => Object.fromEntries(chamberKeys.map((key) => [key, { sacrifices: 3, clears: 1 }])),
+    getChamberRequirement: () => 10,
+    formatMegaChamberSacrifices: (count, required) => `${count}/${required}`,
+    stoneLabel: (stone) => stone,
+    message: { channel: allowed, reply: (payload) => payload },
+  });
+  const chamberStart = source.indexOf("    if (command === 'mc' || command === 'megachamber') {");
+  const chamberEnd = source.indexOf("\n    if (command === 'mega') {", chamberStart);
+  vm.runInContext(`function renderChambers() { ${source.slice(chamberStart, chamberEnd)} }`, context);
+  const description = context.renderChambers().embeds[0].toJSON().description;
+  for (const number of [7022, 7034, 7016, 7091]) {
+    assert.ok(description.includes(`<:${number}:${1581425169000000000n + BigInt(number)}>`));
+  }
+  assert.doesNotMatch(description, /15809842\d+/);
+  context.message.channel = noExternal;
+  const inaccessible = context.renderChambers().embeds[0].toJSON().description;
+  assert.doesNotMatch(inaccessible, /<:\d+:\d+>/);
+  assert.match(inaccessible, /\*\*13\. Mega Gardevoir Chamber\*\*/);
+  assert.match(inaccessible, /Bank: 3\/10 • Clears: \*\*1\*\*/);
+  assert.equal(context.getChamberIcon({ name: 'Mega Charizard Y', icon: custom.toString() }, allowed), custom.toString());
+  assert.equal(context.getChamberIcon({ name: 'Mega Charizard Y', icon: '💎' }, noExternal), '💎');
 });
 
 test('Pokédex restores released Mega and Gmax variants and keeps other forms event-limited', async () => {

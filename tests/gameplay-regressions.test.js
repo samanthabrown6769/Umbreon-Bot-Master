@@ -2087,6 +2087,12 @@ test('successful catches and spawn encounters show the Pokémon image in one emb
   assert.doesNotMatch(spawnEmbed.description, /🎟️/);
   assert.equal(spawnEmbed.image.url, 'https://example.test/combee.png');
   assert.equal(spawnEmbed.thumbnail, undefined);
+  spawnContext.target.isShiny = true;
+  spawnContext.target.isEventShiny = true;
+  assert.match(spawnContext.buildSpawnEmbed().description, /\*\*Event Shiny /);
+  spawnContext.target.isEventShiny = false;
+  assert.match(spawnContext.buildSpawnEmbed().description, /\*\*Full Odds Shiny /);
+  spawnContext.target.isShiny = false;
   spawnContext.isFishing = true;
   for (const [rod, emoji] of [['Old Rod', 'old'], ['Good Rod', 'good'], ['Super Rod', 'super'], ['Golden Rod', 'golden']]) {
     spawnContext.user.fish_rods = rod;
@@ -9404,6 +9410,9 @@ test('rare encounter alerts handle shiny, event, no sales, and shared encounters
   const event = ctx.buildRareEncounterAlert({ id: 1, name: 'Diglett', rarity: 'Common', event: true }, options);
   assert.match(event.content, /an? event Pokémon/);
   assert.equal(event.embeds[0].toJSON().color, 0xabcdef);
+  const eventShiny = ctx.buildRareEncounterAlert({ id: 1, name: 'Diglett', rarity: 'Common', isShiny: true, event: true }, options);
+  assert.equal(eventShiny.content, '<@123> an event Pokémon has appeared!');
+  assert.equal(eventShiny.embeds[0].toJSON().color, 0xabcdef);
   const encounter = extract(indexSource, 'async function askForBall(', '\nasync function ');
   assert.match(encounter, /message\.channel\.send\(rareAlert\)/);
   assert.match(encounter, /message\.channel\.send\(heldItemAlert\)/);
