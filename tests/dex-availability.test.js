@@ -540,15 +540,21 @@ test('dex promos include configured promotions independently of their schedule',
 test('dex search resolves upcoming Goldens and special forms by name and number', async () => {
   const catalog = require('../data/pokemon-catalog.json');
   const numbers = getPokemonDexNumbers(catalog);
-  const releases = getDexReleaseAllowlist({
-    forms: catalog,
-    events: require('../events').EVENTS,
-    now: Date.parse('2026-12-12T00:00:00Z'),
-    chambers: [{ pokemonId: 302 }, { pokemonId: 6, megaSlug: 'charizard-mega-x' }],
-    promos: require('../promo').getDexPromos(),
-    releasedGoldenNames: ['Happiny'],
-  });
   const indexSource = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+  const releaseContext = vm.createContext({
+    db: { prepare: () => ({ all: () => [] }) },
+    getDexReleaseAllowlist: (options) => getDexReleaseAllowlist({ ...options, now: Date.parse('2026-12-12T00:00:00Z') }),
+    ALL_EVENTS: require('../events').EVENTS,
+    CHAMBER_CONFIG: { sableye: { pokemonId: 302 }, charizard: { pokemonId: 6, megaSlug: 'charizard-mega-x' } },
+    getCurrentMegaForms: () => [], getDexPromos: require('../promo').getDexPromos, getPastPromos: () => [],
+    FACTION_TEAMS: {}, SWAP_GOLDEN_EXCLUSIVE: 'None', FISH_EXCLUSIVE_GOLDENS: [],
+    CATCHBOT_GOLDEN_EXCLUSIVES: [], EGG_RARE_HATCHES: [{ name: 'Happiny', isGolden: true }],
+    WORLD_BOSS_BONUS_POKEMON: [], LOTTERY_PAST_GOLDEN_PRIZES: [], LOTTERY_SCHEDULE: {}, EXPLORE_GOLDENS: {},
+  });
+  const releaseStart = indexSource.indexOf('function getCurrentDexReleases(');
+  const releaseEnd = indexSource.indexOf('\nfunction getPokedexEntryEmojis(', releaseStart);
+  vm.runInContext(indexSource.slice(releaseStart, releaseEnd), releaseContext);
+  const releases = releaseContext.getCurrentDexReleases(catalog);
   const start = indexSource.indexOf("    if (command === 'dex' || command === 'd') {");
   const end = indexSource.indexOf('      const formById =', start);
   assert.ok(start >= 0 && end > start);
@@ -572,6 +578,8 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
     ['groudon', ['golden', 'groudon']],
     ['delibird', [String(getGoldenDexNumber(225))]],
     ['happiny', ['golden', 'happiny']],
+    ['timburr', ['golden', 'timburr']],
+    ['timburr', [String(getGoldenDexNumber(532))]],
     ['silver-lapras', [String(numbers.get(catalog.find((form) => form.slug === 'silver-lapras').id).dexNumber)]],
     ['shadow-groudon', ['shadow', 'groudon']],
     ['floette-eternal', ['floette', 'eternal']],
@@ -587,7 +595,7 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
     context.args = args;
     const result = await context.search();
     assert.equal(result.selectedPokemon.slug, slug);
-    if (['groudon', 'delibird', 'happiny'].includes(slug)) assert.equal(result.goldenEntry, true);
+    if (['groudon', 'delibird', 'happiny', 'timburr'].includes(slug)) assert.equal(result.goldenEntry, true);
     if (slug === 'greninja-ash') assert.equal(result.shinyEntry, true);
   }
   context.args = ['shiny', 'silver', 'lapras'];

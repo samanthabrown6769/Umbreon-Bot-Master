@@ -342,6 +342,7 @@ test('held and incubator Egg hatches count as seen and owned', () => {
     EGG_INCUBATOR_LIMITS: { incubator: 2 },
     incrementUser: () => {},
     getUser: () => ({ held_egg_target: 100, held_egg_progress: 100 }),
+    getCurrentEvent: () => null,
     saveCatch: (userId, pokemon, isShiny, recordSeen, isGolden) => {
       saveCalls.push({ userId, pokemon, isShiny, recordSeen, isGolden });
       return saveCalls.length;
@@ -362,6 +363,69 @@ test('held and incubator Egg hatches count as seen and owned', () => {
   assert.equal(saveCalls[0].isShiny, true);
   assert.equal(saveCalls[1].recordSeen, true);
   assert.equal(saveCalls[1].isGolden, true);
+});
+
+test('held and incubated hatches record active event checklist progress atomically', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY, event_ticket INTEGER, held_egg_target INTEGER,
+        held_egg_progress INTEGER, eggs_hatched INTEGER DEFAULT 0);
+      INSERT INTO users VALUES ('trainer', 1, 100, 100, 0);
+      CREATE TABLE egg_incubators (user_id TEXT, incubator_type TEXT, slot INTEGER, progress INTEGER, target INTEGER);
+      CREATE TABLE event_pokemon (event_id TEXT, pokemon_key TEXT, name TEXT, match_names TEXT, shiny INTEGER);
+      INSERT INTO event_pokemon VALUES ('winter', 'floette_eternal', 'Floette Eternal', '["floetteeternal"]', 0);
+      CREATE TABLE event_catches (event_id TEXT, user_id TEXT, pokemon_key TEXT, catch_count INTEGER DEFAULT 1,
+        PRIMARY KEY (event_id, user_id, pokemon_key));
+    `);
+    let now = Date.parse('2026-12-16T05:00:00Z');
+    let eventError = false;
+    const ctx = vm.createContext({
+      db, Date: { now: () => now, parse: Date.parse },
+      getCurrentEvent: () => {
+        if (eventError) throw new Error('event unavailable');
+        return { id: 'winter', startsAt: '2026-12-16T05:00:00Z', endsAt: '2027-01-06T05:00:00Z' };
+      },
+      assertUserId: () => {}, EGG_INCUBATOR_LIMITS: { incubator: 2 },
+      getUser: (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id),
+      incrementUser: (id) => db.prepare('UPDATE users SET eggs_hatched = eggs_hatched + 1 WHERE id = ?').run(id),
+      saveCatch: () => 1, trackClanActivity: () => {},
+    });
+    vm.runInContext(
+      extract(dbSource, 'function hatchEggFromIncubator(', '\nfunction holdEgg(')
+      + '\n' + extract(dbSource, 'function hatchEgg(', '\nfunction saveGoldenCatch(')
+      + '\n' + extract(dbSource, 'function trackEventCatch(', '\nfunction getPlayerClan('),
+      ctx
+    );
+    const pokemon = { id: 1, name: 'Floette Eternal' };
+    ctx.hatchEgg('trainer', pokemon);
+    assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 1);
+    db.prepare("INSERT INTO egg_incubators VALUES ('trainer', 'incubator', 1, 100, 100)").run();
+    ctx.hatchEggFromIncubator('trainer', 'incubator', 1, pokemon);
+    assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 2);
+
+    for (const [time, ticket, variant] of [
+      [Date.parse('2026-12-16T04:59:59Z'), 1, {}],
+      [Date.parse('2027-01-06T05:00:00Z'), 1, {}],
+      [Date.parse('2026-12-20T05:00:00Z'), 0, {}],
+      [Date.parse('2026-12-20T05:00:00Z'), 1, { isShiny: true }],
+      [Date.parse('2026-12-20T05:00:00Z'), 1, { isGolden: true }],
+    ]) {
+      now = time;
+      db.prepare('UPDATE users SET event_ticket = ?, held_egg_target = 100, held_egg_progress = 100').run(ticket);
+      ctx.hatchEgg('trainer', pokemon, variant);
+    }
+    assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 2);
+    db.prepare('UPDATE users SET held_egg_target = 100, held_egg_progress = 0').run();
+    assert.equal(ctx.hatchEgg('trainer', pokemon).error, 'egg_not_ready');
+    assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 2);
+    db.prepare('UPDATE users SET held_egg_target = 100, held_egg_progress = 100').run();
+    eventError = true;
+    assert.throws(() => ctx.hatchEgg('trainer', pokemon), /event unavailable/);
+    assert.equal(db.prepare('SELECT held_egg_target FROM users').get().held_egg_target, 100);
+  } finally {
+    db.close();
+  }
 });
 
 test('Egg hatches skip removed choices without repeatedly selecting the same one', () => {

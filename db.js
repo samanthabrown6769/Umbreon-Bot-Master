@@ -17,6 +17,7 @@ const {
 } = require('./held-item-effects');
 const { BOXES, VOTE_BOXES } = require('./boxes');
 const { getPromoItemNames } = require('./promo');
+const { getCurrentEvent } = require('./events');
 const { setSpriteOverrides } = require('./pokemon-sprites');
 const { setGoldenSpriteOverrides } = require('./golden-pokemon');
 const { loadPokemonDatabase, updatePokemonDatabaseOverride } = require('./pokemon-database');
@@ -4489,9 +4490,18 @@ function hatchEggFromIncubator(userId, incubatorType, slot, pokemon, { isShiny =
       true,
       isGolden
     );
+    recordEggEventCatch(userId, pokemon, isShiny, isGolden);
     trackClanActivity(userId, 'hatch');
     return { catchId, pokemon, isShiny, isGolden };
   }).immediate();
+}
+
+function recordEggEventCatch(userId, pokemon, isShiny, isGolden) {
+  if (isGolden) return null;
+  const now = Date.now();
+  const event = getCurrentEvent(now);
+  if (!event || now < Date.parse(event.startsAt) || now >= Date.parse(event.endsAt)) return null;
+  return recordEventCatch(event.id, userId, pokemon.name, isShiny);
 }
 
 function holdEgg(userId, catchTarget) {
@@ -4538,6 +4548,7 @@ function hatchEgg(userId, pokemon, { isShiny = false, isGolden = false } = {}) {
       true,
       isGolden
     );
+    recordEggEventCatch(userId, pokemon, isShiny, isGolden);
     trackClanActivity(userId, 'hatch');
     return { catchId, pokemon, isShiny, isGolden };
   }).immediate();
@@ -11445,6 +11456,8 @@ db.exec(`
 `);
 ensureColumns('user_factions', {
   last_changed_at: 'INTEGER NOT NULL DEFAULT 0',
+  daily_points: 'INTEGER NOT NULL DEFAULT 0',
+  daily_points_day: 'INTEGER NOT NULL DEFAULT -1',
 });
 
 const FACTION_TEAMS = {
@@ -11763,7 +11776,8 @@ function changeUserFaction(userId, factionKey, now = Date.now()) {
     if (!takeUserItem(userId, TEAM_MEDALLION_ITEM)) return { error: 'medallion_required' };
     db.prepare(`
       UPDATE user_factions
-      SET faction_key = ?, rank = 'Recruit', points = 0, last_changed_at = ?
+      SET faction_key = ?, rank = 'Recruit', points = 0, last_changed_at = ?,
+        daily_points = 0, daily_points_day = -1
       WHERE user_id = ?
     `).run(factionKey, now, userId);
     return { faction: FACTION_TEAMS[factionKey] };
@@ -11941,7 +11955,14 @@ function addFactionPoints(userId, basePoints, { speciesId = null } = {}) {
     : 1;
   const teamBoost = 1 + Math.min(10, getUserItemAmount(userId, 'Team Boost')) * FACTION_TEAM_BOOST_PER_ITEM;
   const earned = Math.floor(basePoints * FACTION_RANKS[faction.rank].mult * factionBonus * teamBoost);
-  db.prepare('UPDATE user_factions SET points = points + ? WHERE user_id = ?').run(earned, userId);
+  const day = getDailyResetDay(Date.now());
+  db.prepare(`
+    UPDATE user_factions
+    SET points = points + ?,
+      daily_points = CASE WHEN daily_points_day = ? THEN daily_points + ? ELSE ? END,
+      daily_points_day = ?
+    WHERE user_id = ?
+  `).run(earned, day, earned, earned, day, userId);
   return earned;
 }
 
@@ -12008,6 +12029,27 @@ applyMissedVoteGrant('missed-vote-20261103', '1514082847609061541');
 applyMissedVoteGrant('missed-vote-20261103-793793055495946251', '793793055495946251');
 applyMissedVoteGrant('missed-vote-20261103-434593153341980672', '434593153341980672');
 applyMissedVoteGrant('missed-vote-20261103-396307095521067012', '396307095521067012');
+
+function applyMissedFloetteChecklistCredit() {
+  const grantKey = 'missed-floette-20261216-793793055495946251';
+  const userId = '793793055495946251';
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM manual_grants WHERE grant_key = ?').get(grantKey)) return false;
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId)) {
+      console.warn(`[manual-grant] ${grantKey}: user not found; checklist credit was not applied.`);
+      return false;
+    }
+    const result = db.prepare(`
+      INSERT OR IGNORE INTO event_catches (event_id, user_id, pokemon_key)
+      VALUES (?, ?, ?)
+    `).run('december-2026', userId, 'floette_eternal');
+    db.prepare('INSERT INTO manual_grants (grant_key, applied_at) VALUES (?, ?)').run(grantKey, Date.now());
+    console.log(`[manual-grant] ${grantKey}: checklist credit ${result.changes ? 'added' : 'already present'}.`);
+    return Boolean(result.changes);
+  }).immediate();
+}
+
+applyMissedFloetteChecklistCredit();
 
 require('./remove-clone-pokemon').removeClonePokemon(db, { addUserItem, incrementUser });
 

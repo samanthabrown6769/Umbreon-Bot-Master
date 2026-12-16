@@ -6527,6 +6527,46 @@ test('rare-spawn channels receive local catches and optionally subscribe globall
   );
 });
 
+test('promo drops and claims reach global rare-spawn channels and respect name privacy', async () => {
+  const messages = [];
+  let hidden = false;
+  const ctx = vm.createContext({
+    EmbedBuilder, RARITY_COLORS: { golden: 0xf1c40f }, PREFIX: '.',
+    EMOJIS: { fishingtoken: 'fish', pokeball: 'ball', pokecoin: 'coin', golden: 'gold' },
+    client: { user: { username: 'Bot', displayAvatarURL: () => 'https://example.com/icon.png' } },
+    getRareSpawnNameHidden: () => hidden,
+    getAllRareSpawnAnnouncementChannels: () => [
+      { guild_id: 'origin', channel_id: 'local' },
+      { guild_id: 'remote', channel_id: 'global' },
+      { guild_id: 'private', channel_id: 'private' },
+    ],
+    getRareSpawnAnnouncementMode: (id) => id === 'remote' ? 'global' : 'server',
+    resolveAnnouncementChannels: async (rows) => rows,
+    sendToChannels: async (channels, payload) => {
+      messages.push({ channels: Array.from(channels, (channel) => channel.channel_id), embed: payload.embeds[0].toJSON() });
+      return true;
+    },
+  });
+  vm.runInContext(
+    extract(indexSource, 'async function resolveRareSpawnAnnouncementChannels(', '\nasync function sendToChannels(')
+    + '\n' + extract(indexSource, 'async function sendRareSpawnChannelEmbed(', '\n// Promo drop odds')
+    + '\n' + extract(indexSource, 'async function announcePromoClaim(', '\nfunction createEventLinkRow('),
+    ctx
+  );
+  const user = { id: 'trainer', username: 'Trainer' };
+  const promo = { itemEmoji: 'leaf', itemName: 'Leaf', name: 'Golden Pokémon', costItems: 5,
+    costCoins: 100, drops: { catch: { oneIn: 1000 } },
+    img: 'https://example.com/promo.png', endsAtFooter: 'soon' };
+  await ctx.announcePromoItemFound({ id: 'origin' }, user, promo, 'catch', 1);
+  assert.deepEqual(messages[0].channels, ['local', 'global']);
+  assert.match(messages[0].embed.description, /\*\*Trainer\*\* just found/);
+  hidden = true;
+  await ctx.announcePromoClaim(null, user, promo);
+  assert.deepEqual(messages[1].channels, ['global']);
+  assert.match(messages[1].embed.description, /\*\*somebody\*\* claimed/);
+  assert.doesNotMatch(messages[1].embed.description, /Trainer/);
+});
+
 test('player highscores rank coin balances, faction points, and lifetime catches', () => {
   const database = new Database(':memory:');
   try {
@@ -8121,6 +8161,52 @@ test('configured users bypass faction-change cooldown but not other faction requ
   assert.equal(cooldown.error, 'cooldown');
   assert.equal(cooldown.cooldownUntil, 30 * 24 * 60 * 60 * 1000 + 1000);
   assert.equal(updates.length, 1);
+});
+
+test('faction daily earnings accumulate across spending and reset at the daily boundary', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE user_factions (user_id TEXT PRIMARY KEY, faction_key TEXT, rank TEXT,
+        points INTEGER, last_changed_at INTEGER, daily_points INTEGER DEFAULT 0, daily_points_day INTEGER DEFAULT -1);
+      INSERT INTO user_factions VALUES ('trainer', 'rocket', 'Recruit', 0, 0, 0, -1);
+    `);
+    let now = Date.parse('2026-12-17T04:59:59Z');
+    const ctx = vm.createContext({
+      db, Date: { now: () => now },
+      getDailyResetDay: (timestamp) => Math.floor((timestamp - 5 * 3600000) / 86400000),
+      getUserFaction: (id) => db.prepare('SELECT * FROM user_factions WHERE user_id = ?').get(id),
+      getPokemonFactionTeam: () => null, getUserItemAmount: () => 0,
+      FACTION_RANKS: { Recruit: { mult: 1 }, Grunt: { mult: 1.5 } },
+      FACTION_POKEMON_POINT_BONUS: 2, FACTION_TEAM_BOOST_PER_ITEM: 0.1,
+      FACTION_TEAMS: { rocket: {}, aqua: {} }, COOLDOWN_EXEMPT_USER_IDS: new Set(),
+      FACTION_CHANGE_COOLDOWN_MS: 1, TEAM_MEDALLION_ITEM: 'Team Medallion',
+      assertUserId: () => {}, takeUserItem: () => true,
+    });
+    vm.runInContext(
+      extract(dbSource, 'function addFactionPoints(', '\n// Consumes points')
+      + '\n' + extract(dbSource, 'function changeUserFaction(', '\nfunction getFactionGoldenPurchase('),
+      ctx
+    );
+    const dailyCode = extract(indexSource, '        const dailyPoints = faction.daily_points_day', '\n        const dailyBall =');
+    vm.runInContext(`function currentDailyPoints(faction) { ${dailyCode} return dailyPoints; }`, ctx);
+    assert.equal(ctx.addFactionPoints('trainer', 200), 200);
+    db.prepare("UPDATE user_factions SET points = 50, rank = 'Grunt' WHERE user_id = 'trainer'").run();
+    assert.equal(ctx.addFactionPoints('trainer', 100), 150);
+    assert.deepEqual(db.prepare('SELECT points, daily_points FROM user_factions').get(), { points: 200, daily_points: 350 });
+    assert.equal(ctx.currentDailyPoints(ctx.getUserFaction('trainer')), 350);
+    now += 1000;
+    assert.equal(ctx.currentDailyPoints(ctx.getUserFaction('trainer')), 0);
+    assert.equal(ctx.addFactionPoints('trainer', 100), 150);
+    assert.deepEqual(db.prepare('SELECT points, daily_points FROM user_factions').get(), { points: 350, daily_points: 150 });
+    assert.equal(ctx.currentDailyPoints(ctx.getUserFaction('trainer')), 150);
+    assert.equal(ctx.changeUserFaction('trainer', 'aqua', now).faction, ctx.FACTION_TEAMS.aqua);
+    assert.deepEqual(db.prepare('SELECT points, daily_points, daily_points_day FROM user_factions').get(),
+      { points: 0, daily_points: 0, daily_points_day: -1 });
+    assert.match(indexSource, /Points: \$\{team\.emoji\} \$\{faction\.points\.toLocaleString\(\)\} \(\+\$\{dailyPoints\.toLocaleString\(\)\} today\)/);
+  } finally {
+    db.close();
+  }
 });
 
 test('faction role claims match the stored faction and remove outdated faction roles', async () => {

@@ -4611,6 +4611,7 @@ function getCurrentDexReleases(forms) {
     factionTeams: Object.values(FACTION_TEAMS),
     releasedGoldenNames: [
       SWAP_GOLDEN_EXCLUSIVE,
+      'Timburr',
       ...FISH_EXCLUSIVE_GOLDENS,
       ...CATCHBOT_GOLDEN_EXCLUSIVES.map((pokemon) => pokemon.name),
       ...EGG_RARE_HATCHES.filter((entry) => entry.isGolden).map((entry) => entry.name),
@@ -9455,15 +9456,13 @@ async function announceBattleIconDrop(guild, user, iconIndex) {
 }
 
 async function sendRareSpawnChannelEmbed(guild, embed) {
-  if (!guild) return false;
-  const channelId = getRareSpawnAnnouncementChannel(guild.id);
-  if (!channelId) return false;
-  const channels = await resolveAnnouncementChannels([{ guild_id: guild.id, channel_id: channelId }]);
+  const channels = await resolveRareSpawnAnnouncementChannels(guild?.id);
   if (!channels.length) return false;
   return sendToChannels(channels, { embeds: [embed] });
 }
 
 async function announcePromoItemFound(guild, user, promo, source, newTotal) {
+  const name = getRareSpawnNameHidden(user.id) ? 'somebody' : user.username;
   const sourceLabel = { catch: 'Pokémon catch', fish: 'Fishing catch', battle: 'Battle', egg: 'Egg hatch' }[source] || source;
   const drop = promo.drops?.[source];
   const rateText = drop && Number.isSafeInteger(Number(drop.oneIn))
@@ -9476,7 +9475,7 @@ async function announcePromoItemFound(guild, user, promo, source, newTotal) {
       iconURL: client.user.displayAvatarURL(),
     })
     .setDescription(
-      `${promo.itemEmoji} **${user.username}** just found a ${promo.itemEmoji} **${promo.itemName}**!\n\n` +
+      `${promo.itemEmoji} **${name}** just found a ${promo.itemEmoji} **${promo.itemName}**!\n\n` +
       `• ${source === 'fish' ? EMOJIS.fishingtoken : EMOJIS.pokeball} Source: **${sourceLabel}**\n` +
       `• ${promo.itemEmoji} Current total: **${newTotal}x**\n` +
       `• 🎁 Collect **${promo.costItems}** of them and type ${PREFIX}promo claim to redeem a ${EMOJIS.golden} **${promo.name}**!`
@@ -9524,6 +9523,7 @@ async function rollActivityPromoDrops(user, guild, channel, source) {
 }
 
 async function announcePromoClaim(guild, user, promo) {
+  const name = getRareSpawnNameHidden(user.id) ? 'somebody' : user.username;
   const embed = new EmbedBuilder()
     .setColor(RARITY_COLORS.golden)
     .setAuthor({
@@ -9531,8 +9531,8 @@ async function announcePromoClaim(guild, user, promo) {
       iconURL: client.user.displayAvatarURL(),
     })
     .setDescription(
-      `**${user.username}** spent ${EMOJIS.pokecoin} **${promo.costCoins.toLocaleString()}** and **${promo.costItems}x ${promo.itemEmoji}**!\n` +
-      `**${user.username}** claimed a ${EMOJIS.golden} **${promo.name}**!`
+      `**${name}** spent ${EMOJIS.pokecoin} **${promo.costCoins.toLocaleString()}** and **${promo.costItems}x ${promo.itemEmoji}**!\n` +
+      `**${name}** claimed a ${EMOJIS.golden} **${promo.name}**!`
     )
     .setImage(promo.img)
     .setFooter({ text: `Current Promo leaves on: ${promo.endsAtFooter}` })
@@ -25188,6 +25188,8 @@ async function handleMessageCreate(message) {
         const faction = getUserFaction(userId);
         const rankInfo = FACTION_RANKS[faction.rank];
         const team = faction.team;
+        const dailyPoints = faction.daily_points_day === getDailyResetDay(Date.now())
+          ? faction.daily_points : 0;
         const dailyBall = ballFor(faction.faction_key);
         const ballEmoji = dailyBall.emoji;
         const promoted = promotions.map((p) =>
@@ -25227,7 +25229,7 @@ async function handleMessageCreate(message) {
             (promoted ? `${promoted}\n\n` : '') +
             `Member: ${getTrainerIconEmoji(userId)} ${message.author.username}\n` +
             `Rank: ${getFactionRankIcon(faction.rank)} ${faction.rank}\n` +
-            `Points: ${team.emoji} ${faction.points.toLocaleString()}\n\n` +
+            `Points: ${team.emoji} ${faction.points.toLocaleString()} (+${dailyPoints.toLocaleString()} today)\n\n` +
             `${progress}\n\n` +
             `**${team.name} Information**\n` +
             `• **Favorite Pokémon:** ${formatFactionFavorites(team.id)}\n\n` +

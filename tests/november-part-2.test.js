@@ -92,6 +92,40 @@ test('Winter event checklist uses its custom title without changing other event 
   assert.equal(ctx.getEventChecklistTitle(event), 'November Part 2 Event Checklist');
 });
 
+test('missed Floette checklist credit is applied once without changing existing progress', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY);
+      CREATE TABLE manual_grants (grant_key TEXT PRIMARY KEY, applied_at INTEGER NOT NULL);
+      CREATE TABLE event_catches (event_id TEXT, user_id TEXT, pokemon_key TEXT, catch_count INTEGER DEFAULT 1,
+        PRIMARY KEY (event_id, user_id, pokemon_key));
+    `);
+    const ctx = vm.createContext({ db, console: { log: () => {}, warn: () => {} } });
+    vm.runInContext(
+      extract(dbSource, 'function applyMissedFloetteChecklistCredit()', '\napplyMissedFloetteChecklistCredit();'),
+      ctx
+    );
+    assert.equal(ctx.applyMissedFloetteChecklistCredit(), false);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM manual_grants').get().count, 0);
+    db.prepare('INSERT INTO users VALUES (?)').run('793793055495946251');
+    assert.equal(ctx.applyMissedFloetteChecklistCredit(), true);
+    assert.deepEqual(db.prepare('SELECT event_id, user_id, pokemon_key, catch_count FROM event_catches').get(), {
+      event_id: 'december-2026', user_id: '793793055495946251',
+      pokemon_key: 'floette_eternal', catch_count: 1,
+    });
+    assert.equal(ctx.applyMissedFloetteChecklistCredit(), false);
+    assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 1);
+    db.prepare('DELETE FROM manual_grants').run();
+    db.prepare('UPDATE event_catches SET catch_count = 3').run();
+    assert.equal(ctx.applyMissedFloetteChecklistCredit(), false);
+    assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 3);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM manual_grants').get().count, 1);
+  } finally {
+    db.close();
+  }
+});
+
 test('all event checklist entries resolve to the requested spawn forms and register catches', () => {
   const db = catalogDatabase();
   try {
