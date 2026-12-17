@@ -8129,6 +8129,9 @@ const WORLD_BOSS_BONUS_POKEMON = [
   { id: 95, golden: true },
   ...[131, 187, 216, 241, 335, 336, 357, 415, 433, 599].map((id) => ({ id, golden: false })),
 ];
+const ETERNAMAX_WORLD_BOSS_DROP_EXCLUDED_USERS = new Set([
+  '681156125395124360', '793793055495946251', '130226338769403904',
+]);
 
 function distributeWorldBossRewards(bossId) {
   if (!Number.isSafeInteger(bossId) || bossId <= 0) throw new TypeError('bossId must be positive.');
@@ -8188,6 +8191,7 @@ function distributeWorldBossRewards(bossId) {
         * (entry.user_id === '130226338769403904' ? 0.15 : 1);
       const rolledPokemonDrop = Math.random() < pokemonDropChance;
       if (rolledPokemonDrop
+          && !(template.formId === 10190 && ETERNAMAX_WORLD_BOSS_DROP_EXCLUDED_USERS.has(entry.user_id))
           && !isPokemonVariantRemoved(template.formId, Boolean(template.isShiny), false)) {
         gotPokemon = true;
         saveCatch(entry.user_id, {

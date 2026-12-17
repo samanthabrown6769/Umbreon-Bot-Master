@@ -30222,29 +30222,9 @@ async function handleMessageCreate(message) {
         ) {
           return message.reply(`Usage: \`${PREFIX}release number <Pokédex number> [amount]\`.`);
         }
-        const pokemonForms = db.prepare(`
-          SELECT id, species_id, name, slug, is_default
-          FROM pokemon_forms
-          ORDER BY species_id, id
-        `).all();
-        const dexNumbersByFormId = getPokemonDexNumbers(pokemonForms);
-        const matchingForm = pokemonForms.find((pokemon) => {
-          const numbers = dexNumbersByFormId.get(pokemon.id);
-          return numbers?.dexNumber === dexNumber || numbers?.shinyDexNumber === dexNumber;
-        });
-        const normalizedDexNumber = matchingForm?.species_id
-          ?? (dexNumber > getDexIndexOffset()
-            ? dexNumber - getDexIndexOffset()
-            : dexNumber);
-        const matching = db.prepare(`
-          SELECT c.id, c.name, c.rarity, c.is_shiny, c.is_golden
-          FROM catches c
-          LEFT JOIN pokemon_forms p ON p.id = c.pokemon_id
-          WHERE c.user_id = ?
-            AND COALESCE(p.species_id, c.pokemon_id) = ?
-            AND c.in_team = 0 AND c.is_locked = 0 AND c.is_golden = 0
-          ORDER BY c.id
-        `).all(userId, normalizedDexNumber);
+        const matching = findOwnedPokemonRows(userId, String(dexNumber))
+          .filter((pokemon) => !pokemon.in_team && !pokemon.is_locked && !pokemon.is_golden)
+          .sort((a, b) => a.id - b.id);
         const releasable = matching
           .filter((pokemon) => !getReleaseProtectionReason(pokemon))
           .slice(0, amount);
@@ -30288,7 +30268,7 @@ async function handleMessageCreate(message) {
             `Usage: \`${PREFIX}release <Pokémon name|Pokédex number> [amount]\`.`
           );
         }
-        const matching = findUserPokemonMatches(userId, query);
+        const matching = findOwnedPokemonRows(userId, query).sort((a, b) => b.id - a.id);
         const releasable = matching
           .filter((pokemon) =>
             !pokemon.is_locked
@@ -30334,7 +30314,7 @@ async function handleMessageCreate(message) {
             iconURL: message.author.displayAvatarURL(),
           })
           .setDescription(
-            `\`${PREFIX}release <species name|Dex #> [amount]\` — release up to that many matching Pokémon.\n` +
+            `\`${PREFIX}release <name|Dex #> [amount]\` — release the exact form and variant; use \`shiny\` in the name for Shinies.\n` +
             `\`${PREFIX}release lock|unlock <name|Dex #>\` — lock/unlock all copies of a form and variant using one slot, even before you own it.\n` +
             `\`${PREFIX}release lock|unlock <rarity>\` — lock/unlock a rarity category.\n` +
             `\`${PREFIX}release lock|unlock mega-line\` — lock/unlock pre-evolutions of Mega Pokémon.\n` +
@@ -30370,7 +30350,7 @@ async function handleMessageCreate(message) {
       }
 
       const query = args.join(' ').trim();
-      const matching = findUserPokemonMatches(userId, query);
+      const matching = findOwnedPokemonRows(userId, query).sort((a, b) => b.id - a.id);
       const eligible = matching.find((pokemon) =>
         !pokemon.is_locked && !pokemon.in_team && !getReleaseProtectionReason(pokemon, { manual: true })
       );

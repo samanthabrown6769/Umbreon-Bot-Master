@@ -173,11 +173,10 @@ test('reward stats store actual boosted coins including the spawner bonus exactl
   } finally { db.close(); }
 });
 
-test('all participants can receive normal and shiny Eternamax boss drops', () => {
-  const excluded = [
-    '983343425225105408', '865912695621681152', '1382212053778960414', '130226338769403904',
-  ];
-  const players = [...excluded, '412568898177728512', 'eligible'];
+test('specified users cannot receive normal or shiny Eternamax boss drops', () => {
+  const excluded = ['681156125395124360', '793793055495946251', '130226338769403904'];
+  const previouslyEligible = ['983343425225105408', '865912695621681152', '1382212053778960414'];
+  const players = [...excluded, ...previouslyEligible, '412568898177728512', 'eligible'];
   for (const [bossName, isShiny, isEternamax] of [
     ['Eternatus-Eternamax', false, true],
     ['Shiny Eternatus-Eternamax', true, true],
@@ -208,14 +207,15 @@ test('all participants can receive normal and shiny Eternamax boss drops', () =>
       });
       vm.runInContext(extract(dbSource, 'function getBossLeaderboard(', '\nfunction getUnclaimedWorldBossReward('), ctx);
       const result = ctx.distributeWorldBossRewards(1);
-      const expectedDrops = players;
+      const expectedDrops = players.filter((id) => !isEternamax || !excluded.includes(id));
       assert.deepEqual(Array.from(result.drops), expectedDrops);
       assert.deepEqual(saved.map(({ id }) => id), expectedDrops);
       assert.ok(saved.every((entry) => entry.shiny === isShiny));
       assert.equal(seen.length, players.length);
       const rewards = db.prepare('SELECT user_id, pokemon_drop, coins_awarded FROM world_boss_rewards ORDER BY rank').all();
       assert.deepEqual(rewards.map((reward) => reward.pokemon_drop), players.map((id) => Number(expectedDrops.includes(id))));
-      assert.deepEqual(rewards.map((reward) => reward.coins_awarded), [30000, 12000, 12000, 12000, 12000, 12000]);
+      assert.deepEqual(rewards.map((reward) => reward.coins_awarded),
+        players.map((_, index) => index === 0 ? 30000 : 12000));
     } finally { db.close(); }
   }
 });

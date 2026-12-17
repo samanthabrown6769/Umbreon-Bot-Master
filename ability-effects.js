@@ -59,7 +59,10 @@ function setTerrain(ctx, terrain, L) {
   L(`The battlefield became ${terrain === 'psychic' ? 'weird' : terrain}!`);
 }
 
-const WEATHER_SETTERS = { drizzle: 'rain', drought: 'sun', 'sand-stream': 'sand', 'snow-warning': 'hail' };
+const WEATHER_SETTERS = {
+  drizzle: 'rain', drought: 'sun', 'primordial-sea': 'rain', 'desolate-land': 'sun',
+  'sand-stream': 'sand', 'snow-warning': 'hail',
+};
 const TERRAIN_SETTERS = { 'electric-surge': 'electric', 'grassy-surge': 'grassy', 'misty-surge': 'misty', 'psychic-surge': 'psychic' };
 const INTIMIDATE_BLOCKERS = ['clear-body', 'white-smoke', 'full-metal-body', 'hyper-cutter', 'inner-focus', 'oblivious', 'own-tempo', 'scrappy'];
 

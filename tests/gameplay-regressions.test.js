@@ -2426,6 +2426,71 @@ test('swap names and variant dex numbers select the same owned variant', () => {
   } finally { db.close(); }
 });
 
+test('release selects only the requested form and variant', async () => {
+  const { getPokemonDexNumbers, getGoldenDexNumber, isGoldenDexNumber, isGoldenFormSupported } = require('../pokemon-dex-numbers');
+  const forms = require('../data/pokemon-catalog.json')
+    .filter((pokemon) => pokemon.slug === 'umbreon' || ['deoxys-normal', 'deoxys-attack'].includes(pokemon.slug));
+  const numbers = getPokemonDexNumbers(forms);
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY, buddy_catch_id INTEGER);
+      INSERT INTO users VALUES ('user', 1);
+      CREATE TABLE pokemon_forms (id INTEGER, species_id INTEGER, species_name TEXT, name TEXT, slug TEXT, is_default INTEGER, rarity TEXT);
+      CREATE TABLE catches (id INTEGER, user_id TEXT, pokemon_id INTEGER, name TEXT, rarity TEXT,
+        is_shiny INTEGER, is_golden INTEGER, in_team INTEGER, is_locked INTEGER);
+      INSERT INTO catches VALUES
+        (1, 'user', 197, 'Umbreon', 'Common', 0, 0, 0, 0),
+        (2, 'user', 197, 'Umbreon', 'Common', 0, 0, 0, 0),
+        (3, 'user', 197, 'Umbreon', 'Common', 1, 0, 0, 0),
+        (4, 'user', 197, 'Umbreon', 'Common', 0, 1, 0, 0),
+        (5, 'user', 197, 'Umbreon', 'Common', 0, 0, 1, 0),
+        (6, 'user', 197, 'Umbreon', 'Common', 0, 0, 0, 1),
+        (7, 'user', 386, 'Deoxys', 'Common', 0, 0, 0, 0),
+        (8, 'user', 10001, 'Deoxys Attack', 'Common', 0, 0, 0, 0);
+    `);
+    const insertForm = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, ?, ?, ?)');
+    for (const form of forms) {
+      insertForm.run(form.id, form.species_id, form.species_name, form.name, form.slug, form.is_default, form.rarity);
+    }
+    let released = [];
+    const ctx = vm.createContext({
+      db, userId: 'user', PREFIX: '.', message: { author: { username: 'user' }, reply: (value) => value },
+      getGoldenDexNumber, isGoldenDexNumber, isGoldenFormSupported,
+      getPokemonDexNumbersForForms: () => numbers,
+      sortedNameWords: (name) => name.toLowerCase().split(/\s+/).sort().join(' '),
+      getDisplayRarity: (rarity, name, shiny) => shiny ? 'Shiny' : rarity,
+      releaseCatchIds: (_userId, ids) => {
+        released = Array.from(ids);
+        return { released: ids, skipped: {}, rotomDrops: [] };
+      },
+      createReleaseAnnouncement: () => 'released',
+    });
+    vm.runInContext(extract(dbSource, 'function findOwnedPokemonRows(', '\nfunction findUserPokemonMatches('), ctx);
+    vm.runInContext(extract(indexSource, 'function getReleaseProtectionReason(', '\nfunction getReleaseLockCatches('), ctx);
+    const source = indexSource.replace(/\r\n/g, '\n');
+    const numberAndAmount = extract(source, "      if (subcommand === 'number') {", "\n      if (!args.length) {");
+    const single = extract(source, "      const query = args.join(' ').trim();\n      const matching = findOwnedPokemonRows", "\n    }\n\n    if (command === 'incense'");
+    vm.runInContext(`async function run(args) { const subcommand = args[0]?.toLowerCase(); ${numberAndAmount} ${single} }`, ctx);
+    const check = async (args, expected) => {
+      released = [];
+      await ctx.run(args);
+      assert.deepEqual(released, expected, args.join(' '));
+    };
+    await check(['umbreon'], [2]);
+    await check(['umbreon', '3'], [2, 1]);
+    await check(['197'], [2]);
+    await check(['1197'], [3]);
+    await check(['shiny', 'umbreon'], [3]);
+    await check(['golden', 'umbreon'], []);
+    await check(['9197'], []);
+    await check(['number', '197', '3'], [1, 2]);
+    await check(['number', '1197'], []);
+    await check(['number', '386', '2'], [7]);
+    await check(['number', String(numbers.get(10001).dexNumber)], [8]);
+  } finally { db.close(); }
+});
+
 test('swap only looks up rare reward forms after successful rolls', () => {
   const swapBranch = extract(indexSource, "    if (command === 'swap' || command === 'sw'", "\n    if (command === 'collection'");
   const rolls = extract(swapBranch, '          const exclusiveShinyHits', '\n          const receivedRegularShiny');
@@ -6086,6 +6151,61 @@ test('weather and terrain modify move accuracy and power', () => {
     assert.equal(ctx.enemy.hp, 100);
   } finally {
     Math.random = originalRandom;
+  }
+});
+
+test('primal weather abilities boost their corresponding damage in battle', () => {
+  const originalRandom = Math.random;
+  Math.random = () => 0.9;
+  try {
+    for (const [ability, weather, boosted, weakened] of [
+      ['Desolate Land', 'sun', 'fire', 'water'],
+      ['Primordial Sea', 'rain', 'water', 'fire'],
+    ]) {
+      const ctx = battleContext();
+      ctx.player.ability = ability;
+      const player = { mon: ctx.player, side: 'player' };
+      const enemy = { mon: ctx.enemy, side: 'enemy' };
+      const log = [];
+      battle.onSwitchIn(ctx, ctx.player, 'player', (text) => log.push(text));
+      assert.equal(ctx.field.weather, weather);
+      assert.ok(log.some((line) => line.includes(ability)));
+      for (const [type, damage] of [[boosted, 15], [weakened, 5], ['ground', 10]]) {
+        ctx.enemy.hp = 100;
+        battle.performMove(ctx, player, enemy, { name: 'Test attack', type, power: 50, category: 'special' }, () => {});
+        assert.equal(100 - ctx.enemy.hp, damage, `${ability}: ${type}`);
+      }
+      ctx.enemy.ability = 'Cloud Nine';
+      battle.onSwitchIn(ctx, ctx.enemy, 'enemy', () => {});
+      assert.equal(battle.fieldDamageMultiplier(boosted, ctx.player, ctx.enemy, ctx.field), 1);
+    }
+  } finally { Math.random = originalRandom; }
+});
+
+test('primal weather boosts World Boss damage', () => {
+  const math = Object.assign(Object.create(Math), { random: () => 0.9 });
+  let selectedMove;
+  const ctx = vm.createContext({
+    Math: math, battleFx: battle, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_POOL: [],
+    worldBossDefenceDrops: new Map(), CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(),
+    TYPE_BOOSTING_HELD_ITEMS: {}, EMOJIS: {},
+    getWorldBossTeamMoves: (team) => [{ teamIndex: 0, pokemon: team[0], types: team[0].types, moves: [selectedMove] }],
+    getHeldItemMoveType: (_name, type) => type,
+    getHeldItemDamageMultiplier: () => 1,
+    typeEffectiveness: () => 1,
+    isPlateItem: () => false,
+    applyWorldBossDamage: (_userId, _bossId, damage) => ({ damage, defeated: false, boss: {} }),
+  });
+  vm.runInContext(extract(indexSource, 'function runWorldBossMove(', '\nfunction runWorldBossCounterattack('), ctx);
+  for (const [ability, type] of [['Desolate Land', 'fire'], ['Primordial Sea', 'water']]) {
+    const battleCtx = battleContext();
+    battleCtx.player.ability = ability;
+    selectedMove = { name: 'Test attack', type, power: 100, category: 'special' };
+    const attack = () => ctx.runWorldBossMove('user', [battleCtx.player], { id: 1 }, 0, 0,
+      1, battleCtx.player, battleCtx.enemy, battleCtx).damage;
+    const baseline = attack();
+    battle.onSwitchIn(battleCtx, battleCtx.player, 'player', () => {});
+    assert.equal(attack(), baseline * 1.5, ability);
   }
 });
 
