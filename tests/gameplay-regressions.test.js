@@ -510,18 +510,12 @@ test('encounter rate text on spawn embeds rounds down fractional rates', () => {
   assert.equal(ctx.getRarityInfo('Common').rateText, '24% encounter rate');
 });
 
-test('admin rarity lists round encounter percentages normally', async () => {
-  const adminHandler = extract(indexSource, "      if (command === 'admin' && subtype === 'rarity') {",
-    "\n      if (command === 'admin' && subtype === 'pokemon'");
-  const replies = [];
-  const adminContext = vm.createContext({
-    command: 'admin', subtype: 'rarity', action: 'list',
+test('rarity encounter percentages still round down for gameplay', () => {
+  const context = vm.createContext({
     getRaritySettings: () => [{ name: 'Rare', spawn_weight: 1, catch_chance: 20, encounter_rate: 29.99, pokemon_count: 1 }],
-    message: { reply: async (text) => replies.push(text) },
   });
-  vm.runInContext(`async function run() { ${adminHandler} }`, adminContext);
-  await adminContext.run();
-  assert.match(replies[0], /30% encounter rate/);
+  vm.runInContext(extract(indexSource, 'function getRarityInfo(', '\nconst PREMIERBALL_RATES'), context);
+  assert.equal(context.getRarityInfo('Rare').rateText, '29% encounter rate');
 });
 
 test('perfect IV migration updates existing stats once and preserves fainted HP', () => {
@@ -4521,38 +4515,26 @@ test('automated command pattern logging does not send messages to a Discord chan
   assert.deepEqual(sent, []);
 });
 
-test('guild join reports DM the designated admin with the inviter', async () => {
-  const dms = [];
-  const fetchedUserIds = [];
-  let auditFetches = 0;
+test('guild joins leave blocked servers without fetching inviters or sending DMs', async () => {
+  const handlers = {};
+  const left = [];
   const context = vm.createContext({
     client: {
-      user: { id: 'bot' },
-      users: { fetch: async (id) => {
-        fetchedUserIds.push(id);
-        return { send: async (payload) => dms.push(payload) };
-      } },
+      on: (name, handler) => { handlers[name] = handler; },
+      users: { fetch: () => assert.fail('Guild joins must not DM users') },
     },
-    BLOCKED_GUILD_IDS: new Set(),
-    BLOCKED_ADDER_IDS: new Set(),
-    SERVER_TRANSCRIPT_RECIPIENT_ID: '1514082847609061541',
-    console: { warn: () => {}, error: (...args) => { throw new Error(args.join(' ')); } },
+    leaveIfBlockedGuild: async (guild) => left.push(guild.id),
   });
   vm.runInContext(
-    extract(indexSource, 'async function reportGuildJoin(', "\nclient.on('guildCreate'"),
+    extract(indexSource, "client.on('guildCreate'", "\nclient.on('guildDelete'"),
     context,
   );
   const guild = {
     id: '456', name: 'Server', memberCount: 42,
-    fetchAuditLogs: async () => { auditFetches++; return { entries: [] }; },
+    fetchAuditLogs: () => assert.fail('Guild joins must not fetch audit logs'),
   };
-  await context.reportGuildJoin(guild, { id: 'adder', username: 'Inviter' });
-  assert.deepEqual(fetchedUserIds, ['1514082847609061541']);
-  assert.equal(dms.length, 1);
-  assert.match(dms[0].content, /Bot joined \*\*Server\*\* \(`456`\)/);
-  assert.match(dms[0].content, /Inviter \(`adder`\)/);
-  assert.deepEqual([...dms[0].allowedMentions.parse], []);
-  assert.equal(auditFetches, 0);
+  await handlers.guildCreate(guild);
+  assert.deepEqual(left, ['456']);
 });
 
 test('ordinary Legendary rolls do not penalize a particular user', () => {
@@ -4590,7 +4572,7 @@ test('only newly blocked guilds are left', async () => {
     console: { log: () => {}, error: (...args) => { throw new Error(args.join(' ')); } },
   });
   vm.runInContext(
-    `const storedBlockedGuildIds = [];\n${extract(indexSource, 'const BLOCKED_GUILD_IDS', '\nasync function reportGuildJoin(')}\nglobalThis.testBlockedIds = BLOCKED_GUILD_IDS;`,
+    `const storedBlockedGuildIds = [];\n${extract(indexSource, 'const BLOCKED_GUILD_IDS', "\nclient.on('guildCreate'")}\nglobalThis.testBlockedIds = BLOCKED_GUILD_IDS;`,
     context,
   );
   assert.equal(context.testBlockedIds.size, 0);
@@ -4606,31 +4588,19 @@ test('only newly blocked guilds are left', async () => {
 test('guilds are not blocked based on who invited the bot', async () => {
   const context = vm.createContext({
     BLOCKED_GUILD_IDS: new Set(),
-    AuditLogEvent: { BotAdd: 'bot-add' },
-    client: { user: { id: 'bot' } },
     console: { log: () => {}, warn: (...args) => { throw new Error(args.join(' ')); }, error: (...args) => { throw new Error(args.join(' ')); } },
-    Date,
-    setTimeout: (callback) => callback(),
   });
   vm.runInContext(
-    extract(indexSource, 'async function findGuildAdder(', '\nasync function reportGuildJoin('),
+    extract(indexSource, 'async function leaveIfBlockedGuild(', "\nclient.on('guildCreate'"),
     context,
   );
   const adder = { id: '183625933041827840', username: 'Inviter' };
   const guild = {
     id: 'guild',
-    fetchAuditLogs: async () => ({
-      entries: [{
-        target: { id: 'bot' },
-        createdTimestamp: Date.now(),
-        executor: adder,
-      }],
-    }),
+    fetchAuditLogs: () => assert.fail('Guild joins must not fetch audit logs'),
     leave: async () => { guild.left = true; },
   };
-  const foundAdder = await context.findGuildAdder(guild);
-  assert.equal(foundAdder.id, adder.id);
-  await context.leaveIfBlockedGuild(guild, foundAdder.id);
+  await context.leaveIfBlockedGuild(guild, adder.id);
   assert.equal(guild.left, undefined);
 
   let unblockedGuildLeft = false;
@@ -6170,7 +6140,7 @@ test('primal weather abilities boost their corresponding damage in battle', () =
       battle.onSwitchIn(ctx, ctx.player, 'player', (text) => log.push(text));
       assert.equal(ctx.field.weather, weather);
       assert.ok(log.some((line) => line.includes(ability)));
-      for (const [type, damage] of [[boosted, 15], [weakened, 5], ['ground', 10]]) {
+      for (const [type, damage] of [[boosted, 15], [weakened, 0], ['ground', 10]]) {
         ctx.enemy.hp = 100;
         battle.performMove(ctx, player, enemy, { name: 'Test attack', type, power: 50, category: 'special' }, () => {});
         assert.equal(100 - ctx.enemy.hp, damage, `${ability}: ${type}`);
@@ -6206,6 +6176,11 @@ test('primal weather boosts World Boss damage', () => {
     const baseline = attack();
     battle.onSwitchIn(battleCtx, battleCtx.player, 'player', () => {});
     assert.equal(attack(), baseline * 1.5, ability);
+    selectedMove = { name: 'Blocked attack', type: type === 'fire' ? 'water' : 'fire', power: 100, category: 'special' };
+    const blocked = ctx.runWorldBossMove('user', [battleCtx.player], { id: 1 }, 0, 0,
+      1, battleCtx.player, battleCtx.enemy, battleCtx);
+    assert.equal(blocked.damage, 0);
+    assert.match(blocked.battleLog[0], /failed in the harsh weather/);
   }
 });
 
@@ -6911,7 +6886,7 @@ test('admin rarespawns mode changes the current server channel scope', async () 
   const branch = extract(
     indexSource,
     "    if (command === 'admin' && args[0]?.toLowerCase() === 'rarespawns') {",
-    "\n    if (command === 'admin' && ['learn', 'remove'].includes(args[args.length - 1]?.toLowerCase())"
+    "\n    adminCommands: if (command === 'admin' || command === 'admingive')"
   );
   vm.runInContext(`async function run() { ${branch} }`, context);
   await context.run();
@@ -6939,7 +6914,7 @@ test('admin rarespawns setup forwards the selected scope to its shared handler',
   const branch = extract(
     indexSource,
     "    if (command === 'admin' && args[0]?.toLowerCase() === 'rarespawns') {",
-    "\n    if (command === 'admin' && ['learn', 'remove'].includes(args[args.length - 1]?.toLowerCase())"
+    "\n    adminCommands: if (command === 'admin' || command === 'admingive')"
   );
   vm.runInContext(`async function run() { ${branch} }`, context);
   assert.equal(await context.run(), 'setup-complete');
@@ -8736,19 +8711,10 @@ test('giveaway channel setup requires bot admin, but managers can still set the 
   let botAdmin = false;
   let canManage = true;
   const changes = [];
-  const notifications = [];
-  let dmFails = false;
   const channel = { id: 'channel', guildId: 'guild', type: ChannelType.GuildText };
   const ctx = vm.createContext({
     command: 'giveaway', args: ['set'], PREFIX: '.', ChannelType, PermissionsBitField,
-    GIVEAWAY_NOTIFICATION_USER_ID: '1514082847609061541',
-    client: { users: { fetch: async (id) => {
-      assert.equal(id, '1514082847609061541');
-      return { send: async (payload) => {
-        if (dmFails) throw new Error('DM closed');
-        notifications.push(payload);
-      } };
-    } } },
+    client: { users: { fetch: () => assert.fail('Giveaway setup must not DM users') } },
     console: { error: () => {} },
     isBotAdmin: () => botAdmin,
     setGiveawayChannel: (...args) => changes.push(args),
@@ -8757,90 +8723,64 @@ test('giveaway channel setup requires bot admin, but managers can still set the 
       author: { id: 'admin', username: 'Admin' }, mentions: { channels: { first: () => null } },
       member: { permissions: { has: () => canManage } }, reply: (text) => text },
   });
-  vm.runInContext(extract(indexSource, 'async function sendGiveawayNotification(', '\nasync function postGiveaway('), ctx);
   const run = () => vm.runInContext(`(async () => { ${branch} })()`, ctx);
   assert.match(await run(), /Only bot admins/);
   assert.equal(changes.length, 0);
-  assert.equal(notifications.length, 0);
   botAdmin = true;
   canManage = false;
   assert.match(await run(), /Giveaway channel set/);
-  assert.equal(notifications.length, 1);
-  assert.match(notifications[0].content, /Test server \(guild\)/);
-  assert.match(notifications[0].content, /discord\.com\/channels\/guild\/channel/);
-  assert.match(notifications[0].content, /Admin \(admin\)/);
-  assert.equal(notifications[0].allowedMentions.parse.length, 0);
-  dmFails = true;
-  assert.match(await run(), /notification could not be sent/);
+  assert.match(await run(), /Giveaway channel set/);
   botAdmin = false;
   canManage = true;
   ctx.args = ['role', 'clear'];
   assert.match(await run(), /role cleared/);
-  assert.equal(notifications.length, 1);
   assert.deepEqual(changes, [['guild', 'channel'], ['guild', 'channel'], ['guild', null]]);
 });
 
-test('manual and automatic giveaway starts send a log after saving and scheduling', async () => {
+test('manual and automatic giveaway starts save and schedule without sending DMs', async () => {
   const db = new Database(':memory:');
   try {
     db.exec(`CREATE TABLE active_giveaways (
       id INTEGER PRIMARY KEY, message_id TEXT, channel_id TEXT, guild_id TEXT, prize_title TEXT,
       prize_data TEXT, winner_count INTEGER, ends_at INTEGER, started_by TEXT, started_by_name TEXT
     )`);
-    const notifications = [];
     const scheduled = [];
-    const errors = [];
-    let dmFails = false;
     let messageId = 0;
     const channel = { id: 'channel', guild: { name: 'Test server' },
       send: async () => ({ id: String(++messageId) }) };
     const ctx = vm.createContext({
       db, channel, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
-      GIVEAWAY_NOTIFICATION_USER_ID: '1514082847609061541',
       WORLD_BOSS_GUILD_ID: 'other', GIVEAWAY_PING_ROLE_ID: 'role',
       getGiveawayRole: () => null, getGiveawayPokemonSprite: () => null,
       formatGiveawayRewards: () => 'reward',
       scheduleGiveaway: (id) => scheduled.push(id),
-      console: { log: () => {}, error: (...args) => errors.push(args) },
-      client: { users: { fetch: async (id) => {
-        assert.equal(id, '1514082847609061541');
-        return { send: async (payload) => {
-          assert.equal(db.prepare('SELECT COUNT(*) AS n FROM active_giveaways').get().n, scheduled.length);
-          if (dmFails) throw new Error('DM closed');
-          notifications.push(payload);
-        } };
-      } } },
+      console: { log: () => {} },
+      client: { users: { fetch: () => assert.fail('Giveaway starts must not DM users') } },
     });
-    vm.runInContext(extract(indexSource, 'async function sendGiveawayNotification(', '\nasync function runDailyGiveaways('), ctx);
+    vm.runInContext(extract(indexSource, 'async function postGiveaway(', '\nasync function runDailyGiveaways('), ctx);
     assert.equal(await ctx.postGiveaway('guild', channel, 'Coins', {}, 1, 60000,
       { id: 'admin', username: 'Admin' }), true);
-    assert.match(notifications[0].content, /Test server \(guild\)/);
-    assert.match(notifications[0].content, /Prize: Coins/);
-    assert.match(notifications[0].content, /discord\.com\/channels\/guild\/channel\/1/);
-    assert.match(notifications[0].content, /Admin \(admin\)/);
-    assert.equal(notifications[0].allowedMentions.parse.length, 0);
     assert.equal(await ctx.postGiveaway('guild', channel, 'Daily Items', {}, 1, 60000), true);
-    assert.match(notifications[1].content, /Started by: Automatic/);
-    dmFails = true;
-    assert.equal(await ctx.postGiveaway('guild', channel, 'Coins', {}, 1, 60000), false);
-    assert.equal(scheduled.length, 3);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM active_giveaways').get().n, 3);
-    assert.equal(errors.length, 1);
+    assert.deepEqual(scheduled, [1, 2]);
+    assert.deepEqual(db.prepare('SELECT started_by FROM active_giveaways ORDER BY id').all(),
+      [{ started_by: 'admin' }, { started_by: null }]);
   } finally { db.close(); }
 });
 
-test('manual giveaway reports a failed log DM without claiming the giveaway failed', async () => {
+test('manual giveaway confirms the start without checking a notification DM', async () => {
   const branch = extract(indexSource, "    if (command === 'giveaway' || command === 'gstart') {",
     "\n    if (command === 'autospawn') {");
   const channel = { id: 'channel', guildId: 'guild' };
   const ctx = vm.createContext({
     command: 'gstart', args: ['items', '1'], PREFIX: '.', PermissionsBitField,
     isBotAdmin: () => true, rollGiveawayItems: () => ({}), GIVEAWAY_MAX_MINUTES: 100,
-    getGiveawayChannel: () => null, postGiveaway: async () => false,
+    getGiveawayChannel: () => null, postGiveaway: async () => true,
     message: { guild: {}, guildId: 'guild', channel, author: {}, reply: (text) => text },
   });
   const result = await vm.runInContext(`(async () => { ${branch} })()`, ctx);
-  assert.match(result, /Giveaway started.*notification could not be sent/);
+  assert.equal(result, undefined);
+  ctx.message.isSlashCommand = true;
+  assert.match(await vm.runInContext(`(async () => { ${branch} })()`, ctx), /Giveaway started/);
 });
 
 test('World Boss Pokémon buttons show names with sprites or a question mark', () => {

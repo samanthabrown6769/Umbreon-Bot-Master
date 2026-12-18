@@ -171,7 +171,7 @@ function fx(m) {
 function createField() {
   const side = () => ({ reflect: 0, lightScreen: 0, veil: 0, safeguard: 0, mist: 0, tailwind: 0, luckyChant: 0, spikes: 0, tspikes: 0, rocks: 0, web: 0, wish: null, healingWish: false });
   return {
-    weather: null, weatherTurns: 0, terrain: null, terrainTurns: 0, trickRoom: 0, gravity: 0, wonder: 0, magic: 0,
+    weather: null, weatherTurns: 0, weatherSource: null, terrain: null, terrainTurns: 0, trickRoom: 0, gravity: 0, wonder: 0, magic: 0,
     waterSport: 0, mudSport: 0, ionDeluge: false, scatteredCoins: 0, coinBonus: false, sides: { player: side(), enemy: side() },
   };
 }
@@ -239,6 +239,7 @@ function fieldMovePowerMultiplier(move, defender, field) {
 
 function fieldDamageMultiplier(type, attacker, defender, field) {
   let multiplier = 1;
+  if (AB.weatherBlocksMove(field, type)) return 0;
   const weather = AB.activeWeather(field);
   if (weather === 'rain') multiplier *= type === 'water' ? 1.5 : type === 'fire' ? 0.5 : 1;
   if (weather === 'sun') multiplier *= type === 'fire' ? 1.5 : type === 'water' ? 0.5 : 1;
@@ -359,7 +360,7 @@ function isUseful(move, user, target, field, side) {
   if (eff.confuse) return !(tf.confuse > 0);
   if (eff.side) return !(field.sides[side][eff.side] > 0);
   if (eff.hazard) return field.sides[other(side)][eff.hazard] < (eff.max || 1);
-  if (eff.weather) return field.weather !== eff.weather;
+  if (eff.weather) return !field.weatherSource && field.weather !== eff.weather;
   if (eff.terrain) return field.terrain !== eff.terrain;
   if (eff.protect) return uf.protectStreak === 0 && Math.random() < 0.4;
   if (eff.substitute) return !(uf.sub > 0) && user.hp > user.max_hp * 0.5;
@@ -408,6 +409,8 @@ function onSwitchIn(ctx, mon, side, L) {
 }
 
 function activateGainedAbility(ctx, A, B, L) {
+  fx(A.mon).onField = true;
+  AB.clearWeatherSource(ctx, null, L);
   cureAbilityConditions(A.mon, L);
   AB.entry(AH, ctx, A, B, L);
 }
@@ -427,6 +430,8 @@ function cureAbilityConditions(mon, L) {
 function onSwitchOut(ctx, mon, side) {
   const f = fx(mon);
   const foe = side === 'player' ? ctx.enemy : ctx.player;
+  AB.clearWeatherSource(ctx, mon, (text) => ctx.log?.push(`↳ ${text}`), true);
+  f.onField = false;
   if (foe && fx(foe).octolock?.source === mon) fx(foe).octolock = null;
   if (Object.prototype.hasOwnProperty.call(f, 'originalAbility')) {
     mon.ability = f.originalAbility;
@@ -434,6 +439,8 @@ function onSwitchOut(ctx, mon, side) {
   }
   f.chargingMove = null;
   f.octolock = null;
+  f.disabledMoves = {};
+  f.disableAppliedTurn = null;
   f.miracleEye = false;
   f.focus = 0;
   f.confuse = 0;
@@ -518,6 +525,10 @@ function applyDamageMove(ctx, A, B, move, L, depth = 0) {
   if (f.electrified) { type = 'electric'; f.electrified = false; } else if (ctx.field.ionDeluge && type === 'normal') type = 'electric';
   const typeAdjust = AB.adjustMoveType(m, move, type);
   type = typeAdjust.type;
+  if (AB.weatherBlocksMove(ctx.field, type)) {
+    L(`${m.name} used **${move.name}**, but it failed in the harsh weather!`);
+    return;
+  }
   if (f.powdered && type === 'fire') {
     m.hp -= Math.max(1, Math.floor(m.max_hp / 4)); f.powdered = false;
     L(`${m.name} used **${move.name}**, but the powder exploded!`);
@@ -719,6 +730,13 @@ const MAX_MOVE_FIELD_EFFECTS = Object.freeze({
 function applyMaxMoveFieldEffect(ctx, move, L = () => {}) {
   const effect = MAX_MOVE_FIELD_EFFECTS[slug(move.name)];
   if (!effect || !ctx?.field) return false;
+  if (effect.field === 'weather') {
+    if (!AB.setWeather(ctx, { held_item: null }, effect.value, L)) {
+      L('But it failed!');
+      return false;
+    }
+    return true;
+  }
   ctx.field[effect.field] = effect.value;
   ctx.field[`${effect.field}Turns`] = 5;
   L(effect.message);
@@ -763,6 +781,10 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     return;
   }
   L(`${m.name} used **${move.name}**.`);
+  if (AB.weatherBlocksMove(ctx.field, AB.adjustMoveType(m, move, move.type).type)) {
+    L('But it failed in the harsh weather!');
+    return;
+  }
   const targetsWorldBoss = foeTarget || eff.perish || (eff.curse && m.types.includes('ghost'));
   const lowersBossStats = Object.values(eff.drop || {}).some((delta) => delta < 0);
   if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && key !== 'simple-beam' && !lowersBossStats
@@ -817,6 +839,8 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
       t.ability = eff.abilityTarget;
       L(`${t.name}'s ability became **${t.ability}**!`);
     }
+    AB.clearWeatherSource(ctx, m, L);
+    AB.clearWeatherSource(ctx, t, L);
     if (eff.abilitySwap || eff.abilityUser) activateGainedAbility(ctx, A, B, L);
     if (eff.abilitySwap || eff.abilityTarget !== undefined) activateGainedAbility(ctx, B, A, L);
     return;
@@ -912,7 +936,16 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     else if (abilityBlock) L(abilityBlock);
     else { tf.yawn = 2; L(`${t.name} grew drowsy!`); }
   }
-  if (eff.disable) { if (tf.lastMove) { const key = slug(tf.lastMove.name); tf.disabledMoves = tf.disabledMoves || {}; tf.disabledMoves[key] = 4; L(`${t.name}'s **${tf.lastMove.name}** was disabled!`); } else L('But it failed!'); }
+  if (eff.disable) {
+    if (!tf.lastMove || Object.values(tf.disabledMoves || {}).some((turns) => turns > 0)) {
+      L('But it failed!');
+    } else {
+      const key = slug(tf.lastMove.name);
+      tf.disabledMoves = { [key]: 4 };
+      tf.disableAppliedTurn = tf.lastMoveTurn === ctx.turn ? ctx.turn : null;
+      L(`${t.name}'s **${tf.lastMove.name}** was disabled!`);
+    }
+  }
   if (eff.encore) { if (tf.lastMove) { tf.encore = 3; L(`${t.name} must keep using **${tf.lastMove.name}**!`); } else L('But it failed!'); }
   if (eff.psychoShift) {
     if (f.status && !tf.status && inflictStatus(ctx, t, B.side, f.status, () => {}, { sourceSide: A.side })) { L(`${t.name} received ${m.name}'s status!`); cureStatus(m); }
@@ -1013,12 +1046,7 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     L('The battle effects swapped sides!');
   }
   if (eff.weather) {
-    if (ctx.field.weather === eff.weather) L('But it failed!');
-    else {
-      ctx.field.weather = eff.weather;
-      ctx.field.weatherTurns = eff.weather === 'rain' && m.held_item === 'Damp Rock' ? 8 : 5;
-      L({ rain: 'It started to rain!', sun: 'The sunlight turned harsh!', sand: 'A sandstorm kicked up!', hail: 'It started to hail!' }[eff.weather]);
-    }
+    if (!AB.setWeather(ctx, m, eff.weather, L)) L('But it failed!');
   }
   if (eff.terrain) {
     if (ctx.field.terrain === eff.terrain) L('But it failed!');
@@ -1254,6 +1282,7 @@ function runAction(ctx, A, B, prefix = '') {
   const isProtectLike = EFFECTS[slug(move.name)]?.protect;
   if (!isProtectLike) f.protectStreak = 0;
   f.lastMove = move;
+  f.lastMoveTurn = ctx.turn;
   if (CHOICE_ITEMS.has(A.mon.held_item) && !f.choiceMove) {
     f.choiceMove = move;
     f.choiceMoveSlug = slug(move.name);
@@ -1265,6 +1294,8 @@ function runAction(ctx, A, B, prefix = '') {
 function endOfTurn(ctx) {
   const L = (text) => ctx.log.push(`↳ ${text}`);
   const { field } = ctx;
+  AB.clearWeatherSource(ctx, null, L);
+  AB.updateWeatherSuppression(ctx);
   const mons = [{ mon: ctx.player, side: 'player' }, { mon: ctx.enemy, side: 'enemy' }];
   resolveDelayedAttacks(ctx, L);
   for (const { mon, side } of mons) {
@@ -1319,6 +1350,10 @@ function endOfTurn(ctx) {
       if (f[timer] > 0 && f[timer] < 99) { f[timer] -= 1; if (f[timer] === 0 && timer === 'taunt') L(`${mon.name}'s taunt wore off!`); }
     }
     for (const key of Object.keys(f.disabledMoves || {})) {
+      if (f.disableAppliedTurn !== null && f.disableAppliedTurn !== undefined && f.disableAppliedTurn === ctx.turn) {
+        f.disableAppliedTurn = null;
+        continue;
+      }
       f.disabledMoves[key] -= 1;
       if (f.disabledMoves[key] <= 0) delete f.disabledMoves[key];
     }
@@ -1428,6 +1463,7 @@ const AH = { changeStage, inflictStatus, healMon, cureStatus, fx };
 // Ability hooks for the World Boss flow, which runs its own damage formula.
 const abilities = {
   has: AB.has,
+  weatherBlocksMove: AB.weatherBlocksMove,
   entry: (ctx, A, B, L) => AB.entry(AH, ctx, A, B, L),
   absorb: (ctx, A, B, move, type, eff, L) => AB.absorb(AH, ctx, A, B, move, type, eff, L),
   afterHit: (ctx, A, B, move, dmg, info, L) => AB.afterHit(AH, ctx, A, B, move, dmg, info, L),

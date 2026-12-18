@@ -5,153 +5,117 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 
-function extractBranch() {
-  const start = "      if (command === 'admin' && subtype === 'server' && action === 'info') {";
-  const end = "\n      if (command === 'admin' && subtype === 'users') {";
-  const startIndex = source.indexOf(start);
-  const endIndex = source.indexOf(end, startIndex + start.length);
-  assert.ok(startIndex >= 0 && endIndex > startIndex, 'Could not extract admin server-info command');
-  return source.slice(startIndex, endIndex);
+function extractAdminCommands() {
+  const start = source.indexOf('    adminCommands: if (command ===');
+  const end = source.indexOf("\n    if (command === 'worldboss' || command === 'wb')", start);
+  assert.ok(start >= 0 && end > start, 'Could not extract admin commands');
+  return source.slice(start, end);
 }
 
 class EmbedBuilder {
   setColor(value) { this.color = value; return this; }
   setTitle(value) { this.title = value; return this; }
   setDescription(value) { this.description = value; return this; }
-  setFooter(value) { this.footer = value; return this; }
 }
 
-class ButtonBuilder {
-  setCustomId(value) { this.customId = value; return this; }
-  setLabel(value) { this.label = value; return this; }
-  setStyle(value) { this.style = value; return this; }
-  setDisabled(value) { this.disabled = value; return this; }
-}
-
-class ActionRowBuilder {
-  addComponents(...components) { this.components = components; return this; }
-}
-
-test('admin server info DMs a sorted member list and labels bot accounts', async () => {
-  const dms = [];
+function createContext(args) {
   const replies = [];
-  const members = new Map([
-    ['2', { id: '2', displayName: 'Bot Display', user: { username: 'zbot', bot: true } }],
-    ['1', { id: '1', displayName: 'Alice Display', user: { username: 'alice', bot: false } }],
-  ]);
+  const pages = [];
+  const mentionedId = args.find((arg) => /^<@!?\d{15,25}>$/.test(arg))?.match(/\d{15,25}/)?.[0];
   const context = vm.createContext({
     command: 'admin',
-    subtype: 'server',
-    action: 'info',
-    args: ['server', 'info', '1562663315816194149'],
+    subtype: args[0]?.toLowerCase(),
+    action: args[1]?.toLowerCase(),
+    args,
     PREFIX: '.',
-    userId: 'admin-id',
-    client: {
-      guilds: {
-        fetch: async (id) => {
-          assert.equal(id, '1562663315816194149');
-          return { name: 'Test Server', members: { fetch: async () => members } };
-        },
-      },
-    },
+    isBotAdmin: () => true,
     message: {
-      author: { send: async (payload) => { dms.push(payload); return {}; } },
+      author: { send: () => assert.fail('Removed commands must not DM the admin') },
+      mentions: { users: { first: () => mentionedId ? { id: mentionedId } : undefined } },
       reply: async (reply) => { replies.push(reply); },
     },
+    client: { guilds: { fetch: () => assert.fail('Removed commands must not fetch guilds') } },
+    db: { prepare: () => assert.fail('Removed commands must not query users') },
+    getUser: () => assert.fail('Removed commands must not register users'),
+    getRaritySettings: () => assert.fail('Removed commands must not list rarity settings'),
+    setRaritySettings: () => assert.fail('Removed commands must not change rarity settings'),
+    setPokemonRarity: () => assert.fail('Removed commands must not change Pokémon rarity'),
+    addCustomPokemon: () => assert.fail('Removed commands must not add Pokémon'),
+    adminSetPokemonMove: () => assert.fail('Removed commands must not change moves'),
+    grantGlobalUserReward: () => assert.fail('Removed commands must not grant a global reward'),
+    blockGuildId: () => assert.fail('Removed commands must not block servers'),
     EmbedBuilder,
-    ActionRowBuilder: class {},
-    ButtonBuilder: class {},
-    ButtonStyle: { Secondary: 2 },
-    ComponentType: { Button: 2 },
-    console: { error() {} },
+    sendPagedEmbeds: async (_message, embeds) => { pages.push(...embeds); },
   });
-  context.withServerDataExport = (_message, exportTask) => exportTask();
-  context.queueServerExportRequest = (request) => request();
-  vm.runInContext(`async function run() { ${extractBranch()} }`, context);
+  vm.runInContext(`async function run() { ${extractAdminCommands()} }`, context);
+  return { context, replies, pages };
+}
 
-  await context.run();
+test('removed admin commands reject requests without fetching or modifying data', async () => {
+  for (const args of [
+    ['servers'],
+    ['users'],
+    ['server', 'info', '1562663315816194149'],
+    ['server', 'info'],
+    ['globalreward', 'confirm'],
+    ['rarity', 'list'],
+    ['rarity', 'set', 'Rare', '50', '25'],
+    ['pokemon', 'rarity', '25', 'Rare'],
+    ['pokemon', 'rarity', 'Pikachu', '--', 'Rare'],
+    ['pokemon', 'add', 'Rare', '--', 'Pikachu'],
+    ['set', 'rarity', 'Pikachu', 'r'],
+    ['set', 'rarity', 'r'],
+    ['Pikachu', 'tackle', 'learn'],
+    ['25', 'tackle', 'remove'],
+    ['bot', 'ban', '1562663315816194149'],
+    ['server', 'transcript', '1562663315816194149', '2026-10-11'],
+    ['1562663315816194149', 'search', 'message', 'word'],
+    ['1562663315816194149', '1562663315816194150', 'messages'],
+    ['1562663315816194149', '<@1562663315816194150>', 'messages'],
+  ]) {
+    const { context, replies, pages } = createContext(args);
+    await context.run();
 
-  assert.match(dms[0].embeds[0].title, /Test Server Members \(2\)/);
-  assert.ok(dms[0].embeds[0].description.indexOf('@alice') < dms[0].embeds[0].description.indexOf('@zbot'));
-  assert.match(dms[0].embeds[0].description, /Alice Display.*`1`/);
-  assert.match(dms[0].embeds[0].description, /Bot Display.*`2` • bot/);
-  assert.match(replies[0], /2 members/);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0], 'Invalid sub-command. Use `.admin help`.');
+    assert.equal(pages.length, 0);
+  }
 });
 
-test('admin server info paginates large member lists for the requesting admin', async () => {
-  const members = new Map(Array.from({ length: 26 }, (_, index) => {
-    const username = `user${String(index).padStart(2, '0')}`;
-    return [String(index), {
-      id: String(index),
-      displayName: username,
-      user: { username, bot: false },
-    }];
-  }));
-  const collectorHandlers = {};
-  let updated;
-  const listMessage = {
-    createMessageComponentCollector: () => ({
-      on: (event, handler) => { collectorHandlers[event] = handler; },
-    }),
-    edit: async () => {},
-  };
-  const context = vm.createContext({
-    command: 'admin',
-    subtype: 'server',
-    action: 'info',
-    args: ['server', 'info', '1562663315816194149'],
-    PREFIX: '.',
-    userId: 'admin-id',
-    client: {
-      guilds: {
-        fetch: async () => ({ name: 'Test Server', members: { fetch: async () => members } }),
-      },
-    },
-    message: {
-      author: { send: async () => listMessage },
-      reply: async () => {},
-    },
-    EmbedBuilder,
-    ActionRowBuilder,
-    ButtonBuilder,
-    ButtonStyle: { Secondary: 2 },
-    ComponentType: { Button: 2 },
-    console: { error() {} },
-  });
-  context.withServerDataExport = (_message, exportTask) => exportTask();
-  context.queueServerExportRequest = (request) => request();
-  vm.runInContext(`async function run() { ${extractBranch()} }`, context);
+test('admin and admin help omit removed commands but retain other admin commands', async () => {
+  for (const args of [[], ['help']]) {
+    const { context, replies, pages } = createContext(args);
+    await context.run();
 
-  await context.run();
-  await collectorHandlers.collect({
-    user: { id: 'admin-id' },
-    customId: 'admin-server-info-next',
-    update: async (payload) => { updated = payload; },
-  });
-
-  assert.equal(updated.embeds[0].footer.text, 'Page 2 / 2');
-  assert.match(updated.embeds[0].description, /@user25/);
-  assert.doesNotMatch(updated.embeds[0].description, /@user00/);
+    assert.equal(replies.length, 0);
+    assert.ok(pages.length > 0);
+    const descriptions = pages.map((page) => page.description).join('\n');
+    assert.doesNotMatch(descriptions, /admin (?:servers|users|server info|globalreward|rarity|set rarity|bot ban|server transcript|pokemon (?:rarity|add))/);
+    assert.doesNotMatch(descriptions, /search message|<user ID\|@user> messages|<move name>|pokemon-database\//);
+    assert.match(descriptions, /admin clear messages/);
+    assert.match(descriptions, /admin pokemon rename/);
+    assert.match(descriptions, /admin pokemon sprite/);
+    assert.match(descriptions, /admin market listings/);
+  }
 });
 
-test('admin server info rejects malformed IDs before requesting a server', async () => {
-  const replies = [];
-  const context = vm.createContext({
-    command: 'admin',
-    subtype: 'server',
-    action: 'info',
-    args: ['server', 'info', 'not-an-id'],
-    PREFIX: '.',
-    userId: 'admin-id',
-    client: { guilds: { fetch: async () => assert.fail('Should not fetch an invalid ID') } },
-    message: { reply: async (reply) => { replies.push(reply); } },
-    console: { error() {} },
-  });
-  context.withServerDataExport = (_message, exportTask) => exportTask();
-  context.queueServerExportRequest = (request) => request();
-  vm.runInContext(`async function run() { ${extractBranch()} }`, context);
-
+test('generic usage does not advertise removed commands', async () => {
+  const { context, replies } = createContext(['unknown']);
   await context.run();
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /\*\*Usage:\*\*/);
+  assert.doesNotMatch(replies[0], /admin (?:globalreward|rarity|set rarity|bot ban|server transcript|pokemon (?:rarity|add))/);
+  assert.doesNotMatch(replies[0], /search message|<user ID\|@user> messages|<move> <learn\|remove>/);
+});
 
-  assert.match(replies[0], /Usage: `\.admin server info <server ID>`/);
+test('the admingive alias cannot invoke removed Pokémon commands', async () => {
+  for (const args of [
+    ['pokemon', 'add', '<@1562663315816194150>', 'Pikachu'],
+    ['pokemon', 'rarity', '<@1562663315816194150>', 'Rare'],
+  ]) {
+    const { context, replies } = createContext(args);
+    context.command = 'admingive';
+    await context.run();
+    assert.equal(replies[0], 'Invalid sub-command. Use `.admin help`.');
+  }
 });

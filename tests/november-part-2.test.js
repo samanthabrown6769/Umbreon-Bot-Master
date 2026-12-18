@@ -302,7 +302,7 @@ test('only Patreon ticket holders spawn Shiny Oricorio and Walking Wake spawns o
 });
 
 test('the final missing event checklist Pokémon remains eligible for all users', () => {
-  const blockedUserId = '130226338769403904';
+  const formerlyRestrictedUserId = '130226338769403904';
   const event = {
     id: 'test-event',
     pokemon: [
@@ -329,7 +329,7 @@ test('the final missing event checklist Pokémon remains eligible for all users'
     halloweenEvent: event,
     eventSpawnEntries,
     getUser: () => ({ event_ticket: 1, has_patreon: 0 }),
-    getUserEventProgress: (_eventId, userId) => userId === blockedUserId ? progress : new Set(),
+    getUserEventProgress: (_eventId, userId) => userId === formerlyRestrictedUserId ? progress : new Set(),
     isEventOpen: () => true,
     consumeIncenseCharge: () => false,
     consumePokeradarCharge: () => false,
@@ -361,10 +361,10 @@ test('the final missing event checklist Pokémon remains eligible for all users'
     ctx
   );
 
-  assert.equal(ctx.rollSpawn('land', blockedUserId).id, 2);
+  assert.equal(ctx.rollSpawn('land', formerlyRestrictedUserId).id, 2);
   assert.deepEqual(selectedPools[0], ['caught', 'last']);
   progress = new Set();
-  assert.equal(ctx.rollSpawn('land', blockedUserId).id, 2);
+  assert.equal(ctx.rollSpawn('land', formerlyRestrictedUserId).id, 2);
   assert.deepEqual(selectedPools[1], ['caught', 'last']);
 });
 

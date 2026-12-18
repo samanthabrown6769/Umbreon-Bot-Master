@@ -6524,9 +6524,53 @@ db.exec(`
   WHERE ever_buddy = 0 AND id IN (SELECT buddy_catch_id FROM users WHERE buddy_catch_id IS NOT NULL);
 `);
 
+function resolveTeamPokemonIds(userId, ids, ownedIds = null, preserveMissing = false) {
+  const resolved = [];
+  const used = new Set();
+  const owned = ownedIds || new Set(db.prepare(`
+    SELECT id FROM catches WHERE user_id = ? AND id IN (${ids.map(() => '?').join(', ') || 'NULL'})
+  `).all(userId, ...ids).map((row) => row.id));
+  for (const id of ids) {
+    if (owned.has(id) && !used.has(id)) {
+      used.add(id);
+      resolved.push(id);
+      continue;
+    }
+    if (owned.has(id)) continue;
+    const original = db.prepare('SELECT pokemon_id, is_shiny, is_golden FROM catches WHERE id = ?').get(id);
+    if (!original) {
+      if (preserveMissing) resolved.push(id);
+      continue;
+    }
+    const excluded = [...owned, ...used];
+    const exclusion = excluded.length ? `AND id NOT IN (${excluded.map(() => '?').join(', ')})` : '';
+    const replacement = db.prepare(`
+      SELECT id FROM catches
+      WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ?
+        ${exclusion}
+      ORDER BY in_team DESC, id
+      LIMIT 1
+    `).get(userId, original.pokemon_id, original.is_shiny, original.is_golden, ...excluded);
+    if (replacement) {
+      used.add(replacement.id);
+      resolved.push(replacement.id);
+    } else if (preserveMissing) resolved.push(id);
+  }
+  return resolved;
+}
+
 function getSavedTeams(userId) {
   assertUserId(userId);
-  return db.prepare('SELECT * FROM saved_teams WHERE user_id = ? ORDER BY id').all(userId);
+  return db.prepare('SELECT * FROM saved_teams WHERE user_id = ? ORDER BY id').all(userId)
+    .map((team) => {
+      const ids = JSON.parse(team.pokemon_ids || '[]').slice(0, 3);
+      const resolved = resolveTeamPokemonIds(userId, ids, null, true);
+      if (resolved.some((id, index) => id !== ids[index])) {
+        db.prepare('UPDATE saved_teams SET pokemon_ids = ? WHERE id = ?')
+          .run(JSON.stringify(resolved), team.id);
+      }
+      return { ...team, pokemon_ids: JSON.stringify(resolved) };
+    });
 }
 
 function saveCurrentTeam(userId, teamName, isDefending = false) {
@@ -6561,10 +6605,16 @@ function clearDefendingTeam(userId) {
 function getDefendingTeam(userId) {
   assertUserId(userId);
   const saved = db.prepare(
-    'SELECT pokemon_ids FROM saved_teams WHERE user_id = ? AND is_defending = 1'
+    'SELECT id, pokemon_ids FROM saved_teams WHERE user_id = ? AND is_defending = 1'
   ).get(userId);
   if (!saved) return null;
-  const owned = JSON.parse(saved.pokemon_ids || '[]').slice(0, 3)
+  const ids = JSON.parse(saved.pokemon_ids || '[]').slice(0, 3);
+  const resolved = resolveTeamPokemonIds(userId, ids);
+  if (resolved.length === ids.length && resolved.some((id, index) => id !== ids[index])) {
+    db.prepare('UPDATE saved_teams SET pokemon_ids = ? WHERE id = ?')
+      .run(JSON.stringify(resolved), saved.id);
+  }
+  const owned = resolved
     .map((id) => db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ?').get(id, userId))
     .filter(Boolean);
   return owned.length ? owned : null;
@@ -6579,10 +6629,15 @@ function equipSavedTeam(userId, teamName) {
     if (!saved) return { error: 'not_found' };
     const ids = JSON.parse(saved.pokemon_ids || '[]').slice(0, 3);
     if (!ids.length) return { error: 'empty', saved };
-    const owned = ids
+    const resolved = resolveTeamPokemonIds(userId, ids);
+    const owned = resolved
       .map((id) => db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ?').get(id, userId))
       .filter(Boolean);
     if (owned.length < ids.length) return { error: 'missing', saved };
+    if (resolved.some((id, index) => id !== ids[index])) {
+      db.prepare('UPDATE saved_teams SET pokemon_ids = ? WHERE id = ?')
+        .run(JSON.stringify(resolved), saved.id);
+    }
     db.prepare('UPDATE catches SET in_team = 0, team_slot = NULL WHERE user_id = ?').run(userId);
     owned.forEach((mon, index) => {
       db.prepare('UPDATE catches SET in_team = 1, team_slot = ? WHERE id = ? AND user_id = ?')
@@ -6620,10 +6675,16 @@ function getLastWorldBossTeam(userId, bossName) {
   assertUserId(userId);
   const teamName = getLastWorldBossTeamName(bossName);
   const saved = db.prepare(
-    'SELECT pokemon_ids FROM saved_teams WHERE user_id = ? AND team_name = ?'
+    'SELECT id, pokemon_ids FROM saved_teams WHERE user_id = ? AND team_name = ?'
   ).get(userId, teamName);
   if (!saved) return null;
-  const owned = JSON.parse(saved.pokemon_ids || '[]').slice(0, 3)
+  const ids = JSON.parse(saved.pokemon_ids || '[]').slice(0, 3);
+  const resolved = resolveTeamPokemonIds(userId, ids);
+  if (resolved.length === ids.length && resolved.some((id, index) => id !== ids[index])) {
+    db.prepare('UPDATE saved_teams SET pokemon_ids = ? WHERE id = ?')
+      .run(JSON.stringify(resolved), saved.id);
+  }
+  const owned = resolved
     .map((id) => db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ?').get(id, userId))
     .filter(Boolean);
   return owned.length ? owned : null;
@@ -8034,9 +8095,22 @@ function getWorldBossPlayerTeam(userId, bossId) {
     WHERE catches.user_id = ? AND catches.id IN (${teamPokemonIds.map(() => '?').join(', ')})
   `).all(userId, ...teamPokemonIds);
   const pokemonById = new Map(teamRows.map((pokemon) => [pokemon.id, pokemon]));
-  return teamPokemonIds.every((id) => pokemonById.has(id))
-    ? teamPokemonIds.map((id, index) => ({ ...pokemonById.get(id), team_slot: index + 1 }))
-    : null;
+  if (!teamPokemonIds.every((id) => pokemonById.has(id))) {
+    const resolved = resolveTeamPokemonIds(userId, teamPokemonIds, new Set(pokemonById.keys()));
+    if (resolved.length !== teamPokemonIds.length) return null;
+    db.prepare('UPDATE world_boss_registrations SET team_pokemon_ids = ? WHERE boss_id = ? AND user_id = ?')
+      .run(JSON.stringify(resolved), bossId, userId);
+    for (const id of resolved) {
+      if (pokemonById.has(id)) continue;
+      const row = db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ?').get(id, userId);
+      if (!row) return null;
+      const form = db.prepare('SELECT name AS form_name, slug AS form_slug, species_id AS form_species_id, types AS form_types FROM pokemon_forms WHERE id = ?')
+        .get(row.pokemon_id);
+      pokemonById.set(id, { ...row, ...form });
+    }
+    return resolved.map((id, index) => ({ ...pokemonById.get(id), team_slot: index + 1 }));
+  }
+  return teamPokemonIds.map((id, index) => ({ ...pokemonById.get(id), team_slot: index + 1 }));
 }
 
 function isWorldBossPlayerRegistered(userId, bossId) {
@@ -8130,7 +8204,7 @@ const WORLD_BOSS_BONUS_POKEMON = [
   ...[131, 187, 216, 241, 335, 336, 357, 415, 433, 599].map((id) => ({ id, golden: false })),
 ];
 const ETERNAMAX_WORLD_BOSS_DROP_EXCLUDED_USERS = new Set([
-  '681156125395124360', '793793055495946251', '130226338769403904',
+  '681156125395124360', '793793055495946251',
 ]);
 
 function distributeWorldBossRewards(bossId) {
@@ -8187,8 +8261,7 @@ function distributeWorldBossRewards(bossId) {
       const dropChance = Math.min(1, (isMvp ? 0.12 : isSpawnerBoosted ? 0.12 : 0.03) * (isSpawnerBoosted ? 1.8 : 1));
       const worldBossBonus = isPlayerBonusActive('wb') ? 1.25 : 1;
       let gotPokemon = false;
-      const pokemonDropChance = Math.min(1, dropChance * 0.8 * (isSpawner && isMvp ? 1.25 : 1) * worldBossBonus)
-        * (entry.user_id === '130226338769403904' ? 0.15 : 1);
+      const pokemonDropChance = Math.min(1, dropChance * 0.8 * (isSpawner && isMvp ? 1.25 : 1) * worldBossBonus);
       const rolledPokemonDrop = Math.random() < pokemonDropChance;
       if (rolledPokemonDrop
           && !(template.formId === 10190 && ETERNAMAX_WORLD_BOSS_DROP_EXCLUDED_USERS.has(entry.user_id))

@@ -91,7 +91,6 @@ const {
   ActionRowBuilder,
   ApplicationCommandOptionType,
   ApplicationCommandType,
-  AuditLogEvent,
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
@@ -146,7 +145,6 @@ const {
   getPokemonSpriteEmojiOverrides,
   SPECIAL_SPAWN_RESERVED_SPECIES: BASE_SPAWN_RESERVED_SPECIES,
   findPokemonForms,
-  addCustomPokemon,
   getRaritySettings,
   getUserRarityStreak,
   resetRarityStreaks,
@@ -197,7 +195,6 @@ const {
   getGigantamaxMoveLearners,
   restrictStyleExclusiveMoves,
   recordSketchedMove,
-  adminSetPokemonMove,
   getPokemonMove,
   getBuddyMoveChangeCost,
   setBuddyMoveSlot,
@@ -289,7 +286,6 @@ const {
   spawnWorldBoss,
   WORLD_BOSS_POOL,
   incrementUser,
-  grantGlobalUserReward,
   processTopggVote,
   getVoteCoinReward,
   takeDueVoteReminders,
@@ -438,8 +434,6 @@ const {
   getUserEggIncubators,
   startEggIncubators,
   hatchEggFromIncubator,
-  setPokemonRarity,
-  setRaritySettings,
   recordEventCatch,
   setEventAnnouncementChannel,
   updateUser,
@@ -560,7 +554,7 @@ const EGG_HATCH_POOLS = Object.freeze({
 });
 
 const EGG_RARE_HATCHES = Object.freeze([
-  { name: 'Floette Eternal', denominator: 500, eventOnly: 'december-2026' },
+  { name: 'Floette Eternal', denominator: 250, eventOnly: 'december-2026' },
   { name: 'Happiny', denominator: 150, isGolden: true,
     startsAt: '2026-12-24T05:00:00.000Z', endsAt: '2026-12-29T05:00:00.000Z' },
   { name: 'Nickit', denominator: 150, minTarget: 30, maxTarget: 90 },
@@ -7583,6 +7577,12 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
   const baseMoveType = getHeldItemMoveType(move.name, move.type, pokemon.held_item, pokemon.name);
   const abilityType = battleMon ? battleFx.abilities.adjustMoveType(battleMon, move, baseMoveType) : { type: baseMoveType, boost: 1 };
   const moveType = abilityType.type;
+  if (battleFx.abilities.weatherBlocksMove(field, moveType)) {
+    return {
+      damage: 0, defeated: false, boss,
+      battleLog: [`**${pokemon.name}** used **${move.name}**, but it failed in the harsh weather!`],
+    };
+  }
   let defenderTypes = battleMon ? battleFx.abilities.adjustDefenderTypes(battleMon, moveType, bossTypes) : bossTypes;
   defenderTypes = battleFx.miracleEyeTypes(moveType, defenderTypes, bossMon);
   if (abilityCtx?.field.gravity > 0 && moveType === 'ground') defenderTypes = defenderTypes.filter((type) => type !== 'flying');
@@ -7759,7 +7759,9 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
     const bossSay = (text) => attack.battleLog.push(text);
     if (battleFx.canAct(bossCtx, { ...bossActor, move: bossMove }, { ...playerActor, move: bossMove }, bossMove, bossSay)) {
       battleFx.fx(bs.boss).lastMove = bossMove;
-      if (!bossMove.power || ['future-sight', 'doom-desire'].includes(battleFx.slug(bossMove.name))) {
+      if (battleFx.abilities.weatherBlocksMove(bs.field, bossMoveType)) {
+        bossSay(`**${currentBoss.name}** used **${bossMove.name}**, but it failed in the harsh weather!`);
+      } else if (!bossMove.power || ['future-sight', 'doom-desire'].includes(battleFx.slug(bossMove.name))) {
         battleFx.performMove(bossCtx, { ...bossActor, move: bossMove },             { ...playerActor, move: bossMove }, bossMove, bossSay);
       } else if (battleFx.abilities.absorb(
         bossCtx, bossActor, playerActor, bossMove, bossMove.type, bossEffectiveness, bossSay
@@ -9065,99 +9067,6 @@ async function sendAuctionAnnouncements() {
   }
 }
 
-let serverDataExportInProgress = false;
-let nextServerExportRequestAt = 0;
-let lastDiscordRestResponseAt = Date.now();
-let serverExportRequestQueue = Promise.resolve();
-const SERVER_EXPORT_REQUEST_INTERVAL_MS = 1500;
-const SERVER_EXPORT_QUIET_PERIOD_MS = 500;
-
-async function withServerDataExport(message, exportTask) {
-  if (serverDataExportInProgress) {
-    return message.reply('⏳ A server data export is already running. Please try again later.');
-  }
-  serverDataExportInProgress = true;
-  try {
-    return await exportTask();
-  } finally {
-    serverDataExportInProgress = false;
-  }
-}
-
-function queueServerExportRequest(request) {
-  const queuedRequest = serverExportRequestQueue.then(async () => {
-    while (true) {
-      const now = Date.now();
-      const waitMs = Math.max(
-        nextServerExportRequestAt - now,
-        lastDiscordRestResponseAt + SERVER_EXPORT_QUIET_PERIOD_MS - now,
-        0
-      );
-      if (!waitMs) break;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-    }
-    nextServerExportRequestAt = Date.now() + SERVER_EXPORT_REQUEST_INTERVAL_MS;
-    return request();
-  });
-  serverExportRequestQueue = queuedRequest.then(() => undefined, () => undefined);
-  return queuedRequest;
-}
-
-async function fetchServerMessageChannels(guild) {
-  const guildChannels = await queueServerExportRequest(() => guild.channels.fetch());
-  const channels = new Map();
-  const skipped = new Set();
-  const channelTypes = new Set([
-    ChannelType.GuildText,
-    ChannelType.GuildAnnouncement,
-    ChannelType.GuildForum,
-    ChannelType.GuildMedia,
-  ]);
-  for (const channel of guildChannels.values()) {
-    if (!channelTypes.has(channel.type)) continue;
-    channels.set(channel.id, channel);
-    if (!channel.threads) continue;
-    for (const fetchThreads of [
-      () => channel.threads.fetchActive(),
-      () => channel.threads.fetchArchived({ type: 'public', fetchAll: true }),
-      () => channel.threads.fetchArchived({ type: 'private', fetchAll: true }),
-    ]) {
-      try {
-        const result = await queueServerExportRequest(fetchThreads);
-        for (const thread of (result.threads || result).values()) channels.set(thread.id, thread);
-      } catch (error) {
-        console.error(`Failed to enumerate threads in #${channel.name} (${channel.id}):`, error);
-        skipped.add(`#${channel.name} (thread enumeration)`);
-      }
-    }
-  }
-  return {
-    channels: [...channels.values()].sort((first, second) => first.name.localeCompare(second.name)),
-    skipped,
-  };
-}
-
-async function forEachServerMessage(channel, { before: initialBefore, since, until }, onMessage) {
-  let before = initialBefore;
-  while (true) {
-    const fetchOptions = { limit: 100 };
-    if (before) fetchOptions.before = before;
-    const batch = await queueServerExportRequest(() => channel.messages.fetch(fetchOptions));
-    const messages = [...batch.values()]
-      .sort((first, second) => first.createdTimestamp - second.createdTimestamp);
-    if (!messages.length) return;
-    for (const post of messages) {
-      if ((since === undefined || post.createdTimestamp >= since)
-          && (until === undefined || post.createdTimestamp < until)) {
-        onMessage(post);
-      }
-    }
-    const oldest = messages[0];
-    if (since !== undefined && oldest.createdTimestamp < since) return;
-    before = oldest.id;
-  }
-}
-
 async function findBotMessagesInChannel(channel, botUserId, limit = 100) {
   if (!channel?.messages || typeof channel.messages.fetch !== 'function') {
     throw new Error('This channel does not support message history.');
@@ -9185,69 +9094,6 @@ async function findBotMessagesInChannel(channel, botUserId, limit = 100) {
   return botMessages;
 }
 
-function getServerMessageSearchText(post) {
-  return [
-    post.content,
-    ...post.embeds.flatMap((embed) => [
-      embed.title,
-      embed.description,
-      embed.url,
-      embed.author?.name,
-      embed.footer?.text,
-      ...(embed.fields || []).flatMap((field) => [field.name, field.value]),
-    ]),
-    ...[...post.attachments.values()].map((attachment) => attachment.name),
-    ...[...post.stickers.values()].map((sticker) => sticker.name),
-  ].filter(Boolean).join('\n');
-}
-
-function formatServerMessageRecord(channel, post) {
-  const author = post.author;
-  const embedContent = post.embeds.flatMap((embed) => [
-    embed.title && `Embed: ${embed.title}`,
-    embed.description && `Embed: ${embed.description}`,
-    embed.url && `Embed URL: ${embed.url}`,
-    embed.author?.name && `Embed author: ${embed.author.name}`,
-    embed.footer?.text && `Embed footer: ${embed.footer.text}`,
-    ...(embed.fields || []).map((field) => `Embed field — ${field.name}: ${field.value}`),
-  ].filter(Boolean));
-  const attachments = [...post.attachments.values()]
-    .map((attachment) => `Attachment${attachment.name ? ` (${attachment.name})` : ''}: ${attachment.url}`);
-  const stickers = [...post.stickers.values()].map((sticker) => `Sticker: ${sticker.name}`);
-  const body = [post.content, ...embedContent, ...attachments, ...stickers].filter(Boolean).join('\n');
-  const channelName = channel.parent
-    ? `#${channel.parent.name} / #${channel.name}`
-    : `#${channel.name}`;
-  return `${channelName} (${channel.id})\n` +
-    `[${new Date(post.createdTimestamp).toISOString()}] ` +
-    `${author?.tag || author?.username || 'Unknown'} (${author?.id || 'unknown'}) ` +
-    `[message ${post.id}]${body ? `\n${body}` : '\n[No text, embed, or attachment content]'}`;
-}
-
-function createServerMessageExportWriter(maxChunkBytes = 8 * 1024 * 1024) {
-  const parts = [];
-  let records = [];
-  let byteLength = 0;
-  return {
-    append(record) {
-      const text = `${record}\n\n`;
-      const recordBytes = Buffer.byteLength(text, 'utf8');
-      if (byteLength + recordBytes > maxChunkBytes && records.length) {
-        parts.push(Buffer.from(records.join(''), 'utf8'));
-        records = [];
-        byteLength = 0;
-      }
-      records.push(text);
-      byteLength += recordBytes;
-    },
-    finish() {
-      if (records.length) parts.push(Buffer.from(records.join(''), 'utf8'));
-      return parts;
-    },
-  };
-}
-
-const SERVER_TRANSCRIPT_RECIPIENT_ID = '1514082847609061541';
 const BAN_WIPE_ADMIN_USER_ID = '1514082847609061541';
 const ADMIN_COMMAND_LOG_EXEMPT_USER_IDS = new Set([
   '1514082847609061541',
@@ -14792,7 +14638,6 @@ function getNextHuntReset(timestamp = Date.now()) {
 }
 const LOTTERY_PING_ROLE_ID = '1560284020653433013';
 const LOTTERY_CHANNEL_ID = '1560104474268278934';
-const GIVEAWAY_NOTIFICATION_USER_ID = '1514082847609061541';
 const DAILY_GIVEAWAY = {
   winners: 50,
   durationMs: 12 * 60 * 60 * 1000,
@@ -14844,11 +14689,6 @@ function rollGiveawayItems() {
   return result;
 }
 
-async function sendGiveawayNotification(content) {
-  const recipient = await client.users.fetch(GIVEAWAY_NOTIFICATION_USER_ID);
-  await recipient.send({ content, allowedMentions: { parse: [] } });
-}
-
 async function postGiveaway(guildId, channel, prizeTitle, prizeData, winnerCount, durationMs, startedBy = null) {
   const endsAt = Date.now() + durationMs;
   const startEmbed = new EmbedBuilder()
@@ -14886,18 +14726,7 @@ async function postGiveaway(guildId, channel, prizeTitle, prizeData, winnerCount
     console.log(`[giveaway] ${startedBy.username} (${startedBy.id}) started "${prizeTitle}" in guild ${guildId}`);
   }
   scheduleGiveaway(Number(lastInsertRowid), endsAt);
-  try {
-    await sendGiveawayNotification(
-      `Giveaway started in ${channel.guild.name} (${guildId}).\n` +
-      `Prize: ${prizeTitle}\n` +
-      `Giveaway: https://discord.com/channels/${guildId}/${channel.id}/${giveawayMessage.id}\n` +
-      `Started by: ${startedBy ? `${startedBy.username} (${startedBy.id})` : 'Automatic'}`
-    );
-    return true;
-  } catch (error) {
-    console.error(`Failed to send giveaway start notification for guild ${guildId}:`, error);
-    return false;
-  }
+  return true;
 }
 
 async function runDailyGiveaways() {
@@ -15691,7 +15520,6 @@ function isCommandThrottled(userId) {
 // Logs Discord REST usage per route every 30s to help find request floods.
 const restRouteCounts = new Map();
 client.rest.on('response', (request) => {
-  lastDiscordRestResponseAt = Date.now();
   const key = `${request.method} ${request.route}`;
   restRouteCounts.set(key, (restRouteCounts.get(key) || 0) + 1);
 });
@@ -17523,16 +17351,6 @@ async function handleMessageCreate(message) {
           return message.reply('Choose a text channel in this server.');
         }
         setGiveawayChannel(message.guildId, channel.id);
-        try {
-          await sendGiveawayNotification(
-            `Giveaway channel configured in ${message.guild.name} (${message.guildId}).\n` +
-            `Channel: https://discord.com/channels/${message.guildId}/${channel.id}\n` +
-            `Set by: ${message.author.username} (${message.author.id})`
-          );
-        } catch (error) {
-          console.error(`Failed to send giveaway channel setup notification for guild ${message.guildId}:`, error);
-          return message.reply(`✅ Giveaway channel set to <#${channel.id}>, but the setup notification could not be sent.`);
-        }
         return message.reply(`✅ Giveaway channel set to <#${channel.id}>.`);
       }
 
@@ -17620,13 +17438,10 @@ async function handleMessageCreate(message) {
         ? await client.channels.fetch(savedChannel.channel_id).catch(() => null)
         : null;
       if (!targetChannel || targetChannel.guildId !== message.guildId) targetChannel = message.channel;
-      const notificationSent = await postGiveaway(
+      await postGiveaway(
         message.guildId, targetChannel, prizeTitle, prizeData, winnerCount, durationMinutes * 60 * 1000,
         message.author
       );
-      if (!notificationSent) {
-        return message.reply(`✅ Giveaway started in <#${targetChannel.id}>, but the start notification could not be sent.`);
-      }
       if (targetChannel.id !== message.channel.id || message.isSlashCommand) {
         return message.reply(`✅ Giveaway started in <#${targetChannel.id}>!`);
       }
@@ -18581,27 +18396,6 @@ async function handleMessageCreate(message) {
       }
     }
 
-    if (command === 'admin' && ['learn', 'remove'].includes(args[args.length - 1]?.toLowerCase())
-        && args.length >= 3 && isBotAdmin(message)
-        && !['bud', 'buddy', 'coins', 'token', 'vote', 'worldboss', 'event', 'market', 'rarespawns', 'boss'].includes(args[0].toLowerCase())) {
-      const learn = args[args.length - 1].toLowerCase() === 'learn';
-      const tokens = args.slice(0, -1);
-      for (let split = tokens.length - 1; split >= 1; split -= 1) {
-        const moveName = tokens.slice(split).join(' ');
-        if (!getPokemonMove(moveName)) continue;
-        const pokemonQuery = tokens.slice(0, split).join(' ').replace(/^(shiny|golden)\s+(?=\S)/i, '');
-        const matches = findUserPokemonMatches(userId, pokemonQuery);
-        if (!matches.length) continue;
-        const target = matches[0];
-        const result = adminSetPokemonMove(userId, target.id, moveName, learn);
-        if (result.error) return message.reply('❌ Could not update that Pokémon\'s moves.');
-        return message.reply(
-          `✅ ${learn ? 'Taught' : 'Removed'} **${result.slug}** ${learn ? 'to' : 'from'} **${target.name}** (#${target.id}).`
-        );
-      }
-      return message.reply(`Usage: \`${PREFIX}admin <Pokémon name|dex> <move name> <learn|remove>\` (works on your own Pokémon; unknown Pokémon or move).`);
-    }
-
     adminCommands: if (command === 'admin' || command === 'admingive') {
       if (!isBotAdmin(message)) {
         return message.reply('⛔ You do not have permission to use admin commands.');
@@ -18609,6 +18403,21 @@ async function handleMessageCreate(message) {
 
       const subtype = args[0]?.toLowerCase();
       const action = args[1]?.toLowerCase();
+
+      if (
+        ['globalreward', 'rarity', 'servers', 'users'].includes(subtype)
+        || (subtype === 'set' && action === 'rarity')
+        || (subtype === 'pokemon' && ['rarity', 'add'].includes(action))
+        || (subtype === 'bot' && action === 'ban')
+        || (subtype === 'server' && ['info', 'transcript'].includes(action))
+        || (/^\d{15,25}$/.test(subtype || '')
+          && ((action === 'search' && args[2]?.toLowerCase() === 'message')
+            || (args[2]?.toLowerCase() === 'messages' && /^(?:<@!?\d{15,25}>|\d{15,25})$/.test(action || ''))))
+        || (args.length >= 3 && ['learn', 'remove'].includes(args.at(-1)?.toLowerCase())
+          && subtype !== 'remove' && action !== 'remove')
+      ) {
+        return message.reply(`Invalid sub-command. Use \`${PREFIX}admin help\`.`);
+      }
 
       if (command === 'admin' && subtype === 'clear' && action === 'messages') {
         if (args.length !== 2) {
@@ -18648,35 +18457,6 @@ async function handleMessageCreate(message) {
           }
         }
         return replyWithAutoDelete(`✅ Deleted ${deleted} of this bot’s messages from this channel.`);
-      }
-
-      if (command === 'admin' && subtype === 'bot' && action === 'ban') {
-        const serverId = args[2];
-        if (args.length !== 3 || !/^\d{15,25}$/.test(serverId || '')) {
-          return message.reply(`Usage: \`${PREFIX}admin bot ban <server ID>\`.`);
-        }
-        try {
-          blockGuildId(serverId);
-        } catch (error) {
-          console.error(`Failed to persist blocked server ${serverId}:`, error);
-          return message.reply('❌ I could not save that server to the blocked-server list.');
-        }
-        const targetGuild = client.guilds.cache.get(serverId);
-        if (!targetGuild) {
-          return message.reply(
-            `✅ Server \`${serverId}\` is on the denylist. I will automatically leave if invited again.`
-          );
-        }
-        try {
-          await message.reply(`✅ Server \`${serverId}\` is on the denylist. I’m leaving now and will leave if invited again.`);
-        } catch (error) {
-          console.error(`Failed to confirm blocked server ${serverId} before leaving:`, error);
-        }
-        const left = await leaveIfBlockedGuild(targetGuild);
-        if (!left) {
-          return message.reply(`⚠️ Server \`${serverId}\` is on the denylist, but I could not leave it. Check the bot logs.`);
-        }
-        return;
       }
 
       if (command === 'admin' && action === 'update') {
@@ -18988,524 +18768,6 @@ async function handleMessageCreate(message) {
         });
       }
 
-      if (command === 'admin' && subtype === 'servers') {
-        const guilds = [...client.guilds.cache.values()]
-          .sort((first, second) => first.name.localeCompare(second.name));
-        if (!guilds.length) return message.reply('The bot is not currently in any servers.');
-
-        const pageSize = 10;
-        const totalPages = Math.ceil(guilds.length / pageSize);
-        let page = 0;
-        const buildEmbed = () => new EmbedBuilder()
-          .setColor(0x5865f2)
-          .setTitle(`🤖 Bot Servers (${guilds.length})`)
-          .setDescription(guilds
-            .slice(page * pageSize, (page + 1) * pageSize)
-            .map((guild) => `**${guild.name}**\nID: \`${guild.id}\` • Members: ${guild.memberCount ?? 'Unknown'}`)
-            .join('\n\n'))
-          .setFooter({ text: `Page ${page + 1} / ${totalPages}` });
-        const buildButtons = (disabled = false) => new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('admin-servers-prev')
-            .setLabel('Back')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(disabled || page === 0),
-          new ButtonBuilder()
-            .setCustomId('admin-servers-next')
-            .setLabel('Next')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(disabled || page >= totalPages - 1)
-        );
-        let listMessage;
-        try {
-          listMessage = await queueServerExportRequest(() => message.author.send({
-            embeds: [buildEmbed()],
-            components: totalPages > 1 ? [buildButtons()] : [],
-            allowedMentions: { parse: [] },
-          }));
-        } catch (error) {
-          console.error(`Failed to DM server list to bot admin ${userId}:`, error);
-          return message.reply('❌ I could not DM you the server list. Please enable direct messages and try again.');
-        }
-        await message.reply(`✅ Sent the server list (${guilds.length} servers) to your DMs.`);
-        if (totalPages > 1) {
-          const listCollector = listMessage.createMessageComponentCollector({
-            componentType: ComponentType.Button,
-            time: 120_000,
-          });
-          listCollector.on('collect', async (interaction) => {
-            if (interaction.user.id !== userId) {
-              return interaction.reply({ content: 'Only the bot admin who requested this list can browse it.', ephemeral: true });
-            }
-            page = interaction.customId === 'admin-servers-prev'
-              ? Math.max(0, page - 1)
-              : Math.min(totalPages - 1, page + 1);
-            return interaction.update({ embeds: [buildEmbed()], components: [buildButtons()] });
-          });
-          listCollector.on('end', () => {
-            listMessage.edit({ components: [buildButtons(true)] }).catch((error) => {
-              console.error(`Failed to disable expired server-list controls for bot admin ${userId}:`, error);
-            });
-          });
-        }
-        return;
-      }
-
-      if (command === 'admin' && action === 'search' && args[2]?.toLowerCase() === 'message') {
-        return withServerDataExport(message, async () => {
-        const guildId = subtype;
-        const searchTerm = args.slice(3).join(' ').trim();
-        if (!/^\d{15,25}$/.test(guildId || '') || !searchTerm || searchTerm.length > 200) {
-          return message.reply(
-            `Usage: \`${PREFIX}admin <server ID> search message <word or phrase>\`.`
-          );
-        }
-
-        let guild;
-        let messageChannelData;
-        let botMember;
-        try {
-          guild = await queueServerExportRequest(() => client.guilds.fetch(guildId));
-          [messageChannelData, botMember] = await Promise.all([
-            fetchServerMessageChannels(guild),
-            queueServerExportRequest(() => guild.members.fetchMe()),
-          ]);
-        } catch (error) {
-          console.error(`Failed to prepare message search for server ${guildId}:`, error);
-          return message.reply('❌ I could not access that server or resolve the bot’s permissions.');
-        }
-
-        const { channels, skipped } = messageChannelData;
-        const searchWriter = createServerMessageExportWriter();
-        const normalizedTerm = searchTerm.toLowerCase();
-        let matchCount = 0;
-        searchWriter.append(
-          `Message search for "${searchTerm}" in ${guild.name} (${guild.id})\n` +
-          'Matching: case-insensitive substring in message text and embeds; searching available history.\n'
-        );
-        for (const channel of channels) {
-          const permissions = channel.permissionsFor(botMember);
-          if (!permissions?.has(PermissionsBitField.Flags.ViewChannel)
-              || !permissions.has(PermissionsBitField.Flags.ReadMessageHistory)) {
-            skipped.add(`#${channel.name} (missing view/history permission)`);
-            continue;
-          }
-          try {
-            await forEachServerMessage(channel, {}, (post) => {
-              if (!getServerMessageSearchText(post).toLowerCase().includes(normalizedTerm)) return;
-              searchWriter.append(formatServerMessageRecord(channel, post));
-              matchCount += 1;
-            });
-          } catch (error) {
-            console.error(`Failed to search messages in #${channel.name} (${channel.id}):`, error);
-            skipped.add(`#${channel.name} (message history fetch failed)`);
-          }
-        }
-        if (skipped.size) {
-          searchWriter.append(`Unavailable channels or threads:\n${[...skipped].map((name) => `- ${name}`).join('\n')}`);
-        }
-        if (!matchCount) searchWriter.append('No matching messages found in the available history.');
-        const searchParts = searchWriter.finish();
-        try {
-          const recipient = await queueServerExportRequest(
-            () => client.users.fetch(SERVER_TRANSCRIPT_RECIPIENT_ID)
-          );
-          for (let index = 0; index < searchParts.length; index += 1) {
-            await queueServerExportRequest(() => recipient.send({
-              content:
-                `Message search for "${searchTerm}" in ${guild.name}: ` +
-                `${matchCount.toLocaleString()} matches, part ${index + 1}/${searchParts.length}.` +
-                (index === 0 && skipped.size ? ` ⚠️ ${skipped.size} channels or threads were unavailable.` : ''),
-              files: [new AttachmentBuilder(searchParts[index], {
-                name: `server-${guildId}-message-search-${String(index + 1).padStart(3, '0')}.txt`,
-              })],
-              allowedMentions: { parse: [] },
-            }));
-          }
-        } catch (error) {
-          console.error(`Failed to DM server message search to ${SERVER_TRANSCRIPT_RECIPIENT_ID}:`, error);
-          return message.reply('❌ I could not send the complete search results to the designated recipient.');
-        }
-        return message.reply(
-          `✅ Sent ${matchCount.toLocaleString()} matching messages from **${guild.name}** ` +
-          `to <@${SERVER_TRANSCRIPT_RECIPIENT_ID}>.` +
-          (skipped.size ? ` ⚠️ ${skipped.size} channels or threads were unavailable.` : '')
-        );
-        });
-      }
-
-      if (command === 'admin' && args[2]?.toLowerCase() === 'messages') {
-        return withServerDataExport(message, async () => {
-        const guildId = subtype;
-        const targetMatch = action?.match(/^(?:<@!?(\d{15,25})>|(\d{15,25}))$/);
-        const targetUserId = targetMatch?.[1] || targetMatch?.[2];
-        if (!/^\d{15,25}$/.test(guildId || '') || !targetUserId || args.length !== 3) {
-          return message.reply(
-            `Usage: \`${PREFIX}admin <server ID> <user ID|@user> messages\`.`
-          );
-        }
-
-        let guild;
-        let messageChannelData;
-        let botMember;
-        try {
-          guild = await queueServerExportRequest(() => client.guilds.fetch(guildId));
-          [messageChannelData, botMember] = await Promise.all([
-            fetchServerMessageChannels(guild),
-            queueServerExportRequest(() => guild.members.fetchMe()),
-          ]);
-        } catch (error) {
-          console.error(`Failed to prepare message export for server ${guildId}:`, error);
-          return message.reply('❌ I could not access that server or resolve the bot’s permissions.');
-        }
-
-        const { channels, skipped } = messageChannelData;
-        const messageWriter = createServerMessageExportWriter();
-        let messageCount = 0;
-        messageWriter.append(
-          `Messages from user ${targetUserId} in ${guild.name} (${guild.id})\n` +
-          'Searching all available history in accessible text channels, threads, and forum posts.\n'
-        );
-        for (const channel of channels) {
-          const permissions = channel.permissionsFor(botMember);
-          if (!permissions?.has(PermissionsBitField.Flags.ViewChannel)
-              || !permissions.has(PermissionsBitField.Flags.ReadMessageHistory)) {
-            skipped.add(`#${channel.name} (missing view/history permission)`);
-            continue;
-          }
-          try {
-            await forEachServerMessage(channel, {}, (post) => {
-              if (post.author?.id !== targetUserId) return;
-              messageWriter.append(formatServerMessageRecord(channel, post));
-              messageCount += 1;
-            });
-          } catch (error) {
-            console.error(`Failed to fetch messages from #${channel.name} (${channel.id}):`, error);
-            skipped.add(`#${channel.name} (message history fetch failed)`);
-          }
-        }
-        if (skipped.size) {
-          messageWriter.append(`Unavailable channels or threads:\n${[...skipped].map((name) => `- ${name}`).join('\n')}`);
-        }
-        if (!messageCount) messageWriter.append('No messages from this user were found in the available history.');
-        const messageParts = messageWriter.finish();
-        try {
-          const recipient = await queueServerExportRequest(
-            () => client.users.fetch(SERVER_TRANSCRIPT_RECIPIENT_ID)
-          );
-          for (let index = 0; index < messageParts.length; index += 1) {
-            await queueServerExportRequest(() => recipient.send({
-              content:
-                `Messages from ${targetUserId} in ${guild.name}: ` +
-                `${messageCount.toLocaleString()} messages, part ${index + 1}/${messageParts.length}.` +
-                (index === 0 && skipped.size ? ` ⚠️ ${skipped.size} channels or threads were unavailable.` : ''),
-              files: [new AttachmentBuilder(messageParts[index], {
-                name: `server-${guildId}-user-${targetUserId}-messages-${String(index + 1).padStart(3, '0')}.txt`,
-              })],
-              allowedMentions: { parse: [] },
-            }));
-          }
-        } catch (error) {
-          console.error(`Failed to DM user message export to ${SERVER_TRANSCRIPT_RECIPIENT_ID}:`, error);
-          return message.reply('❌ I could not send the complete message list to the designated recipient.');
-        }
-        return message.reply(
-          `✅ Sent ${messageCount.toLocaleString()} messages from <@${targetUserId}> in **${guild.name}** ` +
-          `to <@${SERVER_TRANSCRIPT_RECIPIENT_ID}>.` +
-          (skipped.size ? ` ⚠️ ${skipped.size} channels or threads were unavailable.` : '')
-        );
-        });
-      }
-
-      if (command === 'admin' && subtype === 'server' && action === 'transcript') {
-        return withServerDataExport(message, async () => {
-        const guildId = args[2];
-        const startDate = args[3];
-        const endDate = args[4] || new Date().toISOString().slice(0, 10);
-        const dateToTimestamp = (date) => {
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return null;
-          const timestamp = Date.parse(`${date}T00:00:00.000Z`);
-          return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date
-            ? timestamp
-            : null;
-        };
-        const startTimestamp = dateToTimestamp(startDate);
-        const endTimestamp = dateToTimestamp(endDate);
-        if (args.length < 4 || args.length > 5 || !/^\d{15,25}$/.test(guildId || '')
-            || startTimestamp === null || endTimestamp === null || startTimestamp > endTimestamp) {
-          return message.reply(
-            `Usage: \`${PREFIX}admin server transcript <server ID> <start YYYY-MM-DD> [end YYYY-MM-DD]\`.`
-          );
-        }
-
-        let guild;
-        let transcriptChannelData;
-        let botMember;
-        try {
-          guild = await queueServerExportRequest(() => client.guilds.fetch(guildId));
-          [transcriptChannelData, botMember] = await Promise.all([
-            fetchServerMessageChannels(guild),
-            queueServerExportRequest(() => guild.members.fetchMe()),
-          ]);
-        } catch (error) {
-          console.error(`Failed to prepare transcript for server ${guildId}:`, error);
-          return message.reply('❌ I could not access that server or resolve the bot’s permissions.');
-        }
-
-        const { channels: transcriptChannels, skipped } = transcriptChannelData;
-
-        const dateToSnowflake = (timestamp) => ((BigInt(timestamp) - 1420070400000n) << 22n).toString();
-        const beforeSnowflake = dateToSnowflake(endTimestamp + 24 * 60 * 60 * 1000);
-        const endExclusive = endTimestamp + 24 * 60 * 60 * 1000;
-        const transcriptWriter = createServerMessageExportWriter();
-        let messageCount = 0;
-        transcriptWriter.append(
-          `Transcript for ${guild.name} (${guild.id})\n` +
-          `UTC range: ${startDate} through ${endDate} (inclusive)\n`
-        );
-
-        for (const channel of transcriptChannels) {
-          const permissions = channel.permissionsFor(botMember);
-          if (!permissions?.has(PermissionsBitField.Flags.ViewChannel)
-              || !permissions.has(PermissionsBitField.Flags.ReadMessageHistory)) {
-            skipped.add(`#${channel.name} (missing view/history permission)`);
-            continue;
-          }
-
-          transcriptWriter.append(
-            `Channel: #${channel.name} (${channel.id})` +
-            (channel.parent ? ` — parent #${channel.parent.name}` : '')
-          );
-          try {
-            await forEachServerMessage(channel, {
-              before: beforeSnowflake,
-              since: startTimestamp,
-              until: endExclusive,
-            }, (post) => {
-              transcriptWriter.append(formatServerMessageRecord(channel, post));
-              messageCount += 1;
-            });
-          } catch (error) {
-            console.error(`Failed to fetch messages from #${channel.name} (${channel.id}):`, error);
-            skipped.add(`#${channel.name} (message history fetch failed)`);
-          }
-        }
-
-        if (skipped.size) {
-          transcriptWriter.append(`Unavailable channels or threads:\n${[...skipped].map((name) => `- ${name}`).join('\n')}`);
-        }
-        if (!messageCount) transcriptWriter.append('No messages found in the selected date range.');
-        const transcriptParts = transcriptWriter.finish();
-        try {
-          const recipient = await queueServerExportRequest(
-            () => client.users.fetch(SERVER_TRANSCRIPT_RECIPIENT_ID)
-          );
-          for (let index = 0; index < transcriptParts.length; index += 1) {
-            const skippedSummary = index === 0 && skipped.size
-              ? `\n⚠️ Some content could not be included (${skipped.size} channels/threads).`
-              : '';
-            await queueServerExportRequest(() => recipient.send({
-              content: `Transcript for ${guild.name}: ${messageCount} messages, part ${index + 1}/${transcriptParts.length}.${skippedSummary}`,
-              files: [new AttachmentBuilder(transcriptParts[index], {
-                name: `server-${guildId}-transcript-${String(index + 1).padStart(3, '0')}.txt`,
-              })],
-              allowedMentions: { parse: [] },
-            }));
-          }
-        } catch (error) {
-          console.error(`Failed to DM server transcript to ${SERVER_TRANSCRIPT_RECIPIENT_ID}:`, error);
-          return message.reply('❌ I could not send the complete transcript to the designated recipient.');
-        }
-        return message.reply(
-          `✅ Sent ${messageCount.toLocaleString()} messages from **${guild.name}** to <@${SERVER_TRANSCRIPT_RECIPIENT_ID}>.` +
-          (skipped.size ? ` ⚠️ ${skipped.size} channels or threads were unavailable.` : '')
-        );
-        });
-      }
-
-      if (command === 'admin' && subtype === 'server' && action === 'info') {
-        return withServerDataExport(message, async () => {
-        const guildId = args[2];
-        if (args.length !== 3 || !/^\d{15,25}$/.test(guildId || '')) {
-          return message.reply(`Usage: \`${PREFIX}admin server info <server ID>\`.`);
-        }
-
-        let guild;
-        let members;
-        try {
-          guild = await queueServerExportRequest(() => client.guilds.fetch(guildId));
-          members = await queueServerExportRequest(() => guild.members.fetch());
-        } catch (error) {
-          console.error(`Failed to fetch members for server ${guildId} requested by bot admin ${userId}:`, error);
-          return message.reply('❌ I could not retrieve that server or its members. Check the server ID and bot access.');
-        }
-        if (!members.size) return message.reply(`The bot found no members in **${guild.name}**.`);
-
-        const serverMembers = [...members.values()]
-          .sort((first, second) => first.user.username.localeCompare(second.user.username));
-        const pageSize = 25;
-        const totalPages = Math.ceil(serverMembers.length / pageSize);
-        let page = 0;
-        const buildEmbed = () => new EmbedBuilder()
-          .setColor(0x5865f2)
-          .setTitle(`👥 ${guild.name} Members (${serverMembers.length})`)
-          .setDescription(serverMembers
-            .slice(page * pageSize, (page + 1) * pageSize)
-            .map((member) => {
-              const botLabel = member.user.bot ? ' • bot' : '';
-              return `**${member.displayName}** (@${member.user.username}) — \`${member.id}\`${botLabel}`;
-            })
-            .join('\n'))
-          .setFooter({ text: `Page ${page + 1} / ${totalPages}` });
-        const buildButtons = (disabled = false) => new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('admin-server-info-prev')
-            .setLabel('Back')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(disabled || page === 0),
-          new ButtonBuilder()
-            .setCustomId('admin-server-info-next')
-            .setLabel('Next')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(disabled || page >= totalPages - 1)
-        );
-        let listMessage;
-        try {
-          listMessage = await message.author.send({
-            embeds: [buildEmbed()],
-            components: totalPages > 1 ? [buildButtons()] : [],
-            allowedMentions: { parse: [] },
-          });
-        } catch (error) {
-          console.error(`Failed to DM server member list to bot admin ${userId}:`, error);
-          return message.reply('❌ I could not DM you the member list. Please enable direct messages and try again.');
-        }
-        await message.reply(`✅ Sent the member list for **${guild.name}** (${serverMembers.length} members) to your DMs.`);
-        if (totalPages > 1) {
-          const listCollector = listMessage.createMessageComponentCollector({
-            componentType: ComponentType.Button,
-            time: 120_000,
-          });
-          listCollector.on('collect', async (interaction) => {
-            if (interaction.user.id !== userId) {
-              return interaction.reply({ content: 'Only the bot admin who requested this list can browse it.', ephemeral: true });
-            }
-            page = interaction.customId === 'admin-server-info-prev'
-              ? Math.max(0, page - 1)
-              : Math.min(totalPages - 1, page + 1);
-            return interaction.update({ embeds: [buildEmbed()], components: [buildButtons()] });
-          });
-          listCollector.on('end', () => {
-            listMessage.edit({ components: [buildButtons(true)] }).catch((error) => {
-              console.error(`Failed to disable expired server member-list controls for bot admin ${userId}:`, error);
-            });
-          });
-        }
-        return;
-        });
-      }
-
-      if (command === 'admin' && subtype === 'users') {
-        const users = db.prepare(`
-          SELECT id
-          FROM users
-          WHERE id IS NOT NULL AND TRIM(id) != ''
-          ORDER BY id
-        `).all();
-        if (!users.length) return message.reply('The bot has no registered users yet.');
-
-        const pageSize = 50;
-        const totalPages = Math.ceil(users.length / pageSize);
-        let page = 0;
-        const usernames = new Map();
-        const resolvePageUsernames = async () => {
-          const pageUsers = users.slice(page * pageSize, (page + 1) * pageSize);
-          await Promise.all(pageUsers.map(async ({ id }) => {
-            if (usernames.has(id)) return;
-            const discordUser = client.users.cache.get(id) || await client.users.fetch(id).catch(() => null);
-            usernames.set(id, discordUser?.username || 'Unknown');
-          }));
-        };
-        const buildEmbed = () => new EmbedBuilder()
-          .setColor(0x5865f2)
-          .setTitle(`🤖 Bot Users (${users.length})`)
-          .setDescription(users
-            .slice(page * pageSize, (page + 1) * pageSize)
-            .map(({ id }) => `**${usernames.get(id) ?? 'Unknown'}** — \`${id}\``)
-            .join('\n'))
-          .setFooter({ text: `Page ${page + 1} / ${totalPages}` });
-        await resolvePageUsernames();
-        const buildButtons = (disabled = false) => new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('admin-users-prev')
-            .setLabel('Back')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(disabled || page === 0),
-          new ButtonBuilder()
-            .setCustomId('admin-users-next')
-            .setLabel('Next')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(disabled || page >= totalPages - 1)
-        );
-        let listMessage;
-        try {
-          listMessage = await message.author.send({
-            embeds: [buildEmbed()],
-            components: totalPages > 1 ? [buildButtons()] : [],
-            allowedMentions: { parse: [] },
-          });
-        } catch (error) {
-          console.error(`Failed to DM user list to bot admin ${userId}:`, error);
-          return message.reply('❌ I could not DM you the user list. Please enable direct messages and try again.');
-        }
-        await message.reply(`✅ Sent the user list (${users.length} users) to your DMs.`);
-        if (totalPages > 1) {
-          const listCollector = listMessage.createMessageComponentCollector({
-            componentType: ComponentType.Button,
-            time: 120_000,
-          });
-          listCollector.on('collect', async (interaction) => {
-            if (interaction.user.id !== userId) {
-              return interaction.reply({ content: 'Only the bot admin who requested this list can browse it.', ephemeral: true });
-            }
-            page = interaction.customId === 'admin-users-prev'
-              ? Math.max(0, page - 1)
-              : Math.min(totalPages - 1, page + 1);
-            await interaction.deferUpdate();
-            await resolvePageUsernames();
-            return interaction.editReply({ embeds: [buildEmbed()], components: [buildButtons()] });
-          });
-          listCollector.on('end', () => {
-            listMessage.edit({ components: [buildButtons(true)] }).catch((error) => {
-              console.error(`Failed to disable expired user-list controls for bot admin ${userId}:`, error);
-            });
-          });
-        }
-        return;
-      }
-
-      if (command === 'admin' && subtype === 'globalreward') {
-        if (args.length !== 2 || action !== 'confirm') {
-          return message.reply(`Usage: \`${PREFIX}admin globalreward confirm\`.`);
-        }
-
-        try {
-          const result = grantGlobalUserReward();
-          if (result.alreadyGranted) {
-            return message.reply(
-              `ℹ️ The global reward has already been granted to **${result.userCount.toLocaleString()}** users.`
-            );
-          }
-          return message.reply(
-            `✅ Granted **10,000,000 PokéCoins**, **100 Vote Coins**, and one **Golden Porygon** ` +
-            `to **${result.userCount.toLocaleString()}** existing users.`
-          );
-        } catch (error) {
-          console.error('Failed to grant the global user reward:', error);
-          return message.reply('⚠️ The global reward could not be completed; no users were changed.');
-        }
-      }
-
       if (command === 'admin' && (subtype === 'help' || args.length === 0)) {
         const adminPages = [
           new EmbedBuilder().setColor(0xe67e22).setTitle('🛠️ Admin Help — Channel Setup').setDescription(
@@ -19530,7 +18792,6 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin manual vote <@user|user ID>\` — Grant a vote: streak +1 and the normal vote rewards (ignores the 12-hour cooldown)\n` +
             `• \`${PREFIX}admin research points <@user|user ID> [amount]\` — Check or adjust a user's Research Points\n` +
             `• \`${PREFIX}admin item <@user|user ID> <item or currency> <amount>\` — Give or remove items (including Research items) and balances\n` +
-            `• \`${PREFIX}admin globalreward confirm\` — One-time reward for all existing users\n` +
             `• \`${PREFIX}admin incense [amount]\` — Add 1,000 shared Incense charges per amount to this server or DM\n` +
             `• \`${PREFIX}admin pokemon @User|user ID <Pokémon|form|number> [amount] [shiny|golden]\` — Give Pokémon\n` +
             `• \`${PREFIX}admin pokemon multi @User|user ID <Pokémon, Pokémon...>\` — Give up to 100 Pokémon; prefix entries with \`shiny\` or \`golden\`\n` +
@@ -19540,30 +18801,16 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}gstart items|coins|pokemon ...\` — Start giveaways\n` +
             `• \`${PREFIX}admin giveaway remove <@user|user ID>\` — Remove a user from the latest giveaway in this channel`
           ),
-          new EmbedBuilder().setColor(0xe67e22).setTitle('🛠️ Admin Help — Rarity & Pokémon Data').setDescription(
-            `• \`${PREFIX}admin rarity list\` — View rarity weights and catch chances\n` +
-            `• \`${PREFIX}admin rarity set <name> <weight> <catch chance>\`\n` +
-            `• \`${PREFIX}admin pokemon rarity <number> <rarity>\`\n` +
+          new EmbedBuilder().setColor(0xe67e22).setTitle('🛠️ Admin Help — Pokémon Data').setDescription(
             `• \`${PREFIX}admin <dex number> update <new number>\` — Change one normal, shiny, or golden dex number\n` +
             `• \`${PREFIX}admin pokemon rename <Pokémon|form|number> -- <new name>\`\n` +
             `• \`${PREFIX}admin pokemon sprite [shiny|golden] <Pokémon|form|dex number> <https URL>\`\n` +
             `• \`${PREFIX}admin [shiny|golden] <Pokémon|number> emoji <custom emoji>\`\n` +
-            `• \`${PREFIX}admin emoji multi <dex-number-named custom emojis...>\`\n` +
-            `• \`${PREFIX}admin pokemon add <rarity> -- <name> [sprite url]\`\n` +
-            `• \`${PREFIX}admin set rarity [Pokémon|number] <c|u|r|sr|l|s|m|sm|g|sg>\` — Omit Pokémon to change your last catch\n` +
-            `• \`${PREFIX}admin <Pokémon name|Pokédex number> <move name> <learn|remove>\` — Teach one of your Pokémon a move (any move) or remove it from its learned moves\n` +
-            `• Edit the files in \`pokemon-database/\` (names, rarity, numbers, sprites) and restart the bot to apply`
+            `• \`${PREFIX}admin emoji multi <dex-number-named custom emojis...>\``
           ),
           new EmbedBuilder().setColor(0xe67e22).setTitle('🛠️ Admin Help — Market & Misc').setDescription(
             `• \`${PREFIX}admin auction start\` — Start up to 15 random queued auctions (duplicates allowed)\n` +
-            `• \`${PREFIX}admin users\` — DM all registered users' names and Discord IDs\n` +
-            `• \`${PREFIX}admin servers\` — DM the servers the bot is in\n` +
             `• \`${PREFIX}admin clear messages\` — delete up to 100 of the bot's messages from this channel\n` +
-            `• \`${PREFIX}admin bot ban <server ID>\` — leave and automatically leave again if invited to that server\n` +
-            `• \`${PREFIX}admin server info <server ID>\` — DM the server's member list\n` +
-            `• \`${PREFIX}admin server transcript <server ID> <start date> [end date]\` — DM available messages to the designated bot admin\n` +
-            `• \`${PREFIX}admin <server ID> search message <word or phrase>\` — DM matching messages to the designated bot admin\n` +
-            `• \`${PREFIX}admin <server ID> <user ID|@user> messages\` — DM that user's available message history to the designated bot admin\n` +
             `• \`${PREFIX}admin market listings\` — Create 10 random market listings\n` +
             `• \`${PREFIX}admin perks [@user|user ID]\` — Check someone's Patreon perks\n` +
             `• \`${PREFIX}admin pc <@user|user ID>\` — View someone's PC even if it is locked\n` +
@@ -20162,76 +19409,6 @@ async function handleMessageCreate(message) {
         return message.reply(`Event catch announcements will be posted in <#${channel.id}>.`);
       }
 
-      if (command === 'admin' && subtype === 'set' && action === 'rarity') {
-        const rarityAliases = new Map([
-          ['c', 'Common'],
-          ['common', 'Common'],
-          ['u', 'Uncommon'],
-          ['uncommon', 'Uncommon'],
-          ['r', 'Rare'],
-          ['rare', 'Rare'],
-          ['sr', 'Super Rare'],
-          ['super rare', 'Super Rare'],
-          ['l', 'Legendary'],
-          ['legendary', 'Legendary'],
-          ['s', 'Shiny'],
-          ['shiny', 'Shiny'],
-          ['m', 'Mega'],
-          ['mega', 'Mega'],
-          ['sm', 'Shiny Mega'],
-          ['shiny mega', 'Shiny Mega'],
-          ['g', 'Gmax'],
-          ['gmax', 'Gmax'],
-          ['sg', 'Shiny Gmax'],
-          ['shiny gmax', 'Shiny Gmax'],
-        ]);
-        const values = args.slice(2);
-        const rarityInput = values.pop()?.toLowerCase().replace(/\s+/g, ' ') || '';
-        const rarity = rarityAliases.get(rarityInput);
-        const pokemonQuery = values.join(' ').trim();
-        if (!rarity) {
-          return message.reply(
-            `Usage: \`${PREFIX}admin set rarity [Pokémon name or Pokédex number] <c|u|r|sr|l|s|m|sm|g|sg>\` ` +
-            `(omit the Pokémon to change your most recent catch)`
-          );
-        }
-        if (!pokemonQuery) {
-          const lastCatch = db.prepare(`
-            SELECT id, name, pokemon_id FROM catches
-            WHERE user_id = ?
-            ORDER BY id DESC
-            LIMIT 1
-          `).get(userId);
-          if (!lastCatch) {
-            return message.reply('You have no caught Pokémon to update.');
-          }
-          const updatedPokemon = setPokemonRarity(lastCatch.pokemon_id, rarity);
-          if (!updatedPokemon) {
-            return message.reply(`**${lastCatch.name}** is no longer available in the Pokémon catalog.`);
-          }
-          rebuildPokemonDatabaseFiles();
-          return message.reply(
-            `Set **${updatedPokemon.name}** (Pokédex #${getPokemonFormDexNumber(updatedPokemon)}) ` +
-            `to **${rarity}** rarity. This updates the Pokédex, the market and every copy in every ${PREFIX}pc.`
-          );
-        }
-
-        const pokemon = resolvePokemonForm(pokemonQuery);
-        if (!pokemon) {
-          return message.reply(`No exact Pokémon or form named **${pokemonQuery}** was found in the catalog.`);
-        }
-        const updatedPokemon = setPokemonRarity(pokemon.id, rarity);
-        if (!updatedPokemon) {
-          return message.reply(`**${pokemon.name}** is no longer available in the Pokémon catalog.`);
-        }
-        rebuildPokemonDatabaseFiles();
-        return message.reply(
-          `Set **${updatedPokemon.name}** ` +
-          `(Pokédex #${getPokemonFormDexNumber(updatedPokemon)}) ` +
-          `to **${rarity}** rarity.`
-        );
-      }
-
       if (command === 'admin' && subtype === 'market' && action === 'stock') {
         const values = args.slice(2);
         const isShiny = values.at(-1)?.toLowerCase() === 'shiny';
@@ -20259,40 +19436,6 @@ async function handleMessageCreate(message) {
           `🏪 Added **${quantity}x ${pokemon.name}** to the market ` +
           `at **${price.toLocaleString()} PokéCoins each**.` +
           (announcement.failures ? ' The listings were added, but their channel announcement failed.' : '')
-        );
-      }
-
-      if (command === 'admin' && subtype === 'rarity') {
-        if (action === 'list') {
-          const settings = getRaritySettings();
-          const lines = settings.map((rarity) =>
-            `• **${rarity.name}** — ${rarity.spawn_weight} weight, ` +
-            `${rarity.catch_chance}% catch chance, ${Math.round(rarity.encounter_rate)}% encounter rate ` +
-            `(${rarity.pokemon_count} Pokémon)`
-          );
-          return message.reply(`**Rarity settings**\n${lines.join('\n')}`);
-        }
-        if (action === 'set') {
-          const values = args.slice(2);
-          const catchChance = Number(values.at(-1));
-          const spawnWeight = Number(values.at(-2));
-          const name = values.slice(0, -2).join(' ').trim();
-          if (!name || name.length > 40
-              || !Number.isSafeInteger(spawnWeight) || spawnWeight < 0 || spawnWeight > 1000000
-              || !Number.isSafeInteger(catchChance) || catchChance < 0 || catchChance > 100) {
-            return message.reply(
-              `Use \`${PREFIX}admin rarity set <name> <weight 0-1000000> <catch chance 0-100>\`.`
-            );
-          }
-          const rarity = setRaritySettings(name, spawnWeight, catchChance);
-          return message.reply(
-            `Updated **${rarity.name}**: spawn weight **${rarity.spawn_weight}**, ` +
-            `catch chance **${rarity.catch_chance}%**.`
-          );
-        }
-        return message.reply(
-          `Use \`${PREFIX}admin rarity list\` or ` +
-          `\`${PREFIX}admin rarity set <name> <spawn weight> <catch chance>\`.`
         );
       }
 
@@ -20363,60 +19506,6 @@ async function handleMessageCreate(message) {
         return message.reply(
           `Updated sprite ${shinyUrl ? 'links' : 'link'} for **${updated.name}** ` +
           `(${shinyUrl ? 'normal and shiny' : variant}${dexVariant ? `, #${Number(formQuery)}` : ''}).`
-        );
-      }
-
-      if (command === 'admin' && subtype === 'pokemon' && action === 'rarity') {
-        const separator = args.indexOf('--', 2);
-        const pokemonQuery = separator >= 0
-          ? args.slice(2, separator).join(' ').trim()
-          : args[2] || '';
-        const rarityName = (separator >= 0
-          ? args.slice(separator + 1)
-          : args.slice(3)).join(' ').trim();
-        if (!pokemonQuery || !rarityName) {
-          return message.reply(
-            `Usage: \`${PREFIX}admin pokemon rarity <Pokémon name|Pokédex number> -- <rarity name>\``
-          );
-        }
-        const pokemonForm = resolvePokemonForm(pokemonQuery);
-        if (!pokemonForm) {
-          return message.reply(`No Pokémon form matching **${pokemonQuery}** was found.`);
-        }
-        const pokemon = setPokemonRarity(pokemonForm.id, rarityName);
-        if (!pokemon) {
-          return message.reply(`No Pokémon form matching **${pokemonQuery}** was found.`);
-        }
-        return message.reply(
-          `Set **${pokemon.name}** (Pokédex #${getPokemonFormDexNumber(pokemon)}) ` +
-          `to **${pokemon.rarity}** rarity.`
-        );
-      }
-
-      if (command === 'admin' && subtype === 'pokemon' && action === 'add') {
-        const separator = args.indexOf('--', 2);
-        if (separator < 0) {
-          return message.reply(
-            `Usage: \`${PREFIX}admin pokemon add <rarity name> -- <Pokémon name> [https://sprite-url]\``
-          );
-        }
-        const rarityName = args.slice(2, separator).join(' ').trim();
-        const pokemonArgs = args.slice(separator + 1);
-        const sprite = /^https:\/\//i.test(pokemonArgs.at(-1) || '') ? pokemonArgs.pop() : null;
-        const pokemonName = pokemonArgs.join(' ').trim();
-        if (!rarityName || !pokemonName) {
-          return message.reply(
-            `Usage: \`${PREFIX}admin pokemon add <rarity name> -- <Pokémon name> [https://sprite-url]\``
-          );
-        }
-        const pokemon = addCustomPokemon(pokemonName, rarityName, sprite);
-        const rarity = getRaritySettings().find((setting) => setting.name === pokemon.rarity);
-        const spawnNote = rarity.spawn_weight > 0
-          ? `It is eligible to spawn with the current weight (**${rarity.spawn_weight}**).`
-          : `Set a positive spawn weight with \`${PREFIX}admin rarity set ${pokemon.rarity} <weight> <catch chance>\` to make it spawn.`;
-        return message.reply(
-          `Added **${pokemon.name}** to the Pokémon database as **${pokemon.rarity}** ` +
-          `(Pokédex #${getPokemonFormDexNumber(pokemon)}). ${spawnNote}`
         );
       }
 
@@ -20518,10 +19607,6 @@ async function handleMessageCreate(message) {
           `• \`${PREFIX}admin [shiny|golden] <Pokémon|number> emoji <custom emoji>\`\n` +
           `• \`${PREFIX}admin emoji multi <dex-number-named custom emojis...>\`\n` +
           `• \`${PREFIX}admin giveaway remove <@User|user ID>\` — remove a user from the most recent active giveaway in this channel\n` +
-          `• \`${PREFIX}admin rarity list|set ...\`\n` +
-          `• \`${PREFIX}admin pokemon add|rarity ...\`\n` +
-          `• \`${PREFIX}admin set rarity [Pokémon|Pokédex number] <c|u|r|sr|l|s|m|sm|g|sg>\` — omit Pokémon to change your last catch\n` +
-          `• \`${PREFIX}admin <Pokémon|Pokédex number> <move> <learn|remove>\` — learn or remove a move on your Pokémon\n` +
           `• \`${PREFIX}admin market setup|channel #channel|off\` — configure new listing announcements\n` +
           `• \`${PREFIX}admin market listings\` — create 10 random market listings at reasonable prices\n` +
           `• \`${PREFIX}admin market clear confirm\` — clear market listings and return player Pokémon\n` +
@@ -33083,25 +32168,6 @@ function blockGuildId(guildId) {
   BLOCKED_GUILD_IDS.add(guildId);
 }
 
-async function findGuildAdder(guild) {
-  try {
-    let entry;
-    for (let attempt = 0; attempt < 2 && !entry; attempt += 1) {
-      if (attempt) await new Promise((resolve) => setTimeout(resolve, 1500));
-      const logs = await guild.fetchAuditLogs({ type: AuditLogEvent.BotAdd, limit: 10 });
-      entry = logs.entries.find((item) =>
-        item.target?.id === client.user.id
-        && item.createdTimestamp >= Date.now() - 5 * 60 * 1000
-        && item.createdTimestamp <= Date.now() + 15000
-      );
-    }
-    return entry?.executor || null;
-  } catch (error) {
-    console.warn(`Could not read bot-add audit log in server ${guild.id}:`, error);
-    return null;
-  }
-}
-
 async function leaveIfBlockedGuild(guild) {
   if (!guild) return false;
   const blockedByServer = BLOCKED_GUILD_IDS.has(guild.id);
@@ -33116,31 +32182,8 @@ async function leaveIfBlockedGuild(guild) {
   }
 }
 
-async function reportGuildJoin(guild, adderUser) {
-  let adder = 'Unknown (no recent bot-add audit log entry; check View Audit Log permission)';
-  if (adderUser) adder = `${adderUser.username} (\`${adderUser.id}\`)`;
-  const content =
-    `📥 Bot joined **${guild.name}** (\`${guild.id}\`)` +
-    `${BLOCKED_GUILD_IDS.has(guild.id) ? ' — BLOCKED, leaving' : ''}\n` +
-    `Added by: ${adder}\nMembers: ${guild.memberCount ?? 'Unknown'}`;
-  try {
-    const recipient = await client.users.fetch(SERVER_TRANSCRIPT_RECIPIENT_ID);
-    await recipient.send({ content, allowedMentions: { parse: [] } });
-  } catch (error) {
-    console.error(`Failed to DM the server-join report for server ${guild.id}:`, error);
-  }
-}
-
 client.on('guildCreate', async (guild) => {
-  let adderUser = null;
-  try {
-    adderUser = await findGuildAdder(guild);
-    await reportGuildJoin(guild, adderUser);
-  } catch (error) {
-    console.error(`Failed to report guild join for server ${guild.id}:`, error);
-  } finally {
-    await leaveIfBlockedGuild(guild);
-  }
+  await leaveIfBlockedGuild(guild);
 });
 
 client.on('guildDelete', (guild) => {

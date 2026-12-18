@@ -168,7 +168,7 @@ test('admin sprite command targets the exact Dex variant and retains name-based 
     getDexQueryMarketVariant: (_form, query) => ({ '001': 'normal', '1001': 'shiny', '9001': 'golden' }[query] || null),
     updatePokemonSpriteVariants: (id, variants) => { writes.push({ id, variants }); return form; },
   });
-  vm.runInContext(`async function run() { ${extract(indexSource, "      if (command === 'admin' && subtype === 'pokemon' && action === 'sprite') {", "\n      if (command === 'admin' && subtype === 'pokemon' && action === 'rarity')")} }`, context);
+  vm.runInContext(`async function run() { ${extract(indexSource, "      if (command === 'admin' && subtype === 'pokemon' && action === 'sprite') {", "\n      if (command === 'admin' && subtype === 'research' && action === 'points')")} }`, context);
   for (const [query, variant] of [['001', 'normal'], ['1001', 'shiny'], ['9001', 'golden']]) {
     context.args = ['pokemon', 'sprite', query, 'https://example.test/sprite'];
     await context.run();
@@ -1003,7 +1003,7 @@ test('admin factionpoints adds and removes points without overdrawing', async ()
   });
   const code = extract(indexSource,
     "      if (command === 'admin' && subtype === 'factionpoints')",
-    "\n      if (command === 'admin' && subtype === 'servers')");
+    "\n      if (command === 'admin' && (subtype === 'help' || args.length === 0))");
   vm.runInContext(`async function run() { ${code} }`, ctx);
   try {
     ctx.args = ['factionpoints', `<@${id}>`, '-2k'];

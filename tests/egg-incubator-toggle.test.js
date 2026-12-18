@@ -141,7 +141,7 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
   assert.notEqual(rollEntryAtOdds('Wynaut', false, 0.0015), 'Wynaut');
 });
 
-test('Eternal Floette can hatch only while the December event is open', () => {
+test('Eternal Floette hatches at 1 in 250 only while the December event is open', () => {
   const event = require('../events/december-2026');
   const definitions = vm.createContext({});
   vm.runInContext(extract(source, 'const EGG_RARE_HATCHES =', '\n// Regular egg rewards are reserved'), definitions);
@@ -163,6 +163,11 @@ test('Eternal Floette can hatch only while the December event is open', () => {
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
   now = Date.parse(event.startsAt);
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Floette Eternal');
+  context.Math.random = () => 0.003999;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Floette Eternal');
+  context.Math.random = () => 0.004;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  context.Math.random = () => 0;
   now = Date.parse(event.endsAt) - 1;
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Floette Eternal');
   now = Date.parse(event.endsAt);

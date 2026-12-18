@@ -37,7 +37,7 @@ test('bot-message lookup paginates and returns at most 100 messages from this bo
   };
   const context = vm.createContext({});
   vm.runInContext(
-    extract('async function findBotMessagesInChannel(', '\nfunction getServerMessageSearchText('),
+    extract('async function findBotMessagesInChannel(', '\nconst BAN_WIPE_ADMIN_USER_ID'),
     context,
   );
 
@@ -86,7 +86,7 @@ test('admin clear messages deletes the selected bot messages and reports the cou
   vm.runInContext(
     `async function run() { ${extract(
       "      if (command === 'admin' && subtype === 'clear' && action === 'messages') {",
-      "\n      if (command === 'admin' && subtype === 'bot' && action === 'ban') {",
+      "\n      if (command === 'admin' && action === 'update') {",
     )} }`,
     context,
   );
@@ -98,41 +98,6 @@ test('admin clear messages deletes the selected bot messages and reports the cou
   assert.equal(scheduledDeletion.delay, 1000);
   await scheduledDeletion.callback();
   assert.equal(replyDeleted, true);
-});
-
-test('admin bot ban persists the server ID and leaves when the bot is present', async () => {
-  const blockedIds = [];
-  const replies = [];
-  let leftGuild;
-  const guild = { id: '12345678901234567' };
-  const context = vm.createContext({
-    command: 'admin',
-    subtype: 'bot',
-    action: 'ban',
-    args: ['bot', 'ban', guild.id],
-    PREFIX: '.',
-    blockGuildId: (id) => blockedIds.push(id),
-    client: { guilds: { cache: new Map([[guild.id, guild]]) } },
-    leaveIfBlockedGuild: async (value) => {
-      leftGuild = value;
-      return true;
-    },
-    message: { reply: async (reply) => replies.push(reply) },
-    console: { error() {} },
-  });
-  vm.runInContext(
-    `async function run() { ${extract(
-      "      if (command === 'admin' && subtype === 'bot' && action === 'ban') {",
-      "\n      if (command === 'admin' && action === 'update') {",
-    )} }`,
-    context,
-  );
-
-  await context.run();
-
-  assert.deepEqual(blockedIds, [guild.id]);
-  assert.equal(leftGuild, guild);
-  assert.match(replies[0], /denylist/);
 });
 
 test('blocked server IDs load from and persist to bot settings', () => {
@@ -148,7 +113,7 @@ test('blocked server IDs load from and persist to bot settings', () => {
     },
   });
   vm.runInContext(
-    `${extract('const BLOCKED_GUILD_SETTING_PREFIX', '\nasync function findGuildAdder(')}\nglobalThis.testBlockedGuildIds = BLOCKED_GUILD_IDS;`,
+    `${extract('const BLOCKED_GUILD_SETTING_PREFIX', '\nasync function leaveIfBlockedGuild(')}\nglobalThis.testBlockedGuildIds = BLOCKED_GUILD_IDS;`,
     context,
   );
 

@@ -39,17 +39,53 @@ function isContactMove(move) {
 }
 
 const activeWeather = (field) => (field.suppressWeather ? null : field.weather);
+const PRIMAL_WEATHER = { 'primordial-sea': 'rain', 'desolate-land': 'sun' };
 
 function updateWeatherSuppression(ctx) {
   ctx.field.suppressWeather = [ctx.player, ctx.enemy].some((m) => m && m.hp > 0 && has(m, 'cloud-nine', 'air-lock'));
 }
 
-function setWeather(ctx, mon, weather, L) {
-  if (ctx.field.weather === weather) return;
-  ctx.field.weather = weather;
-  ctx.field.weatherTurns = weather === 'rain' && mon.held_item === 'Damp Rock' ? 8 : 5;
+function clearWeatherSource(ctx, mon, L, force = false) {
+  const field = ctx.field;
+  if (!field.weatherSource || (mon && field.weatherSource !== mon)) return;
+  const source = field.weatherSource;
+  if (source.hp > 0 && source.fx?.onField !== false && PRIMAL_WEATHER[keyOf(source)] === field.weather
+      && !force) return;
+  const replacement = [ctx.player, ctx.enemy].find((other) =>
+    other && other !== source && other.hp > 0 && other.fx?.onField !== false
+      && PRIMAL_WEATHER[keyOf(other)] === field.weather
+  );
+  if (replacement) {
+    field.weatherSource = replacement;
+    return;
+  }
+  field.weatherSource = null;
+  field.weather = null;
+  field.weatherTurns = 0;
+  L('The weather returned to normal.');
+}
+
+function setWeather(ctx, mon, weather, L, fromAbility = false) {
+  const field = ctx.field;
+  const primal = fromAbility && PRIMAL_WEATHER[keyOf(mon)] === weather;
+  if (field.weatherSource) {
+    if (!primal) return false;
+    if (field.weatherSource !== mon && field.weather === weather && primal) return false;
+  }
+  if (field.weather === weather && (!primal || field.weatherSource === mon)) return false;
+  field.weather = weather;
+  field.weatherSource = primal ? mon : null;
+  field.weatherTurns = primal ? 0 : weather === 'rain' && mon.held_item === 'Damp Rock' ? 8 : 5;
   L({ rain: 'It started to rain!', sun: 'The sunlight turned harsh!', sand: 'A sandstorm kicked up!', hail: 'It started to hail!' }[weather]);
   updateWeatherSuppression(ctx);
+  return true;
+}
+
+function weatherBlocksMove(field, type) {
+  const weather = activeWeather(field);
+  const ability = keyOf(field.weatherSource);
+  return (weather === 'sun' && ability === 'desolate-land' && type === 'water')
+    || (weather === 'rain' && ability === 'primordial-sea' && type === 'fire');
 }
 
 function setTerrain(ctx, terrain, L) {
@@ -72,7 +108,7 @@ function entry(h, ctx, A, B, L) {
   const a = keyOf(m);
   if (!a || m.hp <= 0) return;
   updateWeatherSuppression(ctx);
-  if (WEATHER_SETTERS[a]) { L(tag(m)); setWeather(ctx, m, WEATHER_SETTERS[a], L); return; }
+  if (WEATHER_SETTERS[a]) { L(tag(m)); setWeather(ctx, m, WEATHER_SETTERS[a], L, true); return; }
   if (TERRAIN_SETTERS[a]) { L(tag(m)); setTerrain(ctx, TERRAIN_SETTERS[a], L); return; }
   if (a === 'intimidate' && foe && foe.hp > 0) {
     L(tag(m));
@@ -407,6 +443,7 @@ function endTurn(h, ctx, mon, side, foe, L) {
 
 module.exports = {
   abilitySlug, keyOf, has, breaksAbility, isContactMove, activeWeather, updateWeatherSuppression,
+  setWeather, clearWeatherSource, weatherBlocksMove,
   entry, adjustStageDelta, blocksStatDrop, onStatDropped, speedMultiplier, statusBlocked, onStatusInflicted,
   priorityFor, accuracyMultiplier, alwaysHits, adjustMoveType, absorb, damageMultiplier, adjustDefenderTypes,
   critChance, multiHitCount, survivesLethal, ignoresIndirect, ignoresWeatherDamage, afterHit,

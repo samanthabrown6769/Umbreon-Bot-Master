@@ -174,8 +174,8 @@ test('reward stats store actual boosted coins including the spawner bonus exactl
 });
 
 test('specified users cannot receive normal or shiny Eternamax boss drops', () => {
-  const excluded = ['681156125395124360', '793793055495946251', '130226338769403904'];
-  const previouslyEligible = ['983343425225105408', '865912695621681152', '1382212053778960414'];
+  const excluded = ['681156125395124360', '793793055495946251'];
+  const previouslyEligible = ['983343425225105408', '865912695621681152', '1382212053778960414', '130226338769403904'];
   const players = [...excluded, ...previouslyEligible, '412568898177728512', 'eligible'];
   for (const [bossName, isShiny, isEternamax] of [
     ['Eternatus-Eternamax', false, true],
@@ -220,8 +220,8 @@ test('specified users cannot receive normal or shiny Eternamax boss drops', () =
   }
 });
 
-test('one user has an 85% reduced boss Pokémon drop chance across roles and bonuses', () => {
-  const affected = '130226338769403904';
+test('the formerly restricted user has normal boss Pokémon drop chances across roles and bonuses', () => {
+  const formerlyRestricted = '130226338769403904';
   const run = (userId, role, bonus, roll) => {
     const db = setupDatabase();
     try {
@@ -261,9 +261,9 @@ test('one user has an 85% reduced boss Pokémon drop chance across roles and bon
   ]) {
     for (const bonus of [false, true]) {
       const chance = baseChance * (bonus ? 1.25 : 1);
-      for (const [user, multiplier] of [[affected, 0.15], ['unaffected', 1]]) {
-        assert.equal(run(user, role, bonus, chance * multiplier * 0.999), 1);
-        assert.equal(run(user, role, bonus, chance * multiplier * 1.001), 0);
+      for (const user of [formerlyRestricted, 'unaffected']) {
+        assert.equal(run(user, role, bonus, chance * 0.999), 1);
+        assert.equal(run(user, role, bonus, chance * 1.001), 0);
       }
     }
   }
