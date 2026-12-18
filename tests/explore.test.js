@@ -335,12 +335,14 @@ test('rare spawn announcements forward caught Explore rarities and describe swap
   const errors = [];
   let hidden = false;
   const ctx = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     EmbedBuilder, Date,
     console: { error: (...args) => errors.push(args) },
     getEventPokemonKey: () => null,
     notifyAdminOfRareSpawn: async (_guild, _user, _pokemon, source) => { adminSources.push(source); },
     logRareSpawn: (entry) => logged.push(entry),
     resolveAnnouncementChannels: async () => ['channel'],
+    resolveRareSpawnAnnouncementChannels: async () => ['channel'],
     getAllRareSpawnAnnouncementChannels: () => ['channel'],
     getDisplayRarity: (rarity) => rarity,
     getPokemonSpriteEmoji: () => ':sprite:',
@@ -612,6 +614,7 @@ test('battle icon announcements use persisted trainer win counts', async () => {
   assert.equal(ctx.getBattleIconTrainerWins('other', 3), 0);
   const payloads = [];
   Object.assign(ctx, {
+    QUIET_BANNED_USER_ID: '426946381098254336',
     EmbedBuilder, Date, console, resolveRareSpawnAnnouncementChannels: async () => ['channel'],
     getNpcTrainerName: () => 'Brock',
     getNpcIconEmojiOrBlank: () => '🪨', getRareSpawnNameHidden: () => false,

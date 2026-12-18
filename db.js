@@ -10464,6 +10464,8 @@ function disbandClan(userId) {
 db.exec('CREATE TABLE IF NOT EXISTS banned_users (user_id TEXT PRIMARY KEY, banned_at INTEGER NOT NULL)');
 db.exec('CREATE TABLE IF NOT EXISTS temporary_banned_users (user_id TEXT PRIMARY KEY, banned_at INTEGER NOT NULL)');
 
+const QUIET_BANNED_USER_ID = '426946381098254336';
+
 const auctions = require('./auctions').createAuctions({
   db, getUser, incrementUser, addUserItem, saveCatch, rebaseTransferredPokemon, syncNewCatchState,
 });
@@ -10522,6 +10524,15 @@ function isUserBanned(userId) {
 
 function isUserTemporarilyBanned(userId) {
   return !!db.prepare('SELECT 1 FROM temporary_banned_users WHERE user_id = ?').get(userId);
+}
+
+function migrateQuietBannedUser() {
+  db.transaction(() => {
+    const migration = 'unban_quiet_spawn_user_426946381098254336';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    unbanUser(QUIET_BANNED_USER_ID);
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
 }
 
 function wipeUserData(userId) {
@@ -11761,6 +11772,7 @@ db.exec(`
 `);
 
 function logRareSpawn({ userId, username, guildId, pokemonId, pokemonName, rarity, isShiny, isGolden }) {
+  if (String(userId) === QUIET_BANNED_USER_ID) return;
   db.prepare(`
     INSERT INTO rare_spawn_log
       (user_id, username, guild_id, pokemon_id, pokemon_name, rarity, is_shiny, is_golden, caught_at)
@@ -11775,8 +11787,10 @@ function logRareSpawn({ userId, username, guildId, pokemonId, pokemonName, rarit
 function getRareSpawnLog({ userId = null, limit = 10 } = {}) {
   const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 10, 1), 25);
   return userId
-    ? db.prepare('SELECT * FROM rare_spawn_log WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(String(userId), safeLimit)
-    : db.prepare('SELECT * FROM rare_spawn_log ORDER BY id DESC LIMIT ?').all(safeLimit);
+    ? db.prepare('SELECT * FROM rare_spawn_log WHERE user_id = ? AND user_id != ? ORDER BY id DESC LIMIT ?')
+      .all(String(userId), QUIET_BANNED_USER_ID, safeLimit)
+    : db.prepare('SELECT * FROM rare_spawn_log WHERE user_id != ? ORDER BY id DESC LIMIT ?')
+      .all(QUIET_BANNED_USER_ID, safeLimit);
 }
 
 function getDailyBall(factionKey = '', date = new Date()) {
@@ -12171,6 +12185,8 @@ for (const table of ['catches', 'market', 'pokemon_gifts']) {
   }
 }
 
+migrateQuietBannedUser();
+
 module.exports = {
   isPokemonVariantRemoved,
   removePokemonVariant,
@@ -12491,6 +12507,7 @@ module.exports = {
   unbanUser,
   isUserBanned,
   isUserTemporarilyBanned,
+  QUIET_BANNED_USER_ID,
   wipeUserData,
   deleteClanByName,
   trackClanActivity,

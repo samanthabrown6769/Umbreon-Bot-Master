@@ -853,6 +853,7 @@ test('stats reports users without an existing profile without creating one', asy
   let summaryCalls = 0;
   const targetId = '123456789012345';
   const context = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     PREFIX: '.',
     resolveCommandUser: async () => ({ user: { id: targetId } }),
     db: {
@@ -1195,6 +1196,7 @@ test('slash dispatch only handles supported commands and respects bans', async (
   const calls = [];
   let listener;
   const ctx = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     client: { on: (_event, handler) => { listener = handler; } },
     isUserBanned: (id) => id === 'banned',
     isUserTemporarilyBanned: () => false,
@@ -1242,6 +1244,7 @@ test('slash commands reuse prefix routing, arguments, bans, throttling and inter
   };
   let locked = false;
   const ctx = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     PREFIX: '.', BOT_LOG_CHANNEL_ID: null, EMOJIS: {}, RARITY_EMOJIS: {}, Collection, MessageFlags, EmbedBuilder,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType,
     client: { users: { fetch: async (id) => {
@@ -1462,6 +1465,7 @@ test('slash server commands resolve channel and role targets and retain permissi
   const errors = [];
   let botAdmin = false;
   const ctx = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     PREFIX: '.', BOT_LOG_CHANNEL_ID: null, EMOJIS: {}, Collection, MessageFlags, EmbedBuilder,
     PermissionsBitField, ChannelType,
     client: { users: { cache: new Map() }, user: { displayAvatarURL: () => 'https://example.com/avatar.png' } },
@@ -4422,8 +4426,9 @@ test('vitamin use accepts multiword names and all, and the token market displays
   assert.match(embed.fields.at(-1).value, /<:patreontoken:1560376902374522980>/);
 });
 
-test('built-in admins are unchanged while the requested user has no admin access', () => {
+test('built-in admins are unchanged while the requested user has no admin or World Boss spawn access', () => {
   const context = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     process: { env: { ADMIN_IDS: 'extra-admin' } },
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
@@ -6626,6 +6631,7 @@ test('promo drops and claims reach global rare-spawn channels and respect name p
   const messages = [];
   let hidden = false;
   const ctx = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     EmbedBuilder, RARITY_COLORS: { golden: 0xf1c40f }, PREFIX: '.',
     EMOJIS: { fishingtoken: 'fish', pokeball: 'ball', pokecoin: 'coin', golden: 'gold' },
     client: { user: { username: 'Bot', displayAvatarURL: () => 'https://example.com/icon.png' } },

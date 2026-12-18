@@ -758,6 +758,7 @@ test('commands targeting a banned user return their username, except admin unban
   const bannedIds = new Set(['12345678901234567']);
   const fetchCalls = [];
   const context = vm.createContext({
+    QUIET_BANNED_USER_ID: '426946381098254336',
     isUserBanned: (id) => bannedIds.has(id),
     isUserTemporarilyBanned: () => false,
     client: {
