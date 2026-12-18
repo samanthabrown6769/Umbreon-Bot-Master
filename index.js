@@ -9125,6 +9125,36 @@ function isQuietUserRestrictedInteraction(interaction) {
   return /^(?:worldboss|wbregister|wbstats|wbhs|auction|auctionqueue):/.test(interaction.customId || '');
 }
 
+function normalizeAdminGiveArgs(args, mentionedTargetId = null, resolvePokemon = null) {
+  const targetPattern = /^(?:<@!?(\d{15,25})>|(\d{15,25}))$/;
+  const kinds = new Set(['pokemon', 'item', 'coin', 'coins', 'pkc', 'token', 'tokens', 'patreontoken', 'patreontokens']);
+  let targetIndex = targetPattern.test(args[1] || '') ? 1 : -1;
+  if (targetIndex < 0 && kinds.has(args[1]?.toLowerCase()) && targetPattern.test(args[2] || '')) targetIndex = 2;
+  if (targetIndex < 0 && mentionedTargetId) {
+    targetIndex = args.findIndex((arg, index) => index > 0
+      && arg?.match(targetPattern)?.[1] === mentionedTargetId);
+  }
+  if (targetIndex < 0) return null;
+  const target = args[targetIndex];
+  const values = [...args.slice(1, targetIndex), ...args.slice(targetIndex + 1)];
+  const kind = values[0]?.toLowerCase();
+  if (kind === 'pokemon') return ['pokemon', target, ...values.slice(1)];
+  if (['coin', 'coins', 'pkc'].includes(kind)) return ['coins', target, ...values.slice(1)];
+  if (['token', 'tokens', 'patreontoken', 'patreontokens'].includes(kind)) return ['token', target, ...values.slice(1)];
+  if (kind === 'item') return ['item', target, ...values.slice(1)];
+  if (values.length === 1 && /^-?[\d,.]+[kmb]?$/i.test(values[0])) return ['coins', target, values[0]];
+  if (resolvePokemon) {
+    const pokemonTokens = [...values];
+    if (['shiny', 'golden', 'true', 'false'].includes(pokemonTokens[0]?.toLowerCase())) pokemonTokens.shift();
+    if (['shiny', 'golden', 'true', 'false'].includes(pokemonTokens.at(-1)?.toLowerCase())) pokemonTokens.pop();
+    if (pokemonTokens.length > 1 && /^-?\d+(?:\.\d+)?$/.test(pokemonTokens.at(-1))) pokemonTokens.pop();
+    if (['shiny', 'golden', 'true', 'false'].includes(pokemonTokens.at(-1)?.toLowerCase())) pokemonTokens.pop();
+    const query = pokemonTokens.join(' ').trim();
+    if (query && resolvePokemon(query)) return ['pokemon', target, ...values];
+  }
+  return ['item', target, ...values];
+}
+
 async function getBannedCommandTargetName(message, input, command, args) {
   if (command === 'admin' && args[0]?.toLowerCase() === 'unban') return null;
   const ids = new Set(message.mentions.users.keys());
@@ -18440,6 +18470,18 @@ async function handleMessageCreate(message) {
         return message.reply('⛔ You do not have permission to use admin commands.');
       }
 
+      if (args[0]?.toLowerCase() === 'give') {
+        const normalized = normalizeAdminGiveArgs(args, message.mentions.users.first()?.id,
+          typeof resolvePokemonForm === 'function' ? resolvePokemonForm : null);
+        if (!normalized) {
+          return message.reply(
+            `Usage: \`${PREFIX}admin give <@user|user ID> <item|currency> [amount]\`, ` +
+            `\`${PREFIX}admin give <@user|user ID> <Pokémon> [amount] [shiny|golden]\`, ` +
+            `or \`${PREFIX}admin give pokemon <@user|user ID> <Pokémon> [amount] [shiny|golden]\`.`
+          );
+        }
+        args = normalized;
+      }
       const subtype = args[0]?.toLowerCase();
       const action = args[1]?.toLowerCase();
 
@@ -18831,6 +18873,8 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin manual vote <@user|user ID>\` — Grant a vote: streak +1 and the normal vote rewards (ignores the 12-hour cooldown)\n` +
             `• \`${PREFIX}admin research points <@user|user ID> [amount]\` — Check or adjust a user's Research Points\n` +
             `• \`${PREFIX}admin item <@user|user ID> <item or currency> <amount>\` — Give or remove items (including Research items) and balances\n` +
+            `• \`${PREFIX}admin give <@user|user ID> <item|currency> [amount]\` — Grant items or currency; a lone amount grants PokéCoins\n` +
+            `• \`${PREFIX}admin give pokemon <@user|user ID> <Pokémon> [amount] [shiny|golden]\` — Grant Pokémon\n` +
             `• \`${PREFIX}admin incense [amount]\` — Add 1,000 shared Incense charges per amount to this server or DM\n` +
             `• \`${PREFIX}admin pokemon @User|user ID <Pokémon|form|number> [amount] [shiny|golden]\` — Give Pokémon\n` +
             `• \`${PREFIX}admin pokemon multi @User|user ID <Pokémon, Pokémon...>\` — Give up to 100 Pokémon; prefix entries with \`shiny\` or \`golden\`\n` +
@@ -19638,6 +19682,8 @@ async function handleMessageCreate(message) {
           `• \`${PREFIX}admin manual vote @User|user ID\`\n` +
           `• \`${PREFIX}admin research points <@User|user ID> [amount]\`\n` +
           `• \`${PREFIX}admin item <@User|user ID> <item or currency> <amount>\` — includes Research items\n` +
+          `• \`${PREFIX}admin give <@User|user ID> <item|currency> [amount]\` — grant items or currency\n` +
+          `• \`${PREFIX}admin give pokemon <@User|user ID> <Pokémon> [amount] [shiny|golden]\`\n` +
           `• \`${PREFIX}admin pokemon @User|user ID <Pokémon name, form, or Pokédex number> [amount] [shiny|golden]\`\n` +
           `• \`${PREFIX}admin pokemon multi @User|user ID <Pokémon, Pokémon...>\` — up to 100; prefix each entry with \`shiny\` or \`golden\`\n` +
           `• \`${PREFIX}admin pokemon remove @User|user ID <Pokémon name, form, or Pokédex number>\` — remove one matching Pokémon\n` +

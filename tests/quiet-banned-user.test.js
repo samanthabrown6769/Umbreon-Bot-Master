@@ -43,7 +43,7 @@ test('the targeted unban runs once without affecting other bans or player data',
 test('stats still report the user as permanently banned without blocking other commands', async () => {
   const ctx = vm.createContext({
     QUIET_BANNED_USER_ID: userId,
-    isUserBanned: () => false,
+    isUserBanned: (id) => id === userId,
     isUserTemporarilyBanned: () => false,
     client: { users: { cache: new Map(), fetch: async () => ({ username: 'QuietTrainer' }) } },
     console,
@@ -197,4 +197,60 @@ test('the user cannot spawn a World Boss in a server or DM even with a Boss Coin
     const message = { guild, author: { username: 'QuietTrainer' }, reply: (text) => text };
     assert.match(await ctx.spawnWorldBossForUser(message, userId, 'Boss'), /cannot access/);
   }
+});
+
+test('admin give normalizes currencies, items, and Pokémon for the requested user', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(extract(index, 'function normalizeAdminGiveArgs(', '\nasync function getBannedCommandTargetName('), ctx);
+  const resolvePokemon = (query) => ['Pikachu', '25'].includes(query) ? { name: query } : null;
+  const normalize = (args, mentioned = null) => Array.from(ctx.normalizeAdminGiveArgs(args, mentioned, resolvePokemon) || []);
+  assert.deepEqual(normalize(['give', userId, '100']), ['coins', userId, '100']);
+  assert.deepEqual(normalize(['give', userId, 'coins', '2k']), ['coins', userId, '2k']);
+  assert.deepEqual(normalize(['give', userId, 'token', '3']), ['token', userId, '3']);
+  assert.deepEqual(normalize(['give', userId, 'fishing', 'tokens', '3']), ['item', userId, 'fishing', 'tokens', '3']);
+  assert.deepEqual(normalize(['give', userId, 'item', 'rare', 'candy', '2']), ['item', userId, 'rare', 'candy', '2']);
+  assert.deepEqual(normalize(['give', 'pokemon', userId, 'Pikachu', '2', 'shiny']), ['pokemon', userId, 'Pikachu', '2', 'shiny']);
+  assert.deepEqual(normalize(['give', userId, 'pokemon', 'Pikachu']), ['pokemon', userId, 'Pikachu']);
+  assert.deepEqual(normalize(['give', userId, 'Pikachu', '2', 'shiny']), ['pokemon', userId, 'Pikachu', '2', 'shiny']);
+  assert.deepEqual(normalize(['give', userId, 'shiny', '25']), ['pokemon', userId, 'shiny', '25']);
+  const mention = `<@${userId}>`;
+  assert.deepEqual(normalize(['give', 'rare', 'candy', '2', mention], userId), ['item', mention, 'rare', 'candy', '2']);
+  assert.deepEqual(normalize(['give', 'pokemon']), []);
+});
+
+test('admin and admingive grant currency and items to the user without a ban check', async () => {
+  const replies = [];
+  const grants = [];
+  const balances = { coins: 100, patreon_tokens: 5, pokeballs: 1 };
+  const ctx = vm.createContext({
+    command: 'admin', args: [], userId: 'admin', PREFIX: '.',
+    QUIET_BANNED_USER_ID: userId,
+    isBotAdmin: () => true,
+    getUser: () => balances,
+    incrementUser: (id, changes) => {
+      grants.push([id, Object.fromEntries(Object.entries(changes))]);
+      for (const [field, amount] of Object.entries(changes)) balances[field] += amount;
+      return balances;
+    },
+    parseAmount: require('../amounts').parseAmount,
+    EMOJIS: { pokecoin: 'coin', patreonToken: 'token' },
+    message: {
+      mentions: { users: { first: () => null } },
+      reply: (reply) => { replies.push(reply); return reply; },
+    },
+  });
+  vm.runInContext(extract(index, 'function normalizeAdminGiveArgs(', '\nasync function getBannedCommandTargetName('), ctx);
+  vm.runInContext(`async function run() { ${extract(index, '    adminCommands: if (command ===', "\n    if (command === 'worldboss' || command === 'wb')")} }`, ctx);
+  for (const [command, args] of [
+    ['admin', ['give', userId, '100']],
+    ['admingive', ['give', userId, 'token', '2']],
+    ['admin', ['give', userId, 'pokeballs', '3']],
+  ]) {
+    ctx.command = command;
+    ctx.args = args;
+    await ctx.run();
+  }
+  assert.deepEqual(grants, [[userId, { coins: 100 }], [userId, { patreon_tokens: 2 }], [userId, { pokeballs: 3 }]]);
+  assert.equal(replies.length, 3);
+  assert.ok(replies.every((reply) => /Granted|Added/.test(reply)));
 });
