@@ -150,7 +150,7 @@ test('Egg item info describes the game Egg and current ownership without claimin
     assert.equal(embed.author.name, '🥚 Egg — Item information');
     assert.match(embed.description, /\*\*3x Egg\*\*/);
     assert.match(embed.description, /egg hold/);
-    assert.match(embed.description, /egg use-incubator <i\|si> <amount\|all>/);
+    assert.match(embed.description, /egg use \[i\/si\] \[amount\/all\]/);
     assert.match(embed.description, /excl egg/);
     assert.doesNotMatch(embed.description, /Can be held by Pokémon/);
   }

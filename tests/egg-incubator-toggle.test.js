@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const Database = require('better-sqlite3');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder } = require('discord.js');
+const { parseAmount } = require('../amounts');
 
 const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
@@ -30,7 +31,7 @@ function makeContext() {
     userId: 'trainer', command: 'egg', args: [], PREFIX: '.', Math, Array,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder,
     EMOJIS: { pokeEgg: '🥚', incubator: '🧪', superIncubator: '🧪' },
-    EGG_INCUBATOR_LIMITS: { incubator: 2, super_incubator: 6 },
+    EGG_INCUBATOR_LIMITS: { incubator: 2, super_incubator: 6 }, parseAmount,
     getUser: () => user,
     getPatreonPerks: () => ({ autoEquipEggs: true }),
     updateUser: (_id, fields) => Object.assign(user, fields),
@@ -487,6 +488,7 @@ test('Egg Centre toggle controls button and command without consuming incubators
   const { context, user, incubators, replies, press } = makeContext();
   await context.run();
   assert.equal(replies[0].components[0].toJSON().components.length, 5);
+  assert.match(replies[0].embeds[0].toJSON().description, /egg use \[i\/si\] \[amount\/all\]/);
   const denied = await press('egg:use-incubators', 'other');
   assert.match(denied.followups[0].content, /another trainer/);
   assert.equal(user.egg_use_incubators, 1);
@@ -510,7 +512,7 @@ test('manual incubator use and existing incubators are unaffected by the toggle'
   const { context, user, incubators, press } = makeContext();
   await context.run();
   await press('egg:use-incubators');
-  context.args = ['use-incubator', 'si', 'all'];
+  context.args = ['use', 'si', 'all'];
   await context.run();
   assert.equal(incubators.length, 2);
   assert.equal(user.vote_eggs, 8);
@@ -519,6 +521,67 @@ test('manual incubator use and existing incubators are unaffected by the toggle'
   await context.run();
   assert.equal(user.vote_eggs, 7);
   assert.deepEqual(incubators.map((item) => item.target), targets);
+});
+
+test('egg use supports incubator shortcuts, explicit amounts and all', async () => {
+  for (const [args, type, expected] of [
+    [['use', 'i'], 'incubator', 1],
+    [['use', 'i', '2'], 'incubator', 2],
+    [['use', 'si', '2'], 'super_incubator', 2],
+    [['use', 'si', 'all'], 'super_incubator', 2],
+    [['use', 'si', 'ALL'], 'super_incubator', 2],
+    [['use', 'i2'], 'incubator', 2],
+    [['use', 'siall'], 'super_incubator', 2],
+    [['use-incubator', 'i', 'all'], 'incubator', 2],
+    [['useincubator', 'si', '1'], 'super_incubator', 1],
+  ]) {
+    const { context, user, items, incubators, replies } = makeContext();
+    context.args = args;
+    await context.run();
+    assert.equal(incubators.length, expected, args.join(' '));
+    assert.ok(incubators.every((entry) => entry.incubator_type === type), args.join(' '));
+    assert.ok(incubators.every((entry) => entry.target === (type === 'incubator' ? 101 : 51)), args.join(' '));
+    assert.equal(user.vote_eggs, 10 - expected);
+    assert.equal(items[type === 'incubator' ? 'Incubator' : 'Super Incubator'], 2 - expected);
+    assert.match(replies[0], /egg hatch-incubator/);
+  }
+});
+
+test('egg use reports invalid input and limits all to slots, incubators and Eggs', async () => {
+  const { context, user, items, incubators, replies } = makeContext();
+  for (const args of [['use'], ['use', 'invalid'], ['use', 'i', '1', 'extra']]) {
+    context.args = args;
+    await context.run();
+    assert.match(replies.at(-1), /egg use \[i\/si\] \[amount\/all\]/);
+  }
+  context.args = ['invalid'];
+  await context.run();
+  assert.match(replies.at(-1), /egg use \[i\/si\] \[amount\/all\]/);
+  context.args = ['use', 'i', 'nope'];
+  await context.run();
+  assert.match(replies.at(-1), /valid amount/);
+  assert.equal(incubators.length, 0);
+
+  user.vote_eggs = 1;
+  context.args = ['use', 'si', 'all'];
+  await context.run();
+  assert.equal(incubators.length, 1);
+  assert.equal(items['Super Incubator'], 1);
+  await context.run();
+  assert.match(replies.at(-1), /do not have any Eggs/);
+
+  user.vote_eggs = 10;
+  items.Incubator = 0;
+  context.args = ['use', 'i', 'all'];
+  await context.run();
+  assert.match(replies.at(-1), /do not have any Incubators/);
+
+  items.Incubator = 2;
+  context.args = ['use', 'i', 'all'];
+  await context.run();
+  assert.equal(incubators.filter((entry) => entry.incubator_type === 'incubator').length, 2);
+  await context.run();
+  assert.match(replies.at(-1), /All Incubator slots are already in use/);
 });
 
 test('auto equip still requires its setting and Patreon access', () => {

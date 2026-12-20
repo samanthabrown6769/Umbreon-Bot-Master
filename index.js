@@ -15907,7 +15907,7 @@ async function handleMessageCreate(message) {
       args = ['hatch', ...args.slice(1)];
     } else if (normalizedFullItem === 'incubator' || normalizedFullItem === 'superincubator') {
       command = 'egg';
-      args = ['use-incubator', normalizedFullItem === 'incubator' ? 'i' : 'si', ...args.slice(itemTokens)];
+      args = ['use', normalizedFullItem === 'incubator' ? 'i' : 'si', ...args.slice(itemTokens)];
     } else if (normalizedFullItem === 'abilitycapsule' || normalizedFullItem === 'abilitypatch'
         || (normalizedItem === 'ability' && ['capsule', 'patch'].includes(args[1]?.toLowerCase()))) {
       command = 'buddy';
@@ -16740,12 +16740,15 @@ async function handleMessageCreate(message) {
         if (['si', 'superincubator', 'super'].includes(normalized)) return 'super_incubator';
         return null;
       };
-      if (subcommand === 'use-incubator' || subcommand === 'useincubator') {
-        const type = incubatorType(args[1]);
-        const amountArg = args[2]?.toLowerCase();
+      if (subcommand === 'use' || subcommand === 'use-incubator' || subcommand === 'useincubator') {
+        const compact = subcommand === 'use' && args.length === 2
+          ? /^(si|i)([+-]?(?:\d|\.)[\d.,kmb]*|all)$/i.exec(args[1])
+          : null;
+        const type = incubatorType(compact ? compact[1] : args[1]);
+        const amountArg = (compact ? compact[2] : args[2])?.toLowerCase();
         if (!type || args.length > 3) {
           return message.reply(
-            `Usage: \`${PREFIX}egg use-incubator <i|si> <amount|all>\`.`
+            `Usage: \`${PREFIX}egg use [i/si] [amount/all]\`.`
           );
         }
         const existing = getUserEggIncubators(userId)
@@ -16755,17 +16758,18 @@ async function handleMessageCreate(message) {
         const ownedIncubators = getUserItems(userId)
           .find((item) => item.item_name === itemName)?.amount || 0;
         const ownedEggs = getUser(userId).vote_eggs;
-        const amount = amountArg === 'all'
+        const useAll = amountArg === 'all';
+        const amount = useAll
           ? Math.min(freeSlots, ownedIncubators, ownedEggs)
           : amountArg === undefined ? 1 : parseAmount(amountArg);
         if (!Number.isSafeInteger(amount) || amount < 1) {
-          if (amountArg === 'all' && freeSlots < 1) {
+          if (useAll && freeSlots < 1) {
             return message.reply(`❌ All ${itemName} slots are already in use.`);
           }
-          if (amountArg === 'all' && ownedIncubators < 1) {
+          if (useAll && ownedIncubators < 1) {
             return message.reply(`❌ You do not have any ${itemName}s available.`);
           }
-          if (amountArg === 'all' && ownedEggs < 1) {
+          if (useAll && ownedEggs < 1) {
             return message.reply('❌ You do not have any Eggs to incubate.');
           }
           return message.reply(`Specify a valid amount or \`all\`.`);
@@ -16945,7 +16949,7 @@ async function handleMessageCreate(message) {
       if (subcommand || args.length) {
         return message.reply(
           `Usage: \`${PREFIX}egg\`, \`${PREFIX}egg hold [all]\`, \`${PREFIX}egg hatch\`, ` +
-          `\`${PREFIX}egg use-incubator <i|si> <amount|all>\`, or ` +
+          `\`${PREFIX}egg use [i/si] [amount/all]\`, or ` +
           `\`${PREFIX}egg hatch-incubator <i|si> <slot|all>\`.`
         );
       }
@@ -16980,7 +16984,7 @@ async function handleMessageCreate(message) {
             `Use the buttons below or \`${PREFIX}egg hold [all]\` and \`${PREFIX}egg hatch\`.\n\n` +
             `${incubatorLines('incubator', EGG_INCUBATOR_LIMITS.incubator, EMOJIS.incubator, 'Incubator')}\n\n` +
             `${incubatorLines('super_incubator', EGG_INCUBATOR_LIMITS.super_incubator, EMOJIS.superIncubator, 'Super Incubator')}\n\n` +
-            `Use \`${PREFIX}egg use-incubator <i|si> <amount|all>\` to start incubators and ` +
+            `Use \`${PREFIX}egg use [i/si] [amount/all]\` to start incubators and ` +
             `\`${PREFIX}egg hatch-incubator <i|si> <slot|all>\` to hatch ready Eggs.\n` +
             `Incubators need 30–130 catches; Super Incubators need half as many.`
           )
@@ -17271,7 +17275,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}egg hold [all]\` — Hold an Egg, or fill available slots according to the incubator toggle\n` +
             `• \`${PREFIX}egg hatch\` — Hatch a ready free-held Egg into an Egg-exclusive Pokémon\n` +
             `• \`${PREFIX}excl egg\` — View Egg-exclusive Pokémon\n` +
-            `• \`${PREFIX}egg use-incubator <i|si> <amount|all>\` — Start up to 2 Incubators or 6 Super Incubators\n` +
+            `• \`${PREFIX}egg use [i/si] [amount/all]\` — Start up to 2 Incubators or 6 Super Incubators\n` +
             `• \`${PREFIX}egg hatch-incubator <i|si> <slot|all>\` — Hatch a ready incubated Egg; Super Incubators halve the catch target\n` +
             `• Incubator aliases: \`i\` (Incubator), \`si\` (Super Incubator)`,
         },
@@ -27148,7 +27152,7 @@ async function handleMessageCreate(message) {
                 `Hatching Eggs also provides items, and during a \`${PREFIX}promo\` they have a chance to drop the special promo item.\n\n` +
                 `**You currently own:** ${EMOJIS.pokeEgg} **${owned.toLocaleString()}x Egg**\n\n` +
                 `**Usage**\nTo hold an Egg, type \`${PREFIX}egg hold\`. To hatch multiple Eggs at once, use ` +
-                `\`${PREFIX}egg use-incubator <i|si> <amount|all>\`.\n\n` +
+                `\`${PREFIX}egg use [i/si] [amount/all]\`.\n\n` +
                 `**Method to obtain**\n` +
                 `• Lootboxes and Vote boxes\n` +
                 `• World Boss rewards\n` +

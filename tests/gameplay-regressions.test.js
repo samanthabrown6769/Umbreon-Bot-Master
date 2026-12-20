@@ -1295,9 +1295,9 @@ test('slash commands reuse prefix routing, arguments, bans, throttling and inter
   await ctx.handleSlashCommand(shop);
   assert.match(shop.responses[1], /shop buy/);
 
-  const egg = makeInteraction('egg', 'use-incubator invalid');
+  const egg = makeInteraction('egg', 'use invalid');
   await ctx.handleSlashCommand(egg);
-  assert.match(egg.responses[1], /egg use-incubator/);
+  assert.match(egg.responses[1], /egg use \[i\/si\] \[amount\/all\]/);
 
   ctx.findBox = () => null;
   ctx.findVoteBox = () => null;
