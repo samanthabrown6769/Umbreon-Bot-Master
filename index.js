@@ -30334,7 +30334,7 @@ async function handleMessageCreate(message) {
           '**Registering and managing entries**\n' +
           `\`${PREFIX}coll register [shiny|golden] <Pokémon name|Pokédex number> [buy price]\` (maximum 15)\n` +
           `\`${PREFIX}coll update [shiny|golden] <Pokémon name|Pokédex number> [buy price]\`\n` +
-          `\`${PREFIX}coll update all\` — Refresh all of your entries and show each Pokémon's sprite and amount change\n` +
+          `\`${PREFIX}coll update all\` — Refresh all entries in one embed with Pokémon sprite emojis and amount changes\n` +
           `\`${PREFIX}coll delete [shiny|golden] <Pokémon name|Pokédex number>\`\n` +
           `\`${PREFIX}coll private|unprivate [shiny|golden] <Pokémon name|Pokédex number|all>\`\n` +
           'Variant Pokédex numbers select the matching Shiny or Golden Pokémon.\n' +
@@ -30366,24 +30366,27 @@ async function handleMessageCreate(message) {
         if (!updated.length) {
           return message.reply(`You have no collections registered. Use \`${PREFIX}coll register <Pokédex number>\`.`);
         }
-        const embeds = updated.map((row, index) => {
+        const lines = updated.map((row) => {
           const pokemonName = row.pokemon_name.replace(/^(?:shiny|golden)\s+/i, '');
           const variantName = `${variantLabel(row.is_shiny, row.is_golden)}${pokemonName}`;
-          const sprite = getGiveawayPokemonSprite({
-            pokemon: { id: row.pokemon_id, isShiny: Boolean(row.is_shiny), isGolden: Boolean(row.is_golden) },
-          });
-          const embed = new EmbedBuilder()
-            .setColor(0x0099ff)
-            .setTitle(`🔄 #${getCollectionDexNumber(row)} ${variantName}`)
-            .setDescription(`**Amount:** **${row.old_count.toLocaleString()}** → **${row.new_count.toLocaleString()}**`)
-            .setFooter({ text: `Global Collection updated • ${index + 1} of ${updated.length}` });
-          if (sprite) embed.setThumbnail(sprite);
-          return embed;
+          const dexNumber = getCollectionDexNumber(row);
+          const pokemon = {
+            pokemon_id: row.pokemon_id, dex_number: dexNumber, name: pokemonName, slug: row.pokemon_slug,
+            isShiny: Boolean(row.is_shiny), isGolden: Boolean(row.is_golden),
+          };
+          const sprite = getPokemonSpriteEmoji(pokemon, message.channel)
+            || ((pokemon.isShiny || pokemon.isGolden)
+              ? getPokemonSpriteEmoji({ ...pokemon, isShiny: false, isGolden: false, dex_number: undefined }, message.channel)
+              : '');
+          return `${sprite ? `${sprite} ` : ''}**#${dexNumber} ${variantName}** — **${row.old_count.toLocaleString()}** → **${row.new_count.toLocaleString()}**`;
         });
-        for (let index = 0; index < embeds.length; index += 10) {
-          await message.reply({ embeds: embeds.slice(index, index + 10) });
-        }
-        return;
+        return message.reply({
+          embeds: [new EmbedBuilder()
+            .setColor(0x0099ff)
+            .setTitle('🔄 Global Collection Updated')
+            .setDescription(lines.join('\n'))
+            .setFooter({ text: `${updated.length} collection${updated.length === 1 ? '' : 's'} updated` })],
+        });
       }
 
       if (sub === 'register' || sub === 'update') {

@@ -2319,7 +2319,7 @@ test('collection commands resolve normal, shiny and Golden Dex numbers to the co
   db.exec(`
     CREATE TABLE pokemon_forms (
       id INTEGER PRIMARY KEY, species_id INTEGER, species_name TEXT, name TEXT, slug TEXT,
-      is_default INTEGER, rarity TEXT, sprite TEXT, shiny_sprite TEXT
+      is_default INTEGER, rarity TEXT
     );
     CREATE TABLE catches (user_id TEXT, pokemon_id INTEGER, name TEXT, is_shiny INTEGER, is_golden INTEGER);
     CREATE TABLE global_collections (
@@ -2328,28 +2328,31 @@ test('collection commands resolve normal, shiny and Golden Dex numbers to the co
       UNIQUE(user_id, pokemon_id, is_shiny, is_golden)
     );
   `);
-  const insertForm = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const insertForm = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (const form of forms) {
-    insertForm.run(form.id, form.species_id, form.species_name, form.name, form.slug, form.is_default, form.rarity, null, null);
+    insertForm.run(form.id, form.species_id, form.species_name, form.name, form.slug, form.is_default, form.rarity);
   }
   db.prepare('INSERT INTO catches VALUES (?, ?, ?, ?, ?)').run('user', 1, 'Bulbasaur', 0, 1);
   const replies = [];
+  const spriteRequests = [];
   const ctx = vm.createContext({
     db, command: 'coll', args: [], userId: 'user', PREFIX: '.', EmbedBuilder, parseAmount,
     EMOJIS: { pokecoin: 'coin' }, getPokemonDexNumbers, getGoldenDexNumber,
-    getPokemonShowdownSprite: (slug, shiny) => `https://example.com/${slug}-${shiny ? 'shiny' : 'normal'}.png`,
-    getGoldenSpriteUrl: (speciesId, slug) => `https://example.com/${slug}-golden.png`,
+    getPokemonSpriteEmoji: (pokemon, channel) => {
+      spriteRequests.push({ pokemon, channel });
+      if (pokemon.slug === 'vulpix-alola' && pokemon.isGolden) return '';
+      return `:${pokemon.slug}:${pokemon.isGolden ? 'golden' : pokemon.isShiny ? 'shiny' : 'normal'}:`;
+    },
     marketDexNumbersByFormId: null, assertUserId: () => {},
     findPokemonForms: (query) => forms.filter((form) => form.name.toLowerCase().includes(query.toLowerCase())),
     getRarityEmojis: () => '',
-    message: { author: { id: 'user', username: 'Trainer' }, mentions: { users: { first: () => null } },
+    message: { channel: { id: 'channel' }, author: { id: 'user', username: 'Trainer' }, mentions: { users: { first: () => null } },
       reply: async (payload) => { replies.push(payload); return payload; } },
   });
   vm.runInContext(extract(indexSource, 'function resolvePokemonForm(', '\nfunction getHuntTargetSprite(')
     + '\n' + extract(indexSource, 'function getDexQueryMarketVariant(', '\nfunction getPokemonFormDexNumber(')
     + '\n' + extract(indexSource, 'function getDexNumbersByFormId(', '\nfunction getPokemonSpriteDexNumber(')
-    + '\n' + extract(indexSource, 'function getCollectionDexNumber(', '\nfunction ')
-    + '\n' + extract(indexSource, 'function getGiveawayPokemonSprite(', '\n// The active promo items'), ctx);
+    + '\n' + extract(indexSource, 'function getCollectionDexNumber(', '\nfunction '), ctx);
   vm.runInContext(extract(dbSource, 'function getUserRegisteredCollections(', '\nfunction setGiveawayChannel('), ctx);
   vm.runInContext(`async function collection() { ${extract(indexSource, "    if (command === 'collection' ||", "\n    if (command === 'token'")} }`, ctx);
   const run = async (...args) => { ctx.args = args; await ctx.collection(); return replies.at(-1); };
@@ -2387,34 +2390,42 @@ test('collection commands resolve normal, shiny and Golden Dex numbers to the co
   db.prepare("DELETE FROM catches WHERE user_id = 'user' AND pokemon_id = 1 AND is_golden = 1").run();
   db.prepare("UPDATE global_collections SET updated_at = '2000-01-01 00:00:00' WHERE user_id = 'user'").run();
   const updated = await run('update', 'all');
-  assert.equal(updated.embeds.length, 4);
-  const updateEmbeds = updated.embeds.map((embed) => embed.toJSON());
-  assert.deepEqual(updateEmbeds.map((embed) => [embed.title, embed.description, embed.thumbnail.url]), [
-    ['🔄 #9001 Golden Bulbasaur', '**Amount:** **1** → **0**', 'https://example.com/bulbasaur-golden.png'],
-    ['🔄 #1 Bulbasaur', '**Amount:** **0** → **2**', 'https://example.com/bulbasaur-normal.png'],
-    ['🔄 #1001 Shiny Bulbasaur', '**Amount:** **0** → **1**', 'https://example.com/bulbasaur-shiny.png'],
-    ['🔄 #7719 Golden Alolan Vulpix', '**Amount:** **0** → **0**', 'https://example.com/vulpix-alola-golden.png'],
+  assert.equal(updated.embeds.length, 1);
+  const updateEmbed = updated.embeds[0].toJSON();
+  assert.equal(updateEmbed.title, '🔄 Global Collection Updated');
+  assert.equal(updateEmbed.footer.text, '4 collections updated');
+  assert.equal(updateEmbed.thumbnail, undefined);
+  assert.deepEqual(updateEmbed.description.split('\n'), [
+    ':bulbasaur:golden: **#9001 Golden Bulbasaur** — **1** → **0**',
+    ':bulbasaur:normal: **#1 Bulbasaur** — **0** → **2**',
+    ':bulbasaur:shiny: **#1001 Shiny Bulbasaur** — **0** → **1**',
+    ':vulpix-alola:normal: **#7719 Golden Alolan Vulpix** — **0** → **0**',
   ]);
-  assert.match(updateEmbeds[0].footer.text, /1 of 4/);
+  assert.deepEqual(spriteRequests.map(({ pokemon }) => [pokemon.pokemon_id, pokemon.slug, pokemon.dex_number, pokemon.isShiny, pokemon.isGolden]), [
+    [1, 'bulbasaur', 9001, false, true], [1, 'bulbasaur', 1, false, false],
+    [1, 'bulbasaur', 1001, true, false], [10103, 'vulpix-alola', 7719, false, true],
+    [10103, 'vulpix-alola', undefined, false, false],
+  ]);
+  assert.ok(spriteRequests.every(({ channel }) => channel.id === 'channel'));
   assert.ok(db.prepare("SELECT COUNT(*) AS n FROM global_collections WHERE updated_at <> '2000-01-01 00:00:00'").get().n === 4);
   const unchanged = await run('update', 'all');
-  assert.deepEqual(unchanged.embeds.map((embed) => embed.toJSON().description), [
-    '**Amount:** **0** → **0**', '**Amount:** **2** → **2**',
-    '**Amount:** **1** → **1**', '**Amount:** **0** → **0**',
-  ]);
+  assert.equal(unchanged.embeds.length, 1);
+  assert.deepEqual(unchanged.embeds[0].toJSON().description.split('\n').map((line) => line.split(' — ')[1]),
+    ['**0** → **0**', '**2** → **2**', '**1** → **1**', '**0** → **0**']);
   await run('private', '9001');
   assert.equal(db.prepare('SELECT is_private FROM global_collections WHERE pokemon_id = 1 AND is_golden = 1').get().is_private, 1);
   await run('delete', '9001');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM global_collections WHERE pokemon_id = 1').get().n, 2);
   for (let id = 2; id <= 13; id += 1) {
-    insertForm.run(id, id, `Batch${id}`, `Batch${id}`, `batch-${id}`, 1, 'Common', null, null);
+    insertForm.run(id, id, `Batch${id}`, `Batch${id}`, `batch-${id}`, 1, 'Common');
     assert.equal(ctx.registerCollection('user', id, `Batch${id}`, null), true);
   }
   const beforeBatch = replies.length;
   await run('update', 'all');
   const batches = replies.slice(beforeBatch);
-  assert.deepEqual(batches.map((batch) => batch.embeds.length), [10, 5]);
-  assert.equal(batches[1].embeds[4].toJSON().footer.text, 'Global Collection updated • 15 of 15');
+  assert.deepEqual(batches.map((batch) => batch.embeds.length), [1]);
+  assert.equal(batches[0].embeds[0].toJSON().description.split('\n').length, 15);
+  assert.equal(batches[0].embeds[0].toJSON().footer.text, '15 collections updated');
   db.close();
 });
 
