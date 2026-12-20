@@ -268,6 +268,8 @@ const {
   getActiveWorldBoss,
   isDailyEternamaxSpawnClaimed,
   claimDailyEternamaxSpawn,
+  getStaffWorldBossSpawnCount,
+  claimStaffWorldBossSpawn,
   registerWorldBossPlayer,
   updateWorldBossPlayerTeam,
   getWorldBossPlayerTeam,
@@ -534,7 +536,7 @@ const {
 } = require('./held-item-effects');
 const { getGoldenSpriteUrl } = require('./golden-pokemon');
 const { CHEST_EMOJI, CHEST_SPAWN_CHANCE, EXPLORE_ITEMS, spawnExploreChest, chooseExploreChestReward } = require('./exploreChests');
-const { getCurrentPromo, getActivePromos, getDexPromos, getPastPromos, findPromoByItemName, rollPromoItemDrop } = require('./promo');
+const { getCurrentPromo, getActivePromos, getDexPromos, getPastPromos, findPromoByItemName, isPromoActive, rollPromoItemDrop } = require('./promo');
 const { EVOLUTION_ITEMS, findEvolutionItem } = require('./evolution-items');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findBox, findVoteBox } = require('./boxes');
 const {
@@ -6497,6 +6499,27 @@ function getMessageIncenseScope(message) {
   return getIncenseScope(message.guildId, message.author.id);
 }
 const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set(['183625933041827840', '1352997432929288194']);
+const WORLD_BOSS_STAFF_ROLE_ID = '1560109067266171022';
+const WORLD_BOSS_FREE_SPAWN_ROLE_ID = '1560109140569755769';
+const WORLD_BOSS_STAFF_FREE_SPAWNS = 2;
+
+async function getWorldBossStaffRoles(userId) {
+  const guild = client.guilds.cache.get(WORLD_BOSS_GUILD_ID);
+  if (!guild) throw new Error(`World Boss staff server ${WORLD_BOSS_GUILD_ID} is unavailable.`);
+  try {
+    const member = await guild.members.fetch({ user: userId, force: false });
+    const freeSpawns = member.roles.cache.has(WORLD_BOSS_FREE_SPAWN_ROLE_ID);
+    return { staff: freeSpawns || member.roles.cache.has(WORLD_BOSS_STAFF_ROLE_ID), freeSpawns };
+  } catch (error) {
+    if (error.code === 10007) return { staff: false, freeSpawns: false };
+    throw error;
+  }
+}
+
+function formatWorldBossSpawner(boss) {
+  if (!boss.spawned_by) return 'Natural spawn';
+  return `${getTrainerIconEmoji(boss.spawned_by)} **${boss.spawned_by_staff ? '[STAFF] ' : ''}${boss.spawned_by_name || 'Trainer'}**`;
+}
 
 function formatHelpDescription(description) {
   return description.replace(/\n(?=• )/g, '\n\n');
@@ -6964,6 +6987,7 @@ const isEternamaxWorldBoss = (entry) => /eternamax|eternatus/i.test(entry.name);
 async function spawnWorldBossForUser(message, userId, requestedName = '') {
   if (userId === QUIET_BANNED_USER_ID) return message.reply('⛔ You cannot access World Bosses or auctions.');
   if (!message.guild) return message.reply('Use this in a server.');
+  const staffRoles = await getWorldBossStaffRoles(userId);
   const activeBoss = getActiveWorldBoss();
   if (activeBoss) {
     return message.reply(`❌ **${activeBoss.name}** is already active. Wait until it's defeated or replaced before spawning another.`);
@@ -6983,14 +7007,15 @@ async function spawnWorldBossForUser(message, userId, requestedName = '') {
   template = rollBossCoinVariant(template);
   const isEternamax = isEternamaxWorldBoss(template);
   const spawnTimestamp = Date.now();
-  const hasWorldBossSpawnPrivilege = WORLD_BOSS_SPAWN_ALLOWED_USER_IDS.has(userId);
+  const legacySpawnPrivilege = WORLD_BOSS_SPAWN_ALLOWED_USER_IDS.has(userId) && !staffRoles.freeSpawns;
   const result = db.transaction(() => {
     const activeBoss = getActiveWorldBoss();
     if (activeBoss) return { status: 'active', boss: activeBoss };
     if (isEternamax && isDailyEternamaxSpawnClaimed('boss_coin', spawnTimestamp)) {
       return { status: 'daily_limit' };
     }
-    if (!hasWorldBossSpawnPrivilege && !takeUserItem(userId, 'Boss Coin', 1)) {
+    const freeStaffSpawn = staffRoles.freeSpawns && claimStaffWorldBossSpawn(userId, spawnTimestamp);
+    if (!freeStaffSpawn && !legacySpawnPrivilege && !takeUserItem(userId, 'Boss Coin', 1)) {
       return { status: 'missing_coin' };
     }
     if (isEternamax && !claimDailyEternamaxSpawn('boss_coin', spawnTimestamp)) {
@@ -6998,7 +7023,8 @@ async function spawnWorldBossForUser(message, userId, requestedName = '') {
     }
     return {
       status: 'spawned',
-      boss: spawnWorldBoss(template, userId, message.author.username),
+      freeSpawn: freeStaffSpawn || legacySpawnPrivilege,
+      boss: spawnWorldBoss(template, userId, message.author.username, staffRoles.staff),
     };
   }).immediate();
   if (result.status === 'active') {
@@ -7015,10 +7041,14 @@ async function spawnWorldBossForUser(message, userId, requestedName = '') {
   const spent = result.boss;
   scheduleWorldBossRegistrationClose(spent);
   await announceWorldBossEverywhere(spent, message);
+  const spawner = `${staffRoles.staff ? '[STAFF] ' : ''}${message.author.username}`;
+  const freeSpawns = staffRoles.freeSpawns
+    ? ` (${getStaffWorldBossSpawnCount(userId, spawnTimestamp)}/${WORLD_BOSS_STAFF_FREE_SPAWNS} free spawns used today)`
+    : '';
   return message.reply(
-    `${hasWorldBossSpawnPrivilege
-      ? `✅ **${message.author.username}** spawned`
-      : `${EMOJIS.bosscoin} **${message.author.username}** spent a Boss Coin and spawned`} **${spent.name}**! ` +
+    `${result.freeSpawn
+      ? `✅ **${spawner}** spawned`
+      : `${EMOJIS.bosscoin} **${spawner}** spent a Boss Coin and spawned`} **${spent.name}**!${freeSpawns} ` +
     `Register with \`${PREFIX}wb register\` during the next 2 minutes; registered trainers can fight afterward.`
   );
 }
@@ -7058,9 +7088,7 @@ function createWorldBossEmbed(boss, clientUser) {
       `Health: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} ${EMOJIS.fire || '🔥'}\n` +
       `${healthBar}\n` +
       bossTypeLine.replace('• ', '') +
-      `Spawned by: ${boss.spawned_by
-        ? `${getTrainerIconEmoji(boss.spawned_by)} **${boss.spawned_by_name || 'Trainer'}**`
-        : 'Natural spawn'}\n\n` +
+      `Spawned by: ${formatWorldBossSpawner(boss)}\n\n` +
       (registrationOpen
         ? `📝 Registration closes <t:${Math.floor(boss.registration_ends_at / 1000)}:R>`
         : defeated
@@ -17807,6 +17835,7 @@ async function handleMessageCreate(message) {
       ).get(userId, promo.itemName)?.amount || 0;
 
       const claimPromo = (promo) => {
+        if (!isPromoActive(promo)) return { error: 'inactive' };
         const user = getUser(userId);
         if (user.coins < promo.costCoins) return { error: 'coins' };
         const owned = promoItemCount(promo);
@@ -17902,6 +17931,9 @@ async function handleMessageCreate(message) {
           );
         }
         const result = claimPromo(promo);
+        if (result.error === 'inactive') {
+          return message.reply('❌ This promo is no longer active.');
+        }
         if (result.error === 'removed') {
           return message.reply('❌ This Pokémon is no longer available.');
         }
@@ -17958,6 +17990,10 @@ async function handleMessageCreate(message) {
           }
           const promo = promos[currentIndex];
           const result = claimPromo(promo);
+          if (result.error === 'inactive') {
+            await interaction.reply({ content: '❌ This promo is no longer active.', ephemeral: true });
+            return;
+          }
           if (result.error === 'removed') {
             await interaction.reply({ content: '❌ This Pokémon is no longer available.', ephemeral: true });
             return;
@@ -18516,13 +18552,14 @@ async function handleMessageCreate(message) {
         );
       }
 
-      const boss = spawnWorldBoss(bossTemplate, userId, message.author.username);
+      const staffRoles = await getWorldBossStaffRoles(userId);
+      const boss = spawnWorldBoss(bossTemplate, userId, message.author.username, staffRoles.staff);
       scheduleWorldBossRegistrationClose(boss);
       try {
         const announced = await announceWorldBossEverywhere(boss, message);
         if (!announced.length) throw new Error('No World Boss announcement could be posted.');
         return message.reply(
-          `✅ **${boss.name}** spawned. ` +
+          (staffRoles.staff ? `✅ **[STAFF] ${message.author.username}** spawned **${boss.name}**. ` : `✅ **${boss.name}** spawned. `) +
           `Trainers have 2 minutes to register with \`${PREFIX}wb register\`; registered trainers can fight after that.`
         );
       } catch (error) {
@@ -32207,6 +32244,11 @@ async function handleMessageCreate(message) {
       const exploreStatus = explore.limit
         ? `Explore steps: **${explore.used}/${explore.limit}**${explore.resetAt ? ` — resets <t:${Math.floor(explore.resetAt / 1000)}:R>.` : '.'}`
         : 'Explore requires an active Patreon tier.';
+      const staffRoles = await getWorldBossStaffRoles(userId);
+      const staffSpawns = staffRoles.freeSpawns ? getStaffWorldBossSpawnCount(userId, now) : 0;
+      const staffSpawnStatus = staffSpawns < WORLD_BOSS_STAFF_FREE_SPAWNS
+        ? `Free World Boss spawns: **${staffSpawns}/${WORLD_BOSS_STAFF_FREE_SPAWNS}** — use \`${PREFIX}wb spawn\`!`
+        : `Free World Boss spawns: **${staffSpawns}/${WORLD_BOSS_STAFF_FREE_SPAWNS}** — resets <t:${Math.floor(getNextDailyReset(now) / 1000)}:R>.`;
       const checklistBox = (checked) => checked ? '✅' : '⬜';
       const description =
         `${checklistBox(dailyClaimed)} 🕐 ${dailyStatus}\n` +
@@ -32215,9 +32257,12 @@ async function handleMessageCreate(message) {
         `${checklistBox(catchbotNeedsClaim)} 🤖 ${catchbotStatus}\n` +
         `${checklistBox(swapTicketsClaimed)} 🎟️ ${swapStatus}\n` +
         `${checklistBox(huntClaimed)} 🎯 ${huntStatus}\n` +
-        `${checklistBox(explore.limit > 0 && explore.used >= explore.limit)} 🗺️ ${exploreStatus}\n\n` +
+        `${checklistBox(explore.limit > 0 && explore.used >= explore.limit)} 🗺️ ${exploreStatus}\n` +
+        (staffRoles.freeSpawns ? `${checklistBox(staffSpawns >= WORLD_BOSS_STAFF_FREE_SPAWNS)} ${WORLD_BOSS_EMOJI} ${staffSpawnStatus}\n` : '') +
+        '\n' +
         `\`${PREFIX}daily\`; \`${PREFIX}vote\`; \`${PREFIX}quest\`; ` +
-        `\`${PREFIX}catchbot\`; \`${PREFIX}swap\`; \`${PREFIX}hunt\``;
+        `\`${PREFIX}catchbot\`; \`${PREFIX}swap\`; \`${PREFIX}hunt\`` +
+        (staffRoles.freeSpawns ? `; \`${PREFIX}wb spawn\`` : '');
       const embed = new EmbedBuilder()
         .setColor(0x36393f)
         .setAuthor({

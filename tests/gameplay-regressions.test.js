@@ -5342,7 +5342,9 @@ test('claiming a promo Golden Pokémon records it as seen', () => {
   const ctx = vm.createContext({
     userId: 'trainer',
     promo: { costCoins: 500, costItems: 2, itemName: 'Promo Token', speciesId: 123 },
+    isPromoActive: () => true,
     getUser: () => ({ coins: 1000 }),
+    isPokemonVariantRemoved: () => false,
     db: {
       prepare: (sql) => ({
         get: () => sql.includes('user_items') ? { amount: 2 } : form,
@@ -5376,6 +5378,39 @@ test('promo scheduling respects its start and end timestamps', () => {
   assert.equal(ctx.isPromoActive(promo, Date.parse('2026-11-24T05:00:00.000Z')), true);
   assert.equal(ctx.isPromoActive(promo, Date.parse('2026-11-29T04:59:59.999Z')), true);
   assert.equal(ctx.isPromoActive(promo, Date.parse('2026-11-29T05:00:00.000Z')), false);
+});
+
+test('December promos activate and enter history at their exact 05:00 UTC boundaries', () => {
+  const promo = require('../promo');
+  const names = (time) => promo.getActivePromos(Date.parse(time)).map((entry) => entry.name);
+  const history = (time) => promo.getPastPromos(Date.parse(time));
+  assert.deepEqual(names('2026-12-21T04:59:59.999Z'), ['Golden Groudon']);
+  assert.deepEqual(names('2026-12-21T05:00:00.000Z'), []);
+  assert.deepEqual(names('2026-12-24T04:59:59.999Z'), []);
+  assert.deepEqual(names('2026-12-24T05:00:00.000Z'), ['Golden Delibird']);
+  assert.deepEqual(names('2026-12-28T04:59:59.999Z'), ['Golden Delibird']);
+  assert.deepEqual(names('2026-12-28T05:00:00.000Z'), []);
+  assert.equal(history('2026-12-21T04:59:59.999Z').some((entry) => entry.name === 'Golden Groudon'), false);
+  const between = history('2026-12-21T05:00:00.000Z');
+  assert.equal(between[0].name, 'Golden Groudon');
+  assert.equal(between[0].start, 'December 16, 2026');
+  assert.equal(between[0].end, 'December 21, 2026');
+  assert.equal(between[0].emoji, '<:goldenmagmacore:1581315185950597191>');
+  assert.equal(between.some((entry) => entry.name === 'Golden Delibird'), false);
+  const ended = history('2026-12-28T05:00:00.000Z');
+  assert.deepEqual(ended.slice(0, 2).map((entry) => entry.name), ['Golden Delibird', 'Golden Groudon']);
+  assert.equal(ended[0].end, 'December 28, 2026');
+  assert.equal(ended.filter((entry) => entry.name === 'Golden Groudon').length, 1);
+});
+
+test('a promo button cannot claim after its configured end', () => {
+  const ctx = vm.createContext({
+    userId: 'trainer', promo: { endsAt: '2026-12-21T05:00:00.000Z' },
+    isPromoActive: (entry) => require('../promo').isPromoActive(entry, Date.parse('2026-12-21T05:00:00.000Z')),
+    getUser: () => assert.fail('An expired promo must not charge the trainer'),
+  });
+  const claimHelper = extract(indexSource, '      const promoItemCount =', '\n      const buildClaimEmbed =');
+  assert.equal(vm.runInContext(`${claimHelper}\nclaimPromo(promo).error`, ctx), 'inactive');
 });
 
 test('promo history displays Golden Munchlax as a previous promotion', () => {

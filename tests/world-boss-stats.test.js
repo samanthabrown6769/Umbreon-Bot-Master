@@ -32,6 +32,143 @@ function setupDatabase() {
   return db;
 }
 
+test('staff role lookup distinguishes display-only and free-spawn roles', async () => {
+  const roles = new Set();
+  let fetchError;
+  const ctx = vm.createContext({
+    WORLD_BOSS_GUILD_ID: 'guild', WORLD_BOSS_STAFF_ROLE_ID: 'staff', WORLD_BOSS_FREE_SPAWN_ROLE_ID: 'free',
+    client: { guilds: { cache: new Map([['guild', {
+      members: { fetch: async (options) => {
+        assert.equal(options.user, 'trainer');
+        if (fetchError) throw fetchError;
+        return { roles: { cache: roles } };
+      } },
+    }]]) } },
+  });
+  vm.runInContext(extract(indexSource, 'async function getWorldBossStaffRoles(', '\nfunction formatWorldBossSpawner('), ctx);
+  const getRoles = async () => ({ ...await ctx.getWorldBossStaffRoles('trainer') });
+  assert.deepEqual(await getRoles(), { staff: false, freeSpawns: false });
+  roles.add('staff');
+  assert.deepEqual(await getRoles(), { staff: true, freeSpawns: false });
+  roles.add('free');
+  assert.deepEqual(await getRoles(), { staff: true, freeSpawns: true });
+  roles.clear();
+  roles.add('free');
+  assert.deepEqual(await getRoles(), { staff: true, freeSpawns: true });
+  fetchError = { code: 10007 };
+  assert.deepEqual(await getRoles(), { staff: false, freeSpawns: false });
+  fetchError = new Error('Discord unavailable');
+  await assert.rejects(ctx.getWorldBossStaffRoles('trainer'), /Discord unavailable/);
+});
+
+test('staff free spawns persist per trainer and reset at 05:00 UTC', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`CREATE TABLE staff_world_boss_daily_spawns (
+      user_id TEXT NOT NULL, reset_day INTEGER NOT NULL,
+      spawns INTEGER NOT NULL DEFAULT 0 CHECK (spawns BETWEEN 0 AND 2), PRIMARY KEY (user_id, reset_day)
+    )`);
+    const ctx = vm.createContext({ db, assertUserId: () => {}, getDailyResetDay: (timestamp) =>
+      Math.floor((timestamp - 5 * 60 * 60 * 1000) / (24 * 60 * 60 * 1000)) });
+    vm.runInContext(extract(dbSource, 'function getStaffWorldBossSpawnCount(', '\nconst WORLD_BOSS_REGISTRATION_DURATION_MS'), ctx);
+    const before = Date.parse('2026-12-21T04:59:59.999Z');
+    const after = Date.parse('2026-12-21T05:00:00.000Z');
+    assert.equal(ctx.getStaffWorldBossSpawnCount('alice', before), 0);
+    assert.equal(ctx.claimStaffWorldBossSpawn('alice', before), true);
+    assert.equal(ctx.claimStaffWorldBossSpawn('alice', before), true);
+    assert.equal(ctx.claimStaffWorldBossSpawn('alice', before), false);
+    assert.equal(ctx.getStaffWorldBossSpawnCount('alice', before), 2);
+    assert.equal(ctx.getStaffWorldBossSpawnCount('bob', before), 0);
+    assert.equal(ctx.getStaffWorldBossSpawnCount('alice', after), 0);
+    assert.equal(ctx.claimStaffWorldBossSpawn('alice', after), true);
+  } finally { db.close(); }
+});
+
+test('World Boss spawns persist the staff marker for later announcement updates', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE world_boss (id INTEGER PRIMARY KEY, name TEXT, current_hp INTEGER, max_hp INTEGER,
+        image_url TEXT, is_active INTEGER, spawned_by TEXT, spawned_by_name TEXT,
+        registration_ends_at INTEGER, spawned_by_staff INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE boss_damage (user_id TEXT);
+      CREATE TABLE world_boss_announcement_posts (boss_id INTEGER);
+      CREATE TABLE world_boss_registrations (boss_id INTEGER);
+    `);
+    const ctx = vm.createContext({
+      db, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss', maxHp: 100, img: 'image' }],
+      WORLD_BOSS_REGISTRATION_DURATION_MS: 120000, Date,
+    });
+    vm.runInContext(extract(dbSource, 'function spawnWorldBoss(', '\nfunction validateWorldBossTeamIds('), ctx);
+    const staff = ctx.spawnWorldBoss(ctx.WORLD_BOSS_POOL[0], 'trainer', 'Trainer', true);
+    assert.equal(staff.spawned_by_staff, 1);
+    assert.equal(db.prepare('SELECT spawned_by_staff FROM world_boss WHERE id = ?').get(staff.id).spawned_by_staff, 1);
+    const normal = ctx.spawnWorldBoss(ctx.WORLD_BOSS_POOL[0], 'other', 'Other');
+    assert.equal(normal.spawned_by_staff, 0);
+    assert.equal(db.prepare('SELECT spawned_by_staff FROM world_boss WHERE id = ?').get(staff.id).spawned_by_staff, 1);
+  } finally { db.close(); }
+});
+
+test('staff spawns are free twice, preserve failed attempts, and show a persistent staff label', async () => {
+  const roles = { staff: true, freeSpawns: true };
+  let active = null;
+  let coins = 1;
+  let freeCount = 0;
+  let eternamaxClaimed = false;
+  const template = { name: 'Boss' };
+  const records = [];
+  const ctx = vm.createContext({
+    QUIET_BANNED_USER_ID: 'banned', getWorldBossStaffRoles: async () => roles,
+    getActiveWorldBoss: () => active, WORLD_BOSS_SPAWN_ALLOWED_USER_IDS: new Set(['legacy']),
+    WORLD_BOSS_STAFF_FREE_SPAWNS: 2, PREFIX: '.', EMOJIS: { bosscoin: 'coin' }, Date,
+    findBossCoinTemplate: () => template, rollBossCoinVariant: (boss) => boss,
+    isEternamaxWorldBoss: (boss) => boss.name === 'Eternamax',
+    isDailyEternamaxSpawnClaimed: () => eternamaxClaimed, claimDailyEternamaxSpawn: () => { eternamaxClaimed = true; return true; },
+    claimStaffWorldBossSpawn: () => { if (freeCount === 2) return false; freeCount++; return true; },
+    getStaffWorldBossSpawnCount: () => freeCount,
+    takeUserItem: () => { if (!coins) return false; coins--; return true; },
+    db: { transaction: (callback) => ({ immediate: callback }) },
+    spawnWorldBoss: (boss, userId, username, staff) => {
+      const record = { ...boss, spawned_by: userId, spawned_by_name: username, spawned_by_staff: Number(staff) };
+      records.push(record);
+      return record;
+    },
+    scheduleWorldBossRegistrationClose: () => {}, announceWorldBossEverywhere: async () => {},
+    getTrainerIconEmoji: () => 'icon',
+  });
+  vm.runInContext(extract(indexSource, 'function formatWorldBossSpawner(', '\nfunction formatHelpDescription('), ctx);
+  vm.runInContext(extract(indexSource, 'async function spawnWorldBossForUser(', '\nfunction createWorldBossEmbed('), ctx);
+  const message = { guild: {}, author: { username: 'Trainer' }, reply: (text) => text };
+  active = { name: 'Active' };
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /already active/);
+  assert.equal(freeCount, 0);
+  active = null;
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /\[STAFF\] Trainer.*spawned.*1\/2/);
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /2\/2/);
+  assert.equal(coins, 1);
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /spent a Boss Coin.*2\/2/);
+  assert.equal(coins, 0);
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /need a coin/);
+  assert.equal(freeCount, 2);
+  assert.equal(ctx.formatWorldBossSpawner(records[0]), 'icon **[STAFF] Trainer**');
+  assert.equal(ctx.formatWorldBossSpawner({ spawned_by: null }), 'Natural spawn');
+  roles.freeSpawns = false;
+  coins = 1;
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /\[STAFF\] Trainer.*spent a Boss Coin/);
+  assert.equal(coins, 0);
+  roles.staff = false;
+  assert.match(await ctx.spawnWorldBossForUser(message, 'legacy', 'Boss'), /spawned/);
+  assert.equal(ctx.formatWorldBossSpawner(records.at(-1)), 'icon **Trainer**');
+  roles.staff = true;
+  roles.freeSpawns = true;
+  freeCount = 0;
+  template.name = 'Eternamax';
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /spawned/);
+  assert.equal(freeCount, 1);
+  assert.match(await ctx.spawnWorldBossForUser(message, 'trainer', 'Boss'), /only be spawned once/);
+  assert.equal(freeCount, 1);
+});
+
 test('hourly and Boss Coin World Bosses use a 50% shiny roll', () => {
   const normal = { name: 'Charizard' };
   const shiny = { name: 'Shiny Charizard', isShiny: true };

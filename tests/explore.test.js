@@ -1288,6 +1288,8 @@ test('checklist displays Explore usage, reset and access status', async () => {
     getUser: () => user, getPatreonPerks: () => ({ exploreSteps: 500 }), getExploreStepStatus: data.getExploreStepStatus,
     getDailyResetDay, getNextDailyReset,
     getCatchbotData: () => ({}), getUserQuests: () => [],
+    getWorldBossStaffRoles: async () => ({ staff: false, freeSpawns: false }),
+    getStaffWorldBossSpawnCount: () => 0, WORLD_BOSS_STAFF_FREE_SPAWNS: 2, WORLD_BOSS_EMOJI: 'boss',
     db: { prepare: () => ({ get: () => null }) },
   });
   vm.runInContext(`async function run() { ${extract("    if (command === 'checklist' || command === 'cl') {", "\n    if (command === 'trade'")} }`, context);
@@ -1299,6 +1301,18 @@ test('checklist displays Explore usage, reset and access status', async () => {
   user.has_patreon = 0;
   await context.run();
   assert.match(payloads.at(-1).embeds[0].data.description, /Explore requires an active Patreon tier/);
+  context.getWorldBossStaffRoles = async () => ({ staff: true, freeSpawns: true });
+  await context.run();
+  assert.match(payloads.at(-1).embeds[0].data.description, /⬜ boss Free World Boss spawns: \*\*0\/2\*\* — use `\.wb spawn`!/);
+  context.getStaffWorldBossSpawnCount = () => 1;
+  await context.run();
+  assert.match(payloads.at(-1).embeds[0].data.description, /⬜ boss Free World Boss spawns: \*\*1\/2\*\*/);
+  context.getStaffWorldBossSpawnCount = () => 2;
+  await context.run();
+  assert.match(payloads.at(-1).embeds[0].data.description, /✅ boss Free World Boss spawns: \*\*2\/2\*\* — resets/);
+  context.getWorldBossStaffRoles = async () => ({ staff: true, freeSpawns: false });
+  await context.run();
+  assert.doesNotMatch(payloads.at(-1).embeds[0].data.description, /Free World Boss spawns/);
 });
 
 test('Explore zooms each map and follows the trainer without cropping the map world', async () => {

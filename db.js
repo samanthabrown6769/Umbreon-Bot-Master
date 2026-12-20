@@ -137,6 +137,12 @@ db.exec(`
     source TEXT NOT NULL CHECK (source IN ('boss_coin', 'automatic')),
     PRIMARY KEY (utc_day, source)
   );
+  CREATE TABLE IF NOT EXISTS staff_world_boss_daily_spawns (
+    user_id TEXT NOT NULL,
+    reset_day INTEGER NOT NULL,
+    spawns INTEGER NOT NULL DEFAULT 0 CHECK (spawns BETWEEN 0 AND 2),
+    PRIMARY KEY (user_id, reset_day)
+  );
 `);
 const encounterCounterSql = db.prepare(
   "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'user_encounter_counters'"
@@ -1820,6 +1826,7 @@ ensureColumns('world_boss', {
   rewards_claimed: 'INTEGER NOT NULL DEFAULT 0',
   spawned_by: 'TEXT',
   spawned_by_name: 'TEXT',
+  spawned_by_staff: 'INTEGER NOT NULL DEFAULT 0',
   registration_ends_at: 'INTEGER NOT NULL DEFAULT 0',
 });
 ensureColumns('giveaway_entries', { username: 'TEXT' });
@@ -8006,9 +8013,25 @@ function claimDailyEternamaxSpawn(source, timestamp = Date.now()) {
   return result.changes === 1;
 }
 
+function getStaffWorldBossSpawnCount(userId, timestamp = Date.now()) {
+  assertUserId(userId);
+  return db.prepare(`
+    SELECT spawns FROM staff_world_boss_daily_spawns WHERE user_id = ? AND reset_day = ?
+  `).get(userId, getDailyResetDay(timestamp))?.spawns || 0;
+}
+
+function claimStaffWorldBossSpawn(userId, timestamp = Date.now()) {
+  assertUserId(userId);
+  const result = db.prepare(`
+    INSERT INTO staff_world_boss_daily_spawns (user_id, reset_day, spawns) VALUES (?, ?, 1)
+    ON CONFLICT (user_id, reset_day) DO UPDATE SET spawns = spawns + 1 WHERE spawns < 2
+  `).run(userId, getDailyResetDay(timestamp));
+  return result.changes === 1;
+}
+
 const WORLD_BOSS_REGISTRATION_DURATION_MS = 2 * 60 * 1000;
 
-function spawnWorldBoss(template, spawnedBy = null, spawnedByName = null) {
+function spawnWorldBoss(template, spawnedBy = null, spawnedByName = null, spawnedByStaff = false) {
   if (!template || !WORLD_BOSS_POOL.some((boss) => boss.id === template.id)) {
     throw new TypeError('World Boss template must be selected from WORLD_BOSS_POOL.');
   }
@@ -8026,9 +8049,9 @@ function spawnWorldBoss(template, spawnedBy = null, spawnedByName = null) {
     const result = db.prepare(`
       INSERT INTO world_boss (
         name, current_hp, max_hp, image_url, is_active, spawned_by, spawned_by_name,
-        registration_ends_at
+        registration_ends_at, spawned_by_staff
       )
-      VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+      VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
     `).run(
       template.name,
       template.maxHp,
@@ -8036,7 +8059,8 @@ function spawnWorldBoss(template, spawnedBy = null, spawnedByName = null) {
       template.img,
       spawnedBy,
       spawnedByName,
-      Date.now() + WORLD_BOSS_REGISTRATION_DURATION_MS
+      Date.now() + WORLD_BOSS_REGISTRATION_DURATION_MS,
+      Number(spawnedByStaff)
     );
     return db.prepare('SELECT * FROM world_boss WHERE id = ?').get(result.lastInsertRowid);
   }).immediate();
@@ -12423,6 +12447,8 @@ module.exports = {
   getActiveWorldBoss,
   isDailyEternamaxSpawnClaimed,
   claimDailyEternamaxSpawn,
+  getStaffWorldBossSpawnCount,
+  claimStaffWorldBossSpawn,
   spawnWorldBoss,
   registerWorldBossPlayer,
   updateWorldBossPlayerTeam,

@@ -31,8 +31,8 @@
       "itemEmoji": "<:goldenmagmacore:1581315185950597191>",
       "startsAt": "2026-12-16T05:00:00.000Z",
       "endsAt": "2026-12-21T05:00:00.000Z",
-      "endsAtText": "December 20, 2026",
-      "endsAtFooter": "December 20, 2026",
+      "endsAtText": "December 21, 2026",
+      "endsAtFooter": "December 21, 2026",
       "drops": {
         "catch": { "oneIn": 1500 },
         "fish": { "oneIn": 1000 },
@@ -48,7 +48,7 @@
       "itemName": "Present",
       "itemEmoji": "<:goldenpresent:1581424847785959445>",
       "startsAt": "2026-12-24T05:00:00.000Z",
-      "endsAt": "2026-12-29T05:00:00.000Z",
+      "endsAt": "2026-12-28T05:00:00.000Z",
       "endsAtText": "December 28, 2026",
       "endsAtFooter": "December 28, 2026",
       "drops": {

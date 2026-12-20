@@ -16,8 +16,11 @@ function normalizePromo(config) {
     costItems: Number.isSafeInteger(config.costItems) ? config.costItems : 1,
     itemName: config.itemName || 'Promo Token',
     itemEmoji: config.itemEmoji || '✨',
+    startsAt: config.startsAt,
+    endsAt: config.endsAt,
     endsAtText: config.endsAtText || 'Limited time',
     endsAtFooter: config.endsAtFooter || config.endsAtText || '',
+    promoName: config.promoName,
     drops: config.drops && typeof config.drops === 'object' ? config.drops : {},
     img: getGoldenSpriteUrl(config.speciesId),
   };
@@ -42,9 +45,9 @@ function getConfiguredPromos() {
   return Array.isArray(config.promos) ? config.promos : [config];
 }
 
-function getActivePromos() {
+function getActivePromos(now = Date.now()) {
   return getConfiguredPromos()
-    .filter((promo) => isPromoActive(promo))
+    .filter((promo) => isPromoActive(promo, now))
     .map(normalizePromo)
     .filter(Boolean);
 }
@@ -57,14 +60,33 @@ function getDexPromos() {
 
 // Past promos live in promo.json under "history", newest first:
 // { name, promoName, start, end, egg?, emoji? }
-function getPastPromos() {
+function getPastPromos(now = Date.now()) {
+  let history = [];
   try {
     const config = JSON.parse(fs.readFileSync(PROMO_PATH, 'utf8'));
-    return Array.isArray(config.history) ? config.history.filter((entry) => entry && entry.name) : [];
+    history = Array.isArray(config.history) ? config.history.filter((entry) => entry && entry.name) : [];
   } catch (error) {
     console.error('Failed to read promo.json history:', error.message);
-    return [];
   }
+  const dateLabel = (value) => new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric',
+  }).format(new Date(value));
+  const endedPromos = getConfiguredPromos().filter((promo) => {
+    const endsAt = Date.parse(promo?.endsAt);
+    return Number.isFinite(endsAt) && endsAt <= now;
+  }).sort((left, right) => Date.parse(left.endsAt) - Date.parse(right.endsAt));
+  for (const promo of endedPromos) {
+    if (!promo.name || history.some((entry) => entry.name === promo.name)) continue;
+    const start = Date.parse(promo.startsAt);
+    history = [{
+      name: promo.name,
+      promoName: promo.promoName || `${promo.name} Promo`,
+      start: Number.isFinite(start) ? dateLabel(start) : undefined,
+      end: dateLabel(Date.parse(promo.endsAt)),
+      emoji: promo.itemEmoji,
+    }, ...history];
+  }
+  return history;
 }
 
 function getCurrentPromo() {
@@ -97,5 +119,6 @@ module.exports = {
   getDexPromos,
   getPastPromos,
   getPromoItemNames,
+  isPromoActive,
   rollPromoItemDrop,
 };
