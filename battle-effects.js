@@ -172,7 +172,8 @@ function createField() {
   const side = () => ({ reflect: 0, lightScreen: 0, veil: 0, safeguard: 0, mist: 0, tailwind: 0, luckyChant: 0, spikes: 0, tspikes: 0, rocks: 0, web: 0, wish: null, healingWish: false });
   return {
     weather: null, weatherTurns: 0, weatherSource: null, terrain: null, terrainTurns: 0, trickRoom: 0, gravity: 0, wonder: 0, magic: 0,
-    waterSport: 0, mudSport: 0, ionDeluge: false, scatteredCoins: 0, coinBonus: false, sides: { player: side(), enemy: side() },
+    waterSport: 0, mudSport: 0, ionDeluge: false, scatteredCoins: 0, coinBonus: false, echoedVoice: null,
+    sides: { player: side(), enemy: side() },
   };
 }
 
@@ -219,8 +220,27 @@ function damageStats(attacker, defender, move, field) {
 
 const getPriority = (move) => moveInfo[slug(move.name)]?.priority ?? 0;
 
-// Stored Power / Power Trip: 20 base power plus 20 for every positive stat stage the user has.
-function effectivePower(move, stages) {
+function battleTurn(field, turn) {
+  return Number.isInteger(turn) ? turn : field?.turn || 0;
+}
+
+function echoedVoicePower(field, turn) {
+  const state = field?.echoedVoice;
+  const current = battleTurn(field, turn);
+  if (!state || (state.turn !== current && state.turn !== current - 1)) return 40;
+  return state.turn === current ? state.power : Math.min(200, state.power + 40);
+}
+
+// Record execution before accuracy, protection or immunity can stop the damage.
+function recordMoveUse(move, field, turn) {
+  if (slug(move.name) !== 'echoed-voice' || !field) return;
+  const current = battleTurn(field, turn);
+  field.echoedVoice = { turn: current, power: echoedVoicePower(field, current) };
+}
+
+function effectivePower(move, stages, field, turn) {
+  if (slug(move.name) === 'echoed-voice') return echoedVoicePower(field, turn);
+  // Stored Power / Power Trip: 20 base power plus 20 for every positive stat stage the user has.
   if (!['stored-power', 'power-trip'].includes(slug(move.name))) return move.power;
   const boosts = Object.values(stages || {}).reduce((sum, stage) => sum + Math.max(0, stage), 0);
   return 20 + 20 * boosts;
@@ -572,7 +592,7 @@ function applyDamageMove(ctx, A, B, move, L, depth = 0) {
   }
   const { atk, def, physical } = damageStats(m, t, move, ctx.field);
   let calcMove = { ...move, type };
-  calcMove.power = effectivePower(move, f.stages) * fieldMovePowerMultiplier(move, t, ctx.field);
+  calcMove.power = effectivePower(move, f.stages, ctx.field, ctx.turn) * fieldMovePowerMultiplier(move, t, ctx.field);
   let dmg = eff === 0 ? 0 : ctx.calc(calcMove, atk, def, defTypes);
   const rolledHits = getMultiHitCount(move.name, m.held_item);
   const hitCount = ctx.worldBoss ? 1 : m.held_item === 'Loaded Dice' ? rolledHits : AB.multiHitCount(m, rolledHits);
@@ -653,6 +673,7 @@ function applyDamageMove(ctx, A, B, move, L, depth = 0) {
   L(`${m.name} used **${move.name}**${hitCount > 1 ? ` ${hitCount} times` : ''} for **${dmg}** damage` +
     `${eff > 1 ? ' — super effective!' : eff === 0 ? ' — no effect.' : eff < 1 ? ' — not very effective.' : ''}` +
     `${heldItemMultiplier > 1 ? ` ${m.held_item} boosted the move!` : ''}` +
+    `${dmg > 0 && eff > 1 && AB.has(m, 'neuroforce') ? ` ✨ **${m.name}'s Neuroforce** boosted the hit!` : ''}` +
     `${crit && dmg > 0 ? ' A critical hit!' : ''}${survivedText}`);
   if (t.hp <= 0 && tf.destinyBond) { m.hp = 0; L(`${m.name} was taken down with ${t.name}!`); }
   applyDamageSecondaryEffects(ctx, A, B, t, move, dmg, L);
@@ -1167,6 +1188,7 @@ function resolveDelayedAttacks(ctx, L) {
 
 function performMove(ctx, A, B, move, L, depth = 0) {
   const key = slug(move.name);
+  recordMoveUse(move, ctx.field, ctx.turn);
   if (COUNTER_MOVES[key]) { useCounterMove(ctx, A, B, move, L); return; }
   if (DELAYED_MOVES.has(key)) { useDelayedMove(ctx, A, B, move, L); return; }
   if (move.power > 0 && move.category !== 'status') applyDamageMove(ctx, A, B, move, L, depth);
@@ -1378,6 +1400,7 @@ function endOfTurn(ctx) {
 
 // ctx: { field, log, calc, typeEff, party:{player:[],enemy:[]}, player, enemy, turn }
 function runTurn(ctx, playerMove, enemyMove) {
+  if (!Number.isInteger(ctx.turn)) ctx.field.turn = (ctx.field.turn || 0) + 1;
   const P = { mon: ctx.player, side: 'player', move: playerMove };
   const E = { mon: ctx.enemy, side: 'enemy', move: enemyMove };
   let playerActed = false;
@@ -1420,6 +1443,7 @@ function resumeBatonTurn(ctx) {
 }
 
 function runSwitchTurn(ctx, enemyMove) {
+  if (!Number.isInteger(ctx.turn)) ctx.field.turn = (ctx.field.turn || 0) + 1;
   const player = { mon: ctx.player, side: 'player', move: null };
   const enemy = { mon: ctx.enemy, side: 'enemy', move: enemyMove };
   if (enemy.mon.hp > 0 && player.mon.hp > 0) {
@@ -1481,7 +1505,7 @@ module.exports = {
   abilities,
   battleGender,
   EFFECTS, slug, fx, createField, runTurn, runSwitchTurn, resumeBatonTurn, runAction, endOfTurn, onSwitchIn, onSwitchOut, activateGainedAbility, isOctolocked, chooseEnemyMove, buildEnemyMoves, isUseful,
-  applyStatusMove, canAct, performMove, applyMaxMoveFieldEffect, effectivePower, fieldMovePowerMultiplier, fieldMoveAccuracy, fieldDamageMultiplier,
+  applyStatusMove, canAct, performMove, recordMoveUse, applyMaxMoveFieldEffect, effectivePower, fieldMovePowerMultiplier, fieldMoveAccuracy, fieldDamageMultiplier,
   stageMult, damageStats, evBonus, miracleEyeTypes, moveAccuracyMultiplier, applyFlinchEffect, healMon, STAGE_KEYS, STAGE_NAMES,
   DAMAGE_STAT_DROPS, DAMAGE_SELF_BOOSTS, DRAIN_MOVES, RECHARGE_MOVES, takeBatonState, giveBatonState, cureStatus,
   summarize(mon) {

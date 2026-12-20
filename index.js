@@ -2013,6 +2013,8 @@ async function fetchPokemonAbilities(formId) {
   if (!Number.isSafeInteger(formId) || formId <= 0) {
     throw new TypeError('This Pokémon has no supported PokéAPI form ID.');
   }
+  // Ultra Necrozma's sole ability should not depend on a network request during a battle.
+  if (formId === 10157) return [{ name: 'Neuroforce', hidden: false, slot: 1 }];
   if (pokemonAbilitiesByFormId.has(formId)) return pokemonAbilitiesByFormId.get(formId);
   if (pokemonAbilityFetchesByFormId.has(formId)) return pokemonAbilityFetchesByFormId.get(formId);
   const request = (async () => {
@@ -2497,16 +2499,16 @@ const EMOJIS = {
   gmax: '<:gmax:1558841134996791387>',
   shinyMega: '<:shinymega:1558844547340177519>',
   mega: '<:mega:1558844548564918472>',
-  shiny: '<:shiny:1558841136905326784>',
-  golden: '<:golden:1559951535062909128>',
+  shiny: '<:shiny:1584258073248399547>',
+  golden: '<:golden:1584258089463316590>',
   silver: '<:silver:1580940448732676227>',
   shadow: '<:shadow:1580940434060873738>',
   gem: '<:GemRarity:1564704119359541408>',
-  legendary: '<:legendary:1558841138193113221>',
-  superRare: '<:superrare:1558841140441120858>',
-  rare: '<:rare:1558841142878015559>',
-  uncommon: '<:uncommon:1558841144178380800>',
-  common: '<:common:1558841145734205470>',
+  legendary: '<:legendary:1584258079627944049>',
+  superRare: '<:superrare:1584258070412918835>',
+  rare: '<:rare:1584258076293341338>',
+  uncommon: '<:uncommon:1584258067464331467>',
+  common: '<:common:1584258092701319250>',
   goldenRazz: '<:goldenrazzberry:1560291015183573062>',
 };
 const EXP_CANDY_EMOJIS = {
@@ -2716,14 +2718,14 @@ const RARITY_EMOJIS = {
 };
 
 const RARITY_COLORS = {
-  common: 0x00008b,
-  uncommon: 0x87cefa,
-  rare: 0xffa500,
-  'super rare': 0xffff00,
-  legendary: 0x800080,
-  shiny: 0xffb6c1,
+  common: 0x365380,
+  uncommon: 0x8fcfe9,
+  rare: 0xf29934,
+  'super rare': 0x269c37,
+  legendary: 0xe53d77,
+  shiny: 0xb3a8eb,
   gem: 0x00d4ff,
-  golden: 0xffd700,
+  golden: 0xd28f1c,
   silver: 0xc0c0c0,
   shadow: 0x4b0082,
 };
@@ -7562,7 +7564,7 @@ function getWorldBossBattle(playerState, boss) {
     const shared = teamStates ? (teamStates.sharedBoss ||= { field: createBattleField(), fx: null, ability: null }) : null;
     playerState.battle = {
       field: shared?.field || createBattleField(),
-      turn: 0,
+      turn: shared?.turn || 0,
       mon: {
         name: pokemon.name, id: pokemon.id, ability: pokemon.ability || null, hp: playerState.hp, max_hp: pokemon.max_hp, types: playerState.types,
         atk: pokemon.atk, def: pokemon.def, spd: pokemon.spd, moves: playerState.moves,
@@ -7587,6 +7589,14 @@ function getWorldBossBattle(playerState, boss) {
       });
     }
   }
+  if (playerState.teamStates?.sharedBoss) {
+    playerState.battle.turn = playerState.teamStates.sharedBoss.turn || 0;
+  }
+  if (playerState.pokemon.ability && !Object.prototype.hasOwnProperty.call(
+    battleFx.fx(playerState.battle.mon), 'originalAbility'
+  )) {
+    playerState.battle.mon.ability = playerState.pokemon.ability;
+  }
   return playerState.battle;
 }
 
@@ -7605,6 +7615,8 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
   const move = moves[moveIndex];
   if (!move) return { error: 'invalid_move' };
   if (!move.power) return { error: 'status_move', pokemon, move };
+  const field = abilityCtx?.field || battleFx.createField();
+  battleFx.recordMoveUse(move, field, abilityCtx?.turn);
   if (battleMon && bossMon && abilityCtx && move.accuracy
       && Math.random() * 100 >= Math.min(100, battleFx.fieldMoveAccuracy(move, abilityCtx.field)
         * battleFx.moveAccuracyMultiplier(battleMon, bossMon, move, abilityCtx.field))) {
@@ -7617,7 +7629,6 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
       .get(bossTemplate?.formId ?? bossTemplate?.id);
     bossTypes = bossForm ? JSON.parse(bossForm.types) : [];
   }
-  const field = abilityCtx?.field || battleFx.createField();
   const fieldDefender = bossMon || { types: bossTypes };
   const baseMoveType = getHeldItemMoveType(move.name, move.type, pokemon.held_item, pokemon.name);
   const abilityType = battleMon ? battleFx.abilities.adjustMoveType(battleMon, move, baseMoveType) : { type: baseMoveType, boost: 1 };
@@ -7654,7 +7665,7 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
     1,
     Math.floor(
       (attack * 3.5 + pokemon.level * 4 + (pokemon.atk_iv || 15))
-      * (battleFx.effectivePower(move, stages)
+      * (battleFx.effectivePower(move, stages, field, abilityCtx?.turn)
         * battleFx.fieldMovePowerMultiplier(move, fieldDefender, field) / 100)
       * effectiveness
       * stab
@@ -7732,6 +7743,8 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
     `${effectiveness > 1 ? ' — super effective!' : effectiveness < 1 ? ' — not very effective.' : ''}` +
     `${stab > 1 ? ' Same-type bonus!' : ''}` +
     `${heldItemMultiplier > 1 ? ` ${pokemon.held_item} boosted the move!` : ''}` +
+    `${result.damage > 0 && effectiveness > 1 && battleMon && battleFx.abilities.has(battleMon, 'neuroforce')
+      ? ` ✨ **${pokemon.name}'s Neuroforce** boosted the hit!` : ''}` +
     `${isCritical ? ' 💥 *(CRITICAL HIT!)*' : ''}${dropText}${selfBoostText}`,
     ...fieldEffectLines,
   ];
@@ -7804,6 +7817,10 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
     const bossSay = (text) => attack.battleLog.push(text);
     if (battleFx.canAct(bossCtx, { ...bossActor, move: bossMove }, { ...playerActor, move: bossMove }, bossMove, bossSay)) {
       battleFx.fx(bs.boss).lastMove = bossMove;
+      battleFx.recordMoveUse(bossMove, bs.field, bs.turn);
+      if (battleFx.slug(bossMove.name) === 'echoed-voice') {
+        bossMove.power = battleFx.effectivePower(bossMove, null, bs.field, bs.turn);
+      }
       if (battleFx.abilities.weatherBlocksMove(bs.field, bossMoveType)) {
         bossSay(`**${currentBoss.name}** used **${bossMove.name}**, but it failed in the harsh weather!`);
       } else if (!bossMove.power || ['future-sight', 'doom-desire'].includes(battleFx.slug(bossMove.name))) {
@@ -8582,6 +8599,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
       }
       if (chosenMove) {
         bs.turn += 1;
+        if (playerState.teamStates?.sharedBoss) playerState.teamStates.sharedBoss.turn = bs.turn;
         bs.mon.hp = playerState.hp;
         acted = battleFx.canAct(
           worldBossCtx(bs, turnLog, bs.turn), { mon: bs.mon, side: 'player', move: chosenMove },
@@ -16324,7 +16342,7 @@ async function handleMessageCreate(message) {
       };
       const TIER_PAGES = {
         common: {
-          color: 0x0099ff, emoji: EMOJIS.common, name: 'Common',
+          color: RARITY_COLORS.common, emoji: EMOJIS.common, name: 'Common',
           benefits: [
             '🥷 Ninja perk: +5% catch rate (all ball types)',
             `${EMOJIS.shiny} +25% full-odds shiny rate`,
@@ -16336,7 +16354,7 @@ async function handleMessageCreate(message) {
           ],
         },
         uncommon: {
-          color: 0x00d8d8, emoji: EMOJIS.uncommon, name: 'Uncommon',
+          color: RARITY_COLORS.uncommon, emoji: EMOJIS.uncommon, name: 'Uncommon',
           benefits: [
             `${EMOJIS.votecoin} 2x Vote Coins from \`${PREFIX}vote\`, including streak bonuses`,
             '💥 50% off move changes with `.moves set` (25,000 instead of 50,000 PokéCoins)',
@@ -16349,7 +16367,7 @@ async function handleMessageCreate(message) {
           ],
         },
         rare: {
-          color: 0xffa500, emoji: EMOJIS.rare, name: 'Rare',
+          color: RARITY_COLORS.rare, emoji: EMOJIS.rare, name: 'Rare',
           benefits: [
             '⏱️ Quest slots refresh 50% sooner after completion (2 hours → 1 hour)',
             '📜 +1 quest slot (5 total)',
@@ -16360,7 +16378,7 @@ async function handleMessageCreate(message) {
           ],
         },
         superRare: {
-          color: 0xffff00, emoji: EMOJIS.superRare, name: 'Super Rare',
+          color: RARITY_COLORS['super rare'], emoji: EMOJIS.superRare, name: 'Super Rare',
           benefits: [
             `🛒 10% cheaper ${EMOJIS.pokecoin} PokeCoin shop items`,
             '🧬 Additional 10% `.mc` challenge cost reduction (20% total)',
@@ -16370,7 +16388,7 @@ async function handleMessageCreate(message) {
           ],
         },
         legendary: {
-          color: 0x800080, emoji: EMOJIS.legendary, name: 'Legendary',
+          color: RARITY_COLORS.legendary, emoji: EMOJIS.legendary, name: 'Legendary',
           benefits: [
             `${LOOTBOX_EMOJI} 10% improved lootbox item odds`,
             `${EMOJIS.shiny} +25% full-odds shiny rate and event checklist shiny selection weight; increased event spawn roll`,
@@ -16382,7 +16400,7 @@ async function handleMessageCreate(message) {
           ],
         },
         shiny: {
-          color: 0xffb6c1, emoji: EMOJIS.shiny, name: 'Shiny',
+          color: RARITY_COLORS.shiny, emoji: EMOJIS.shiny, name: 'Shiny',
           benefits: [
             '🏪 0% Pokémon market tax and +5 market listings (40 total)',
             '🧬 Additional 10% Mega Chamber cost reduction (30% total)',
@@ -16397,7 +16415,7 @@ async function handleMessageCreate(message) {
           ],
         },
         golden: {
-          color: 0xffd700, emoji: EMOJIS.golden, name: 'Golden',
+          color: RARITY_COLORS.golden, emoji: EMOJIS.golden, name: 'Golden',
           benefits: [
             `${EMOJIS.golden} +25% Golden-exclusive Fishing, PokeSwap and Explore odds, and Promo item rates`,
             `${EMOJIS.cooldownMachine} 300 Cooldown Machines, ${EMOJIS.abilityCapsule} 10 Ability Capsules, ${EMOJIS.abilityPatch} 5 Ability Patches, 250 Eggs, and 75 Super Incubators monthly`,
