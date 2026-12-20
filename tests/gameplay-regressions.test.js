@@ -6215,14 +6215,14 @@ test('only open Mega Chambers contribute boosted species, without duplicates', (
   assert.deepEqual(Array.from(ctx.getChamberSpawnSpecies()), [150]);
 });
 
-test('ordinary Legendary and event rolls use their fixed base thresholds', () => {
+test('ordinary Legendary and event rolls apply their own base thresholds and boosts', () => {
   const legendarySource = extract(indexSource, 'function chooseEncounterRarity(', '\nfunction getRandomLegendaryFromGenerations(');
   const eventSource = extract(indexSource, 'function getChanceFromFlooredOdds(', '\nlet eventSpawnFormIds');
   let roll = 0;
   const math = Object.create(Math);
   math.random = () => roll;
   const ctx = vm.createContext({
-    Math: math, HARD_RARITY_USER_IDS: new Set(),
+    Math: math, INCENSE_BOOST: 1.1, HARD_RARITY_USER_IDS: new Set(),
     HARD_RARITY_RATE_MULTIPLIER: 1, ENCOUNTER_RARITY_WEIGHTS: { normal: { Common: 1 } },
   });
   vm.runInContext(`${extract(indexSource, 'const LEGENDARY_BASE_CHANCE =', '\n// A hunt')}
@@ -6236,9 +6236,13 @@ test('ordinary Legendary and event rolls use their fixed base thresholds', () =>
   roll = 1 / 250;
   assert.equal(ctx.chooseEncounterRarity('normal', true, 0), 'Common');
   assert.equal(ctx.getEventSpawnChance(), 1 / 300);
-  assert.equal(ctx.getEventSpawnChance(50), 1 / 300);
-  assert.equal(ctx.getEventSpawnChance(0, 30, true), 1 / 300);
-  assert.equal(ctx.getEventSpawnChance(50, 30, true), 1 / 300);
+  assert.equal(ctx.getEventSpawnChance(5), 1.05 / 300);
+  assert.equal(ctx.getEventSpawnChance(0, 5), 1.05 / 300);
+  assert.equal(ctx.getEventSpawnChance(0, 30), 1.3 / 300);
+  assert.equal(ctx.getEventSpawnChance(0, 0, true), 1.25 / 300);
+  assert.equal(ctx.getEventSpawnChance(0, 0, false, true), 1.1 / 300);
+  assert.equal(ctx.getEventSpawnChance(5, 30, true, true), 1.05 * 1.3 * 1.25 * 1.1 / 300);
+  assert.equal(ctx.getEventSpawnChance(30000), 1);
   const shinyRate = 0.001 * 1.5 * (1 / (1 - 1 / 100));
   assert.equal(ctx.getChanceFromFlooredOdds(shinyRate), 1 / 660);
 });
@@ -7717,6 +7721,10 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     rolls = [0, selectionRoll];
     return ctx.rollSpawn('water', 'user', rod, options);
   };
+  const eventAt = (chance, pool = 'water', options = {}) => {
+    rolls = [chance, 0.5, 0, 1];
+    return ctx.rollSpawn(pool, 'user', pool === 'water' ? rod : null, options);
+  };
   rolls = [1 / 300 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).id, 1);
   rolls = [1 / 300 - 1e-10, 0];
@@ -7730,6 +7738,8 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   assert.equal(fishEvent(0.52).id, 2);
   assert.deepEqual(selectedWeights, [1 / 0.95, 1]);
   bonusActive = true;
+  assert.equal(eventAt(1.25 / 300 - 1e-12).isEventSpawn, true);
+  assert.equal(eventAt(1.25 / 300 + 1e-12).isEventSpawn, undefined);
   const boundary = 1.25 / (1.25 + 0.95);
   assert.equal(fishEvent(boundary - 1e-8).id, 1);
   assert.equal(fishEvent(boundary + 1e-8).id, 2);
@@ -7755,10 +7765,10 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     assert.equal(tierPerks.shinyRatePct, ordinaryPct, `${tier} ordinary shiny perk`);
     assert.equal(tierPerks.shinyCharms, charm, `${tier} shiny charms`);
     const eventChance = ctx.getEventSpawnChance(0, eventPct);
-    rolls = [eventChance - 1e-12, 0];
-    assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, true, `${tier} event below threshold`);
-    rolls = [eventChance + 1e-12, 0.5, 1];
-    assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, undefined, `${tier} event above threshold`);
+    for (const pool of ['land', 'water']) {
+      assert.equal(eventAt(eventChance - 1e-12, pool).isEventSpawn, true, `${tier} ${pool} event below threshold`);
+      assert.equal(eventAt(eventChance + 1e-12, pool).isEventSpawn, undefined, `${tier} ${pool} event above threshold`);
+    }
     fishEvent(0);
     const weight = baseline * (tier ? 2 : 1) * (1 + eventPct / 100) / (1 - charm / 100);
     assert.ok(Math.abs(selectedWeights[0] - weight) < 1e-12, `${tier} event shiny weight`);
@@ -7799,6 +7809,14 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   fishEvent(0, { channelRateBoost: 5 });
   assert.ok(Math.abs(selectedWeights[0] - baseline * 1.05) < 1e-12);
   incense = true;
+  for (const pool of ['land', 'water']) {
+    assert.equal(eventAt(1.1 / 300 - 1e-12, pool).isEventSpawn, true);
+    assert.equal(eventAt(1.1 / 300 + 1e-12, pool).isEventSpawn, undefined);
+  }
+  ctx.INCENSE_BOOST = 1.2;
+  assert.equal(eventAt(1.15 / 300).isEventSpawn, true);
+  ctx.INCENSE_BOOST = 1.1;
+  assert.equal(eventAt(1.1 / 300 - 1e-12, 'water', { catchbot: true }).isEventSpawn, undefined);
   fishEvent(0);
   assert.ok(Math.abs(selectedWeights[0] - baseline * 1.1) < 1e-12);
   incense = false;
@@ -7813,6 +7831,11 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   incense = true;
   pokeradar = true;
   bonusActive = true;
+  const boostedChance = ctx.getEventSpawnChance(5, 30, true, true);
+  for (const pool of ['land', 'water']) {
+    assert.equal(eventAt(boostedChance - 1e-12, pool, { roleChanceBoost: 5 }).isEventSpawn, true);
+    assert.equal(eventAt(boostedChance + 1e-12, pool, { roleChanceBoost: 5 }).isEventSpawn, undefined);
+  }
   fishEvent(0, { channelRateBoost: 5 });
   const expectedWeight = 2 * 1.3 / 0.7 / 0.95 * 1.25 * 1.05 * 1.1 * 1.1;
   assert.ok(Math.abs(selectedWeights[0] - expectedWeight) < 1e-12);
@@ -7825,14 +7848,24 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   pokeradar = false;
   bonusActive = false;
 
-  // A non-event encounter above the fixed event threshold stays non-shiny.
+  // A non-event encounter above the base event threshold stays non-shiny.
   rolls = [1 / 300 + 1e-10, 0.5, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false);
   ticket = false;
+  bonusActive = true;
+  incense = true;
+  assert.equal(eventAt(0).isEventSpawn, undefined);
+  bonusActive = false;
+  incense = false;
   rolls = [0.5, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false);
   ticket = true;
   eventOpen = false;
+  bonusActive = true;
+  incense = true;
+  assert.equal(eventAt(0).isEventSpawn, undefined);
+  bonusActive = false;
+  incense = false;
   rolls = [0.5, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false);
   eventOpen = true;
@@ -7925,6 +7958,21 @@ test('Miracle Eye also resets negative evasion stages', () => {
   assert.equal(battle.fx(ctx.enemy).stages.eva, 0);
 });
 
+test('World Boss team revival retains the boss Miracle Eye state', () => {
+  const team = new Map([['old', { hp: 0 }]]);
+  const boss = { fx: { miracleEye: true } };
+  team.sharedBoss = { fx: boss.fx };
+  const states = new Map([['trainer', team]]);
+  const ctx = vm.createContext({
+    playerTeam: [], faintedTeam: new Set(['old']), playerId: 'trainer', players: new Map(),
+    teamStatesByPlayer: states, isWorldBossTeamFainted: () => true,
+  });
+  vm.runInContext(extract(indexSource, '        const revivedTeam = isWorldBossTeamFainted(', '\n        if (faintedTeam.has(pokemon.id))'), ctx);
+  assert.equal(states.get('trainer'), team);
+  assert.equal(team.size, 0);
+  assert.equal(team.sharedBoss.fx.miracleEye, true);
+});
+
 test('Simple Beam affects world boss stat changes across switches and damaging moves', () => {
   const math = Object.create(Math);
   math.random = () => 0.5;
@@ -8011,6 +8059,7 @@ test('Simple Beam affects world boss stat changes across switches and damaging m
 
   const psychic = { name: 'Psychic', type: 'psychic', power: 90, category: 'special' };
   ctx.db = { prepare: () => ({ get: () => ({ types: '["dark","poison"]' }) }) };
+  bs.boss.types = ['dark', 'poison'];
   ctx.typeEffectiveness = (type, types) => type === 'psychic' && types.includes('dark') ? 0 : 1;
   ctx.getWorldBossTeamMoves = (team) => team.map((entry) => ({
     pokemon: entry, teamIndex: 0, types: ['psychic'], moves: [psychic],
@@ -8018,6 +8067,8 @@ test('Simple Beam affects world boss stat changes across switches and damaging m
   assert.equal(ctx.runWorldBossMove('user', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, moveCtx).error, 'no_effect');
   battle.performMove(moveCtx, { mon: bs.mon, side: 'player' }, { mon: bs.boss, side: 'enemy' },
     { name: 'Miracle Eye', accuracy: 100, power: 0 }, () => {});
+  assert.equal(second.boss.fx.miracleEye, true);
+  assert.match(battle.summarize(second.boss), /IDENTIFIED/);
   assert.ok(ctx.runWorldBossMove('user', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, moveCtx).damage > 0);
 });
 
@@ -8419,6 +8470,7 @@ test('Patreon reward wait starts on activation, survives tier changes and restar
   const user = { patreon_tier: null, has_patreon: 0, patreon_rewards_available_at: 0 };
   const ctx = vm.createContext({
     Date: class extends Date { static now() { return now; } },
+    PATREON_TIER_OVERRIDES: {},
     PATREON_TIER_ROLES: [
       { key: 'rare', roleId: 'rare' }, { key: 'common', roleId: 'common' },
     ],
@@ -8448,6 +8500,7 @@ test('unavailable support server does not clear an existing Patreon tier', async
   const user = { patreon_tier: 'common', has_patreon: 1, patreon_rewards_available_at: 123 };
   const ctx = vm.createContext({
     client: { guilds: { cache: new Map() } }, ENCOUNTER_BOOST_GUILD_ID: 'support',
+    PATREON_TIER_OVERRIDES: {},
     PATREON_TIER_ROLES: [{ key: 'common', name: 'Common', roleId: 'common' }],
     EMOJIS: { common: '⭐' }, console: { warn: () => {} },
     getUser: () => user,
@@ -8497,7 +8550,7 @@ test('monthly Patreon snapshot ignores the daily wait and remains fixed and idem
   const user = { patreon_tier: 'common', patreon_rewards_available_at: 101 };
   let grants = 0;
   const ctx = vm.createContext({
-    db, getUser: () => user, assertUserId: () => {},
+    db, getUser: () => user, assertUserId: () => {}, PATREON_TIER_OVERRIDES: {},
     PATREON_TIER_PERKS: { common: { monthly: { coins: 10, masterballs: 1, rare_candies: 1, eggs: 1 } } },
     incrementUser: () => { grants += 1; }, addUserItem: () => {},
   });
@@ -8526,6 +8579,7 @@ test('monthly distribution retries the original role snapshot after a role trans
     Date: class extends Date { static now() { return Date.parse('2026-12-01T03:00:00Z'); } },
     getPatreonMonthlySnapshot: () => snapshot,
     savePatreonMonthlySnapshot: (month, recipients) => { snapshot = recipients; },
+    ensurePatreonMonthlyOverrides: () => {}, PATREON_TIER_OVERRIDES: {},
     ENCOUNTER_BOOST_GUILD_ID: 'support',
     PATREON_TIER_ROLES: [{ key: 'common', name: 'Common', roleId: 'role' }],
     client: {

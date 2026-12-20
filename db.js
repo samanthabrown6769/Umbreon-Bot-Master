@@ -2441,6 +2441,8 @@ function assertUserId(userId) {
   }
 }
 
+const PATREON_TIER_OVERRIDES = Object.freeze({ '426946381098254336': 'golden' });
+
 function getUser(userId) {
   assertUserId(userId);
   const now = Date.now();
@@ -2450,7 +2452,17 @@ function getUser(userId) {
   if (created.changes > 0) {
     db.prepare('UPDATE users SET joined_at = ? WHERE id = ?').run(now, userId);
   }
-  return db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const tierOverride = PATREON_TIER_OVERRIDES[userId];
+  if (tierOverride && (user.patreon_tier !== tierOverride || user.has_patreon !== 1
+      || user.patreon_rewards_available_at !== 0)) {
+    db.prepare('UPDATE users SET patreon_tier = ?, has_patreon = 1, patreon_rewards_available_at = 0 WHERE id = ?')
+      .run(tierOverride, userId);
+    user.patreon_tier = tierOverride;
+    user.has_patreon = 1;
+    user.patreon_rewards_available_at = 0;
+  }
+  return user;
 }
 
 // One-time fix: joined_at used to come from the Discord server join date.
@@ -2925,12 +2937,27 @@ function getPatreonMonthlySnapshot(monthKey) {
   ).all(monthKey);
 }
 
+function ensurePatreonMonthlyOverrides(monthKey) {
+  if (!db.prepare('SELECT 1 FROM patreon_monthly_snapshots WHERE month_key = ?').get(monthKey)) return;
+  const insert = db.prepare(`
+    INSERT INTO patreon_monthly_recipients (month_key, user_id, tier) VALUES (?, ?, ?)
+    ON CONFLICT(month_key, user_id) DO UPDATE SET tier = excluded.tier
+  `);
+  for (const [userId, tier] of Object.entries(PATREON_TIER_OVERRIDES)) {
+    insert.run(monthKey, userId, tier);
+  }
+}
+
 function grantPatreonMonthly(userId, monthKey) {
   assertUserId(userId);
   return db.transaction(() => {
-    const recipient = db.prepare(
+    let recipient = db.prepare(
       'SELECT tier FROM patreon_monthly_recipients WHERE month_key = ? AND user_id = ?'
     ).get(monthKey, userId);
+    if (!recipient && PATREON_TIER_OVERRIDES[userId]
+        && !db.prepare('SELECT 1 FROM patreon_monthly_snapshots WHERE month_key = ?').get(monthKey)) {
+      recipient = { tier: PATREON_TIER_OVERRIDES[userId] };
+    }
     if (!recipient) return { error: 'not_in_snapshot' };
     const perks = PATREON_TIER_PERKS[recipient.tier];
     if (!perks?.monthly) throw new Error(`Invalid Patreon tier in monthly snapshot for ${userId}.`);
@@ -2955,7 +2982,10 @@ function grantPatreonMonthly(userId, monthKey) {
 }
 
 function getPatreonUserIds() {
-  return db.prepare('SELECT id FROM users WHERE patreon_tier IS NOT NULL').all().map((row) => row.id);
+  return [...new Set([
+    ...db.prepare('SELECT id FROM users WHERE patreon_tier IS NOT NULL').all().map((row) => row.id),
+    ...Object.keys(PATREON_TIER_OVERRIDES),
+  ])];
 }
 function getAmuletCoinBoost(userId) {
   const user = getUser(userId);
@@ -12267,7 +12297,9 @@ module.exports = {
   grantPatreonMonthly,
   savePatreonMonthlySnapshot,
   getPatreonMonthlySnapshot,
+  ensurePatreonMonthlyOverrides,
   getPatreonUserIds,
+  PATREON_TIER_OVERRIDES,
   PATREON_TIER_ORDER,
   PATREON_TIER_PERKS,
   BASE_INCENSE_CHARGES,
@@ -12570,3 +12602,5 @@ module.exports = {
   disableAutoSpawnChannel,
   markAutoSpawnHourlyTier,
 };
+
+for (const userId of Object.keys(PATREON_TIER_OVERRIDES)) getUser(userId);

@@ -65,6 +65,69 @@ test('stats still report the user as permanently banned without blocking other c
   assert.equal(await stats.handleStatsCommand({ reply: (text) => text }, []), 'QuietTrainer is permanently banned from the game');
 });
 
+test('only the user and the designated viewer can inspect the quiet user profile and stats', async () => {
+  const viewer = '1514082847609061541';
+  const ordinaryBanned = '234567890123456789';
+  const ctx = vm.createContext({
+    QUIET_BANNED_USER_ID: userId,
+    isUserBanned: (id) => id === ordinaryBanned,
+    isUserTemporarilyBanned: () => false,
+    client: { users: { cache: new Map(), fetch: async (id) => ({ username: id === userId ? 'QuietTrainer' : 'OrdinaryBanned' }) } },
+    console,
+  });
+  vm.runInContext(extract(index, 'async function getBannedCommandTargetName(', '\nfunction shouldLogAdminCommand('), ctx);
+  const message = (authorId, mention = false) => ({
+    author: { id: authorId },
+    mentions: { users: new Map(mention ? [[userId, { username: 'QuietTrainer' }]] : []) },
+  });
+  for (const [command, args] of [
+    ['profile', [userId]], ['pr', [userId]], ['pro', [userId]], ['stats', [userId]],
+    ['s', [userId]], ['wb', ['stats', userId]], ['worldboss', ['s', userId]],
+  ]) {
+    for (const mention of [false, true]) {
+      const input = `.${command} ${mention ? `<@${userId}>` : args.join(' ')}`;
+      for (const requester of [userId, viewer]) {
+        assert.equal(await ctx.getBannedCommandTargetName(message(requester, mention), input, command, args), null);
+      }
+      for (const requester of ['other', 'another-admin']) {
+        const result = await ctx.getBannedCommandTargetName(message(requester, mention), input, command, args);
+        assert.equal(result.name, 'QuietTrainer');
+        assert.equal(result.temporary, false);
+      }
+    }
+  }
+  assert.equal(await ctx.getBannedCommandTargetName(message(userId), '.profile', 'profile', []), null);
+  assert.equal(await ctx.getBannedCommandTargetName(message(userId), '.stats', 'stats', []), null);
+  assert.equal((await ctx.getBannedCommandTargetName(message(userId), `.profile ${ordinaryBanned}`, 'profile', [ordinaryBanned])).name, 'OrdinaryBanned');
+
+  const stats = vm.createContext({
+    QUIET_BANNED_USER_ID: userId, PREFIX: '.',
+    resolveCommandUser: async () => ({ user: { id: userId, username: 'QuietTrainer' } }),
+    db: { prepare: () => ({ get: () => undefined }) },
+  });
+  vm.runInContext(extract(index, 'async function handleStatsCommand(', "\nclient.on('interactionCreate'"), stats);
+  for (const requester of [userId, viewer]) {
+    assert.equal(await stats.handleStatsCommand({ author: { id: requester }, reply: (text) => text }, []),
+      `<@${userId}> does not have a profile.`);
+  }
+  assert.equal(await stats.handleStatsCommand({ author: { id: 'other' }, reply: (text) => text }, []),
+    'QuietTrainer is permanently banned from the game');
+
+  const profile = vm.createContext({
+    QUIET_BANNED_USER_ID: userId, resolved: { user: { id: userId, username: 'QuietTrainer' } },
+    getUser: () => 'profile data',
+  });
+  vm.runInContext(`function run(message) {
+    ${extract(index, '      const profileTarget = resolved.user;', '\n      // Badge row:')}
+    return user;
+  }`, profile);
+  for (const requester of [userId, viewer]) {
+    assert.equal(profile.run({ author: { id: requester }, reply: (text) => text }), 'profile data');
+  }
+  assert.equal(profile.run({ author: { id: 'other' }, reply: (text) => text }),
+    'QuietTrainer is permanently banned from the game');
+});
+
 test('rare and event announcements omit the user without affecting other trainers', async () => {
   const calls = [];
   const ctx = vm.createContext({
@@ -130,6 +193,8 @@ test('the user is blocked from auctions and World Bosses even if their global ba
   }
   const ordinary = { author: { id: userId, username: 'QuietTrainer', bot: false }, content: '.p', reply: (text) => text };
   assert.equal(await ctx.handleMessageCreate(ordinary), 'allowed');
+  assert.equal(ctx.isQuietUserRestrictedCommand('wb', ['stats']), false);
+  assert.equal(ctx.isQuietUserRestrictedCommand('worldboss', ['s']), false);
   const handlers = {};
   const interactionCtx = vm.createContext({
     QUIET_BANNED_USER_ID: userId,
@@ -141,14 +206,15 @@ test('the user is blocked from auctions and World Bosses even if their global ba
   vm.runInContext(extract(index, 'function isQuietUserRestrictedCommand(', '\nasync function getBannedCommandTargetName('), interactionCtx);
   vm.runInContext(extract(index, "client.on('interactionCreate'", '\nasync function handleSlashEncounter('), interactionCtx);
   const calls = [];
-  for (const customId of ['worldboss:choose:1:1', 'wbregister:previous', 'wbstats:basic', 'auction:next', 'auctionqueue:start']) {
+  for (const customId of ['worldboss:choose:1:1', 'wbregister:previous', 'auction:next', 'auctionqueue:start']) {
     handlers.interactionCreate({
       user: { id: userId }, customId, isButton: () => true,
       isRepliable: () => true, reply: (payload) => { calls.push(payload); return Promise.resolve(); },
     });
   }
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 4);
   assert.ok(calls.every((payload) => /cannot access/.test(payload.content)));
+  assert.equal(interactionCtx.isQuietUserRestrictedInteraction({ customId: 'wbstats:basic' }), false);
   for (const [commandName, argumentsText] of [['worldboss', 'spawn'], ['auction', 'bid 1 10'], ['use', 'boss coin']]) {
     handlers.interactionCreate({
       user: { id: userId }, commandName, isChatInputCommand: () => true, isButton: () => false,
@@ -156,7 +222,7 @@ test('the user is blocked from auctions and World Bosses even if their global ba
       isRepliable: () => true, reply: (payload) => { calls.push(payload); return Promise.resolve(); },
     });
   }
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 7);
   assert.ok(calls.every((payload) => /cannot access/.test(payload.content)));
 
   const auctionCtx = vm.createContext({

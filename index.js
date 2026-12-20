@@ -154,6 +154,8 @@ const {
   grantPatreonMonthly,
   savePatreonMonthlySnapshot,
   getPatreonMonthlySnapshot,
+  ensurePatreonMonthlyOverrides,
+  PATREON_TIER_OVERRIDES,
   PATREON_TIER_ORDER,
   PATREON_TIER_PERKS,
   BASE_INCENSE_CHARGES,
@@ -694,8 +696,11 @@ function getChanceFromFlooredOdds(chance) {
 }
 
 const EVENT_SPAWN_ODDS = 300;
-function getEventSpawnChance() {
-  return 1 / EVENT_SPAWN_ODDS;
+function getEventSpawnChance(
+  roleChanceBoost = 0, patreonEventPct = 0, shinyBonusActive = false, incenseActive = false, incenseBoost = 1.1
+) {
+  return Math.min(1, (1 + roleChanceBoost / 100) * (1 + patreonEventPct / 100)
+    * (shinyBonusActive ? 1.25 : 1) * (incenseActive ? incenseBoost : 1) / EVENT_SPAWN_ODDS);
 }
 let eventSpawnFormIds = [];
 let eventSpawnEntries = [];
@@ -5008,7 +5013,7 @@ const ICONS = {
 
 // Fishing rods have separate shiny rates.
 const BASE_SHINY_RATE = 1 / 3000;
-// Incense: +10% shiny encounter rate and +10% promo item drop rate while context charges last.
+// Incense: +10% shiny and event spawn rates and +10% promo item drop rate while context charges last.
 const INCENSE_BOOST = 1.1;
 const EVENT_TICKET_SHINY_RATES = Object.freeze({
   patreon: { event: 1 / 500 },
@@ -5513,7 +5518,12 @@ function rollSpawn(
     && (!entry.patreonOnly || eventPatreon)
   );
   const eventSpawnEligible = eventTicketActive && forcedEventPool.length > 0;
-  const eventChance = eventSpawnEligible ? getEventSpawnChance() : 0;
+  const eventChance = eventSpawnEligible
+    ? getEventSpawnChance(
+      roleChanceBoost, getPatreonPerks(userId).eventShinyPct, isPlayerBonusActive('shiny'),
+      incenseActive, incenseActive ? INCENSE_BOOST : undefined
+    )
+    : 0;
   const eventSpawned = eventSpawnEligible && Math.random() < eventChance;
   if (eventSpawned) {
     const eventShinyWeight = (eventPatreon
@@ -8324,7 +8334,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
         if (revivedTeam) {
           faintedTeam.clear();
           players.delete(playerId);
-          teamStatesByPlayer.delete(playerId);
+          teamStatesByPlayer.get(playerId)?.clear();
         }
         if (faintedTeam.has(pokemon.id)) {
           await interaction.reply({
@@ -9112,6 +9122,7 @@ function isAdminCommand(command, args) {
 function isQuietUserRestrictedCommand(command, args = []) {
   const normalized = String(command || '').toLowerCase();
   const action = String(args[0] || '').toLowerCase();
+  if (['worldboss', 'wb'].includes(normalized) && ['stats', 's'].includes(action)) return false;
   return ['worldboss', 'wb', 'adminboss', 'auction', 'auc'].includes(normalized)
     || (['admin', 'admingive'].includes(normalized) && ['boss', 'auction'].includes(action))
     || (normalized === 'use' && (/^bosscoins?$/i.test(action) || /^boss\s+coins?$/i.test(args.slice(0, 2).join(' '))));
@@ -9122,7 +9133,7 @@ function isQuietUserRestrictedInteraction(interaction) {
     const args = String(interaction.options?.getString?.('arguments') || '').trim().split(/\s+/);
     return isQuietUserRestrictedCommand(interaction.commandName, args);
   }
-  return /^(?:worldboss|wbregister|wbstats|wbhs|auction|auctionqueue):/.test(interaction.customId || '');
+  return /^(?:worldboss|wbregister|wbhs|auction|auctionqueue):/.test(interaction.customId || '');
 }
 
 function normalizeAdminGiveArgs(args, mentionedTargetId = null, resolvePokemon = null) {
@@ -9160,11 +9171,12 @@ async function getBannedCommandTargetName(message, input, command, args) {
   const ids = new Set(message.mentions.users.keys());
   for (const id of input.match(/\b\d{15,25}\b/g) || []) ids.add(id);
   for (const id of ids) {
-    const statsTarget = id === QUIET_BANNED_USER_ID && (
-      (['stats', 's'].includes(command) && args.length <= 1)
+    const quietProfileTarget = id === QUIET_BANNED_USER_ID && (
+      (['stats', 's', 'profile', 'pr', 'pro'].includes(command) && args.length <= 1)
       || (['worldboss', 'wb'].includes(command) && ['stats', 's'].includes(args[0]?.toLowerCase()))
     );
-    if (!statsTarget && (id === QUIET_BANNED_USER_ID || !isUserBanned(id))) continue;
+    if (quietProfileTarget && [QUIET_BANNED_USER_ID, '1514082847609061541'].includes(message.author?.id)) continue;
+    if (!quietProfileTarget && (id === QUIET_BANNED_USER_ID || !isUserBanned(id))) continue;
     let target = message.mentions.users.get(id) || client.users.cache.get(id);
     if (!target) {
       try {
@@ -9173,13 +9185,13 @@ async function getBannedCommandTargetName(message, input, command, args) {
         console.error(`Failed to fetch banned command target ${id}:`, error);
         return {
           name: `<@${id}>`,
-          temporary: statsTarget ? false : isUserTemporarilyBanned(id),
+          temporary: quietProfileTarget ? false : isUserTemporarilyBanned(id),
         };
       }
     }
     return {
       name: target.username || `<@${id}>`,
-      temporary: statsTarget ? false : isUserTemporarilyBanned(id),
+      temporary: quietProfileTarget ? false : isUserTemporarilyBanned(id),
     };
   }
   return null;
@@ -11483,6 +11495,7 @@ async function runMegaChamberGauntlet(message, userId, config) {
   let won = false;
   let resultSummary = '';
   let awaitingContinue = false;
+  let processing = false;
   const field = createBattleField();
   const chamberIcon = getChamberIcon(config, message.channel);
   const log = [`🏟️ **Challenging the ${chamberIcon ? `${chamberIcon} ` : ''}${config.name} Chamber!**`];
@@ -11551,11 +11564,16 @@ async function runMegaChamberGauntlet(message, userId, config) {
   }
   collector.once('end', releaseBattle);
   const handleMove = async (interaction) => {
+    if (interaction.user.id !== userId) {
+      await interaction.reply({ content: 'This is not your Mega Chamber battle.', ephemeral: true });
+      return;
+    }
+    if (processing) {
+      await interaction.reply({ content: 'Your Mega Chamber battle is still processing the previous action.', ephemeral: true });
+      return;
+    }
+    processing = true;
     try {
-      if (interaction.user.id !== userId) {
-        await interaction.reply({ content: 'This is not your Mega Chamber battle.', ephemeral: true });
-        return;
-      }
       if (['chamber:forfeit', 'chamber:forfeit-cancel'].includes(interaction.customId)) {
         if (finished) {
           await interaction.reply({ content: 'This Mega Chamber battle has already ended.', ephemeral: true });
@@ -11600,10 +11618,12 @@ async function runMegaChamberGauntlet(message, userId, config) {
           await interaction.reply({ content: 'That battle action is no longer available.', ephemeral: true });
           return;
         }
+        await interaction.deferUpdate();
         awaitingContinue = false;
         for (const member of party) {
           member.hp = member.max_hp;
-          if ('status' in member) member.status = null;
+          battleFx.cureStatus(member);
+          battleFx.fx(member).confuse = 0;
         }
         log.length = 0;
         log.push('💖 Your party was fully healed between battles!');
@@ -11613,7 +11633,7 @@ async function runMegaChamberGauntlet(message, userId, config) {
           makeBattleCtx(field, log, party[partyIndex], nextEnemy, turn, party, opponents),
           nextEnemy, 'enemy', (text) => log.push(`↳ ${text}`)
         );
-        await interaction.update({ embeds: [battleEmbed()], components: battleComponents() });
+        await interaction.editReply({ embeds: [battleEmbed()], components: battleComponents() });
         collector.resetTimer();
         return;
       }
@@ -11623,23 +11643,22 @@ async function runMegaChamberGauntlet(message, userId, config) {
         return;
       }
 
-      log.length = 0;
-      turn += 1;
       if (parts[1] === 'switch') {
         const nextIndex = Number(parts[2]);
         const nextPlayer = party[nextIndex];
         if (!nextPlayer || nextIndex === partyIndex || nextPlayer.hp <= 0) {
-          turn -= 1;
           await interaction.reply({ content: 'That Pokémon cannot be switched in.', ephemeral: true });
           return;
         }
         const previousPlayer = party[partyIndex];
         const batonSwitch = isBatonPending(party, partyIndex);
         if (!batonSwitch && battleSwitchBlocked(previousPlayer, enemy)) {
-          turn -= 1;
           await interaction.reply({ content: 'Your Pokémon cannot switch while trapped or charging.', ephemeral: true });
           return;
         }
+        await interaction.deferUpdate();
+        log.length = 0;
+        turn += 1;
         if (batonSwitch) turn -= 1;
         partyIndex = nextIndex;
         log.push(`🔄 You switched to **${nextPlayer.name}**!`);
@@ -11651,15 +11670,16 @@ async function runMegaChamberGauntlet(message, userId, config) {
         const player = party[partyIndex];
         const selectedMove = currentMoves()[moveIndex];
         if (!selectedMove || !player) {
-          turn -= 1;
           await interaction.reply({ content: 'That move is no longer available.', ephemeral: true });
           return;
         }
         if (isBatonPending(party, partyIndex)) {
-          turn -= 1;
           await interaction.reply({ content: 'Choose a Pokémon to pass the stat changes to.', ephemeral: true });
           return;
         }
+        await interaction.deferUpdate();
+        log.length = 0;
+        turn += 1;
         const ctx = makeBattleCtx(field, log, player, enemy, turn, party, opponents);
         runTurn(ctx, selectedMove, chooseEnemyMove(enemy, player, field));
       }
@@ -11748,7 +11768,7 @@ async function runMegaChamberGauntlet(message, userId, config) {
         trackClanActivity(userId, 'battle');
         rollActivityPromoDrops(interaction.user, interaction.guild, interaction.channel, 'battle');
       }
-      await interaction.update({
+      await interaction.editReply({
         embeds: [battleEmbed()],
         components: finished
           ? []
@@ -11762,12 +11782,32 @@ async function runMegaChamberGauntlet(message, userId, config) {
       }
     } catch (error) {
       console.error(`Failed to process Mega Chamber battle for user ${userId}:`, error);
+      if (isTransientDiscordInteractionError(error)) {
+        if (finished) {
+          activeMegaChamberBattles.delete(battleMessage.id);
+          releaseBattle();
+          collector.stop('finished');
+        }
+        if (interaction.deferred) {
+          await battleMessage.edit({ embeds: [battleEmbed()], components: battleComponents() }).catch((editError) => {
+            console.error(`Failed to refresh Mega Chamber battle for user ${userId}:`, editError);
+          });
+        }
+        return;
+      }
+      activeMegaChamberBattles.delete(battleMessage.id);
+      releaseBattle();
+      await battleMessage.edit({ components: [] }).catch((editError) => {
+        console.error(`Failed to close Mega Chamber battle for user ${userId}:`, editError);
+      });
       await replyToInteractionFailure(
         interaction,
-        'The Mega Chamber battle could not be processed.',
+        'The Mega Chamber battle could not be processed. You can start again with `.mc battle <chamber>`.',
         'Mega Chamber battle'
       );
       collector.stop('error');
+    } finally {
+      processing = false;
     }
   };
   activeMegaChamberBattles.set(battleMessage.id, handleMove);
@@ -13788,6 +13828,8 @@ async function handleEventCommand(message, userId, args, checklistOnly = false) 
       `Your ${halloweenEvent.emojis.ticket} Event Ticket is ${ticketStatus}\n${statusText}\n\n` +
       `\`1\` ${halloweenEvent.emojis.ticket} **Event Ticket** — ${halloweenEvent.emojis.pokecoin} **${halloweenEvent.ticketPrice.toLocaleString()}**\n` +
       `\`2\` ${halloweenEvent.emojis.premierball} **Premierball** — ${halloweenEvent.emojis.pokecoin} **${halloweenEvent.premierballPrice.toLocaleString()} each**\n\n` +
+      `With an active ticket, eligible land and fishing encounters have a base **1 in ${EVENT_SPAWN_ODDS}** event spawn chance. ` +
+      'Patreon event perks, the global Shiny bonus, server booster perks, and Incense boost this rate.\n' +
       'Use `.events buy ticket` to join or `.events buy premierball <amount>` to buy balls.\n' +
       'Use `.e cl` to view your checklist.' +
       eventLinkNotice
@@ -13827,7 +13869,8 @@ async function handleStatsCommand(message, args) {
   }
   if (resolved.error === 'not_found') return message.reply('User not found.');
   const target = resolved.user;
-  if (target.id === QUIET_BANNED_USER_ID) {
+  if (target.id === QUIET_BANNED_USER_ID
+      && ![QUIET_BANNED_USER_ID, '1514082847609061541'].includes(message.author?.id)) {
     return message.reply(`${target.username} is permanently banned from the game`);
   }
   if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(target.id)) {
@@ -14414,6 +14457,12 @@ function buildPatreonWelcomeEmbed(tier, perks, rewardsAvailableAt) {
 }
 
 function syncPatreonTier(userId, roles) {
+  const override = PATREON_TIER_OVERRIDES[userId];
+  if (override) {
+    getUser(userId);
+    patreonTierSyncedAt.set(userId, Date.now());
+    return PATREON_TIER_ROLES.find(({ key }) => key === override);
+  }
   const tier = PATREON_TIER_ROLES.find(({ roleId }) => roles.has(roleId));
   const key = tier?.key ?? null;
   const user = getUser(userId);
@@ -14439,6 +14488,11 @@ function syncPatreonTier(userId, roles) {
 }
 
 async function getPatreonTier(userId, user = getUser(userId)) {
+  const override = PATREON_TIER_OVERRIDES[userId];
+  if (override) {
+    const tier = syncPatreonTier(userId, new Set());
+    return { key: tier.key, name: `${EMOJIS[tier.key]} ${tier.name} Patron` };
+  }
   const fallback = { key: null, name: user.has_patreon ? 'Patron' : 'Player' };
   const guild = client.guilds.cache.get(ENCOUNTER_BOOST_GUILD_ID);
   if (!guild) {
@@ -14532,18 +14586,28 @@ async function runPatreonMonthlyPayout() {
   let grantedCount = 0;
   try {
     let recipients = getPatreonMonthlySnapshot(monthKey);
+    ensurePatreonMonthlyOverrides(monthKey);
     if (recipients === null) {
       const guild = client.guilds.cache.get(ENCOUNTER_BOOST_GUILD_ID);
-      if (!guild) throw new Error('Cannot snapshot Patreon recipients: support server is unavailable.');
-      const members = await guild.members.fetch();
-      const snapshot = [];
-      for (const member of members.values()) {
-        const tier = PATREON_TIER_ROLES.find(({ roleId }) => member.roles.cache.has(roleId));
-        if (tier) snapshot.push({ userId: member.id, tier: tier.key });
+      if (!guild) {
+        if (!Object.keys(PATREON_TIER_OVERRIDES).length) {
+          throw new Error('Cannot snapshot Patreon recipients: support server is unavailable.');
+        }
+        recipients = Object.entries(PATREON_TIER_OVERRIDES).map(([userId, tier]) => ({ userId, tier }));
+      } else {
+        const members = await guild.members.fetch();
+        const snapshot = [];
+        for (const member of members.values()) {
+          const tier = PATREON_TIER_ROLES.find(({ roleId }) => member.roles.cache.has(roleId));
+          if (tier && !PATREON_TIER_OVERRIDES[member.id]) snapshot.push({ userId: member.id, tier: tier.key });
+        }
+        for (const [userId, tier] of Object.entries(PATREON_TIER_OVERRIDES)) snapshot.push({ userId, tier });
+        savePatreonMonthlySnapshot(monthKey, snapshot);
+        recipients = getPatreonMonthlySnapshot(monthKey);
+        if (recipients === null) throw new Error('Patreon monthly snapshot was not saved.');
       }
-      savePatreonMonthlySnapshot(monthKey, snapshot);
+    } else {
       recipients = getPatreonMonthlySnapshot(monthKey);
-      if (recipients === null) throw new Error('Patreon monthly snapshot was not saved.');
     }
     for (const { userId, tier } of recipients) {
       try {
@@ -27637,7 +27701,8 @@ async function handleMessageCreate(message) {
             .setColor(0x0099ff)
             .setAuthor({ name: 'Incense — Item Information' })
             .setDescription(
-              `Increases the rate at which you encounter ${EMOJIS.shiny} Pokémon & increases promo item rates by 10% ` +
+              `Increases the rate at which you encounter ${EMOJIS.shiny} Pokémon and event spawns with an active Event Ticket, ` +
+              `and increases promo item rates by 10% ` +
               `for \`${PREFIX}pokemon\`, \`${PREFIX}fish\`, \`${PREFIX}battle\` and \`${PREFIX}egg hatch\` commands.\n\n` +
               '1 charge is used for every encounter or every time a boost is applied. ' +
               'Charges are shared for all members in this server.\n\n' +
@@ -29583,6 +29648,7 @@ async function handleMessageCreate(message) {
             `• Use an incense with ${code(`${PREFIX}incense use {amount}`)} or ${code(`${PREFIX}incense all`)}\n\n` +
             `${EMOJIS.incense} Incense benefits:\n` +
             `• +10% increased ${EMOJIS.shiny} rate (for ${code(`${PREFIX}pokemon`)} & ${code(`${PREFIX}fish`)})\n` +
+            `• +10% increased event spawn rate with an active Event Ticket\n` +
             `• +10% increased ${code(`${PREFIX}promo`)} rates (all categories)\n` +
             `• 1 charge used on battles, and egg hatches during promo\n\n` +
             `Recent contribution\n` +
@@ -31955,6 +32021,10 @@ async function handleMessageCreate(message) {
       if (resolved.error === 'not_found') return message.reply('User not found.');
       const profileTarget = resolved.user;
       const profileId = profileTarget.id;
+      if (profileId === QUIET_BANNED_USER_ID
+          && ![QUIET_BANNED_USER_ID, '1514082847609061541'].includes(message.author?.id)) {
+        return message.reply(`${profileTarget.username} is permanently banned from the game`);
+      }
       const user = getUser(profileId);
 
       // Badge row: Patreon tier rarity emoji, faction logo, purchased clan perk tiers (trainer icon is the author image).

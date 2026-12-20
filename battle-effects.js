@@ -1494,6 +1494,7 @@ module.exports = {
     if (f.confuse > 0) parts.push('CNF');
     if (f.leech) parts.push('SEEDED');
     if (f.sub > 0) parts.push('SUB');
+    if (f.miracleEye) parts.push('IDENTIFIED');
     if (f.focus) parts.push(`CRIT +${f.focus}`);
     const stages = STAGE_KEYS.filter((k) => f.stages[k]).map((k) => `${STAGE_NAMES[k]} ${f.stages[k] > 0 ? '+' : ''}${f.stages[k]}`);
     return [...parts, ...stages].join(' · ');
