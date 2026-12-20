@@ -3803,6 +3803,7 @@ test('clan stats shortcuts select the same periods as their full names', async (
   const seen = [];
   const ctx = vm.createContext({
     args: [], userId: 'user', PREFIX: '.', playerClan: { id: 1, name: 'Clan' },
+    adminLookup: false, QUIET_BANNED_USER_ID: '426946381098254336',
     client: { emojis: { cache: { find: () => null } } },
     EMOJIS: { oldrod: ':rod:', pokeEgg: ':egg:' }, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
     getClanActivityStats: (_clan, period, category) => {
@@ -3811,7 +3812,8 @@ test('clan stats shortcuts select the same periods as their full names', async (
     },
     message: { reply: async () => ({ createMessageComponentCollector: () => ({ on: () => {} }) }) },
   });
-  vm.runInContext(`async function statsCommand() {
+  vm.runInContext(extract(indexSource, 'function getClanMemberCatchDisplay(', '\nfunction applyGuaranteedPveBattleWin') +
+    `\nasync function statsCommand() {
     const subcommand = 'stats';
     ${extract(indexSource, "      if (subcommand === 'stats') {", "\n      if (subcommand === 'members') {")}
   }`, ctx);
@@ -3853,8 +3855,7 @@ test('bare clan-name lookup is restricted to bot admins', () => {
     subcommand: 'mewtwos',
     playerClan: null,
     message: { reply: (content) => content },
-    isBotAdmin: () => ctx.isAdmin,
-    isAdmin: false,
+    adminLookup: false,
     getClanByName: (name) => {
       requestedNames.push(name);
       return clan;
@@ -3868,9 +3869,83 @@ test('bare clan-name lookup is restricted to bot admins', () => {
   assert.equal(ctx.bareClanLookup(), 'Only bot admins can view another clan by name.');
   assert.deepEqual(requestedNames, []);
 
-  ctx.isAdmin = true;
+  ctx.adminLookup = true;
   assert.equal(ctx.bareClanLookup(), clan);
   assert.deepEqual(requestedNames, ['Mewtwos Multiverse']);
+});
+
+test('admin clan member lookups show zero catches for the designated trainer without changing other users or stored activity', async () => {
+  const targetId = '426946381098254336';
+  const members = [
+    { user_id: targetId, catches: 100, fishes: 50, joined_at: '2026-01-01' },
+    { user_id: 'other', catches: 10, fishes: 3, joined_at: '2026-01-02' },
+    { user_id: 'zero', catches: 0, fishes: 0, joined_at: '2026-01-03' },
+  ];
+  const replies = [];
+  const ctx = vm.createContext({
+    args: ['members', 'Test', 'Clan'], subcommand: 'members', playerClan: null,
+    adminLookup: false, QUIET_BANNED_USER_ID: targetId,
+    getClanByName: () => ({ id: 1, name: 'Test Clan', leader_id: 'other' }),
+    getClanMembers: () => members, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
+    message: { reply: async (payload) => { replies.push(payload); } },
+  });
+  vm.runInContext(
+    extract(indexSource, 'function getClanMemberCatchDisplay(', '\nfunction applyGuaranteedPveBattleWin') +
+    `\nasync function run() { ${extract(indexSource, "      if (subcommand === 'members') {", "\n      if (subcommand === 'hs') {")} }`,
+    ctx
+  );
+  for (const [admin, catches] of [[false, 150], [true, 0]]) {
+    ctx.adminLookup = admin;
+    await ctx.run();
+    const description = replies.at(-1).embeds[0].toJSON().description;
+    assert.match(description, new RegExp(`<@${targetId}> — <:caught:\\d+> \\*\\*${catches}\\*\\*`));
+    assert.match(description, /<@other> 👑 — <:caught:\d+> \*\*13\*\*/);
+    assert.match(description, /<@zero> — <:caught:\d+> \*\*0\*\*/);
+    assert.equal(description.indexOf(`<@${targetId}>`) < description.indexOf('<@other>'), !admin);
+  }
+  assert.deepEqual([members[0].catches, members[0].fishes], [100, 50]);
+});
+
+test('admin clan stats mask catch counts and rank without masking separate fish or clan totals', async () => {
+  const targetId = '426946381098254336';
+  const rows = [
+    { user_id: targetId, rank: 1, period_catches: 150, period_fishes: 50, categoryCount: 150 },
+    { user_id: 'other', rank: 2, period_catches: 13, period_fishes: 3, categoryCount: 13 },
+    { user_id: 'zero', rank: 3, period_catches: 0, period_fishes: 0, categoryCount: 0 },
+  ].map((row) => ({ ...row, period_hatches: 0, period_swaps: 0, period_catchbot: 0, period_battles: 0 }));
+  const replies = [];
+  const ctx = vm.createContext({
+    args: ['stats', 'daily'], userId: targetId, PREFIX: '.', playerClan: { id: 1, name: 'Clan' },
+    adminLookup: false, QUIET_BANNED_USER_ID: targetId,
+    client: { emojis: { cache: { find: () => null } } },
+    EMOJIS: { oldrod: ':rod:', pokeEgg: ':egg:' },
+    DEFAULT_TRAINER_ICONS: { brendan: { emoji: 'B', value: 'brendan' } },
+    getSelectedBattleIcon: () => null, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
+    getClanActivityStats: () => ({
+      rows, totals: { catches: 163, fishes: 53, hatches: 0, swaps: 0, catchbot: 0, battles: 0 },
+      end: Date.now(), memberCount: 3,
+    }),
+    message: { reply: async (payload) => {
+      replies.push(payload);
+      return { createMessageComponentCollector: () => ({ on: () => {} }) };
+    } },
+  });
+  vm.runInContext(
+    extract(indexSource, 'function getClanMemberCatchDisplay(', '\nfunction applyGuaranteedPveBattleWin') +
+    `\nasync function run() { const subcommand = 'stats'; ${extract(indexSource, "      if (subcommand === 'stats') {", "\n      if (subcommand === 'members') {")} }`,
+    ctx
+  );
+  await ctx.run();
+  assert.match(replies.at(-1).embeds[0].toJSON().description, /You're Rank \*\*1\*\*.*\*\*Catches — 150\*\*/);
+  ctx.adminLookup = true;
+  await ctx.run();
+  const description = replies.at(-1).embeds[0].toJSON().description;
+  assert.match(description, /Totals: <:caught:\d+>  163 · :rod:  53/);
+  assert.match(description, /You're Rank \*\*3\*\*.*\*\*Catches — 0\*\*/);
+  assert.match(description, /<@other>\*\*\n<:caught:\d+>  13 · :rod:  3/);
+  assert.match(description, new RegExp(`<@${targetId}>\\*\\*\\n<:caught:\\d+>  0 · :rod:  50`));
+  assert.ok(description.indexOf('<@zero>') < description.indexOf(`<@${targetId}>`));
+  assert.equal(rows[0].period_catches, 150);
 });
 
 test('counters advance and reset only after a successful catch', async () => {

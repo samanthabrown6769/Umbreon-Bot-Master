@@ -6861,6 +6861,11 @@ function isBotAdmin(message) {
   return isConfiguredBotAdmin(message);
 }
 
+function getClanMemberCatchDisplay(userId, catches, fishes = 0, adminLookup = false) {
+  if (adminLookup && userId === QUIET_BANNED_USER_ID) return 0;
+  return catches + fishes;
+}
+
 function applyGuaranteedPveBattleWin(userId, activePokemon, opponents, log) {
   if (!GUARANTEED_PVE_BATTLE_WIN_USER_IDS.has(userId)) return;
   for (const opponent of opponents) opponent.hp = 0;
@@ -20752,6 +20757,7 @@ async function handleMessageCreate(message) {
     if (command === 'clan') {
       const subcommand = args[0]?.toLowerCase();
       const playerClan = getPlayerClan(userId);
+      const adminLookup = isBotAdmin(message);
 
       if (subcommand === 'stats') {
         if (!playerClan) return message.reply('Join a clan before viewing clan stats.');
@@ -20801,6 +20807,18 @@ async function handleMessageCreate(message) {
           const stats = getClanActivityStats(playerClan.id, period, category, userId);
           const pageCount = Math.max(1, Math.ceil(stats.rows.length / pageSize));
           currentPage = Math.min(currentPage, pageCount - 1);
+          const rows = stats.rows.map((row) => ({
+            ...row,
+            period_catches: getClanMemberCatchDisplay(row.user_id, row.period_catches, 0, adminLookup),
+            categoryCount: category === 'catches'
+              ? getClanMemberCatchDisplay(row.user_id, row.categoryCount, 0, adminLookup)
+              : row.categoryCount,
+          }));
+          if (adminLookup && category === 'catches') {
+            rows.sort((left, right) => right.period_catches - left.period_catches
+              || Number(left.user_id === QUIET_BANNED_USER_ID) - Number(right.user_id === QUIET_BANNED_USER_ID));
+            rows.forEach((row, index) => { row.rank = index + 1; });
+          }
           const periodLabel = `${period[0].toUpperCase()}${period.slice(1)}`;
           const formatActivityStats = (values) => [
             `<:caught:1581300188536905848>  ${values.catches.toLocaleString()}`,
@@ -20818,7 +20836,7 @@ async function handleMessageCreate(message) {
             catchbot: stats.totals.catchbot,
             battles: stats.totals.battles,
           });
-          const pageRows = stats.rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+          const pageRows = rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
           const memberLines = pageRows.map((row) => {
             const selectedIcon = getSelectedBattleIcon(row.user_id);
             const preset = Object.values(DEFAULT_TRAINER_ICONS)
@@ -20841,7 +20859,7 @@ async function handleMessageCreate(message) {
             });
             return `**${row.rank}. ${icon} <@${row.user_id}>**\n${counters}`;
           });
-          const memberStats = stats.rows.find((row) => row.user_id === userId);
+          const memberStats = rows.find((row) => row.user_id === userId);
           const resetTimestamp = Math.floor(stats.end / 1000);
           const ownRankLine = memberStats
             ? `🏅 You're Rank **${memberStats.rank}** in your clan's ${period} stats for ` +
@@ -20925,7 +20943,10 @@ async function handleMessageCreate(message) {
           return message.reply(args.length > 1 ? 'Clan not found.' : 'You are not in a clan. Ask a clan member to invite you.');
         }
         const ranked = getClanMembers(memberClan.id)
-          .map((member) => ({ ...member, total: member.catches + member.fishes }))
+          .map((member) => ({
+            ...member,
+            total: getClanMemberCatchDisplay(member.user_id, member.catches, member.fishes, adminLookup),
+          }))
           .sort((a, b) => b.total - a.total || a.joined_at.localeCompare(b.joined_at));
         const pageSize = 15;
         const pageCount = Math.max(1, Math.ceil(ranked.length / pageSize));
@@ -21660,7 +21681,7 @@ async function handleMessageCreate(message) {
       const clanQuery = subcommand === 'info'
         ? args.slice(1).join(' ').trim()
         : args.join(' ').trim();
-      if (clanQuery && subcommand !== 'info' && !isBotAdmin(message)) {
+      if (clanQuery && subcommand !== 'info' && !adminLookup) {
         return message.reply('Only bot admins can view another clan by name.');
       }
       const clan = clanQuery ? getClanByName(clanQuery) : playerClan;
@@ -21715,7 +21736,7 @@ async function handleMessageCreate(message) {
       const joinedTimestamp = clanMember ? dateTimestamp(clanMember.joined_at) : null;
       const personalContribution = clanMember
         ? `\n\nYour personal contributions to ${clan.name}\n` +
-          `<:caught:1581300188536905848> ${clanMember.catches.toLocaleString()} • ` +
+          `<:caught:1581300188536905848> ${getClanMemberCatchDisplay(clanMember.user_id, clanMember.catches, 0, adminLookup).toLocaleString()} • ` +
           `${EMOJIS.pokeEgg} ${clanMember.hatches.toLocaleString()} • 🎟️ ${clanMember.swaps.toLocaleString()} • ` +
           `🤖 ${clanMember.catchbot.toLocaleString()} • ${EMOJIS.oldrod} ${clanMember.fishes.toLocaleString()}\n` +
           `💵 Donated: ${EMOJIS.pokecoin} ${clanMember.donated_coins.toLocaleString()}\n` +
