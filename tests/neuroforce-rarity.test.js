@@ -66,7 +66,7 @@ test('World Boss applies Neuroforce and updates the battle mon when its saved ab
   const abilityCtx = { field, turn: 1 };
   let effectiveness = 2;
   const ctx = vm.createContext({
-    Math: math, battleFx: battle, WORLD_BOSS_POOL: [], WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1,
+    Math: math, battleFx: battle, WORLD_BOSS_POOL: [], WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_DEFENSE_MULTIPLIER: 3,
     getWorldBossTeamMoves: () => [{ teamIndex: 0, pokemon: player, types: ['normal'], moves: [move] }],
     getHeldItemMoveType: (_name, type) => type, typeEffectiveness: () => effectiveness,
     getHeldItemDamageMultiplier: () => 1, isPlateItem: () => false, EMOJIS: {},
@@ -90,7 +90,7 @@ test('World Boss refreshes a saved ability without overwriting a temporary abili
   const template = { name: 'Boss', formId: 1, baseHp: 100, baseAtk: 50, baseDef: 50, baseSpd: 50 };
   const ctx = vm.createContext({
     WORLD_BOSS_POOL: [template], db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
-    createBattleField: battle.createField, combatStats: () => ({}), WORLD_BOSS_DUMMY_HP: 1600, battleFx: battle,
+    createBattleField: battle.createField, combatStats: () => ({}), WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_DEFENSE_MULTIPLIER: 3, battleFx: battle,
   });
   vm.runInContext(extract('function getWorldBossBattle(', '\nfunction worldBossCtx('), ctx);
   const state = { pokemon: { ...mon('Ultra Necrozma'), id: 1 }, hp: 1000, types: ['normal'], moves: [] };

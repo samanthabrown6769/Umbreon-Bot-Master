@@ -7562,6 +7562,10 @@ function getWorldBossBattle(playerState, boss) {
     // The boss's stat changes and the field persist across this raider's team switches.
     const teamStates = playerState.teamStates;
     const shared = teamStates ? (teamStates.sharedBoss ||= { field: createBattleField(), fx: null, ability: null }) : null;
+    const stats = combatStats({
+      hp: template.baseHp, attack: template.baseAtk, defense: template.baseDef, speed: template.baseSpd,
+    }, Math.max(1, pokemon.level));
+    if (Number.isFinite(stats.def)) stats.def *= WORLD_BOSS_DEFENSE_MULTIPLIER;
     playerState.battle = {
       field: shared?.field || createBattleField(),
       turn: shared?.turn || 0,
@@ -7574,9 +7578,7 @@ function getWorldBossBattle(playerState, boss) {
       },
       boss: {
         name: boss.name, hp: WORLD_BOSS_DUMMY_HP, max_hp: WORLD_BOSS_DUMMY_HP, types: JSON.parse(form.types), moves: null,
-        stats: combatStats({
-          hp: template.baseHp, attack: template.baseAtk, defense: template.baseDef, speed: template.baseSpd,
-        }, Math.max(1, pokemon.level)),
+        stats,
       },
     };
     if (shared) {
@@ -7714,7 +7716,8 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
       { type: moveType, eff: effectiveness, physical: move.category !== 'special', crit: isCritical, typeBoost: abilityType.boost }
     )
     : 1;
-  const damage = Math.max(1, Math.floor((isCritical ? Math.floor(baseDamage * 1.8) : baseDamage) * damageMult * defenceMult * abilityMult));
+  const damage = Math.max(1, Math.floor((isCritical ? Math.floor(baseDamage * 1.8) : baseDamage)
+    * damageMult * defenceMult * abilityMult / WORLD_BOSS_DEFENSE_MULTIPLIER));
   const result = applyWorldBossDamage(userId, boss.id, damage);
   if (result.error) return result;
   const fieldEffectLines = [];
@@ -10718,6 +10721,7 @@ const TYPE_EFFECTIVENESS = {
 const MOVE_DAMAGE_SCALE = 0.45;
 const WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER = 0.25;
 const WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER = 2;
+const WORLD_BOSS_DEFENSE_MULTIPLIER = 3;
 const WORLD_BOSS_MAX_STATUS_DAMAGE = 999;
 // The boss's real HP is huge, so status chip damage is tracked on a small dummy HP pool and scaled up.
 const WORLD_BOSS_DUMMY_HP = 1600;
@@ -30330,7 +30334,7 @@ async function handleMessageCreate(message) {
           '**Registering and managing entries**\n' +
           `\`${PREFIX}coll register [shiny|golden] <Pokémon name|Pokédex number> [buy price]\` (maximum 15)\n` +
           `\`${PREFIX}coll update [shiny|golden] <Pokémon name|Pokédex number> [buy price]\`\n` +
-          `\`${PREFIX}coll update all\` — Refresh all of your entries\n` +
+          `\`${PREFIX}coll update all\` — Refresh all of your entries and show each Pokémon's sprite and amount change\n` +
           `\`${PREFIX}coll delete [shiny|golden] <Pokémon name|Pokédex number>\`\n` +
           `\`${PREFIX}coll private|unprivate [shiny|golden] <Pokémon name|Pokédex number|all>\`\n` +
           'Variant Pokédex numbers select the matching Shiny or Golden Pokémon.\n' +
@@ -30359,9 +30363,27 @@ async function handleMessageCreate(message) {
 
       if (sub === 'update' && args[1]?.toLowerCase() === 'all' && args.length === 2) {
         const updated = refreshAllCollections(userId);
-        return message.reply(updated
-          ? `🔄 Updated **${updated}** collection${updated === 1 ? '' : 's'}.`
-          : `You have no collections registered. Use \`${PREFIX}coll register <Pokédex number>\`.`);
+        if (!updated.length) {
+          return message.reply(`You have no collections registered. Use \`${PREFIX}coll register <Pokédex number>\`.`);
+        }
+        const embeds = updated.map((row, index) => {
+          const pokemonName = row.pokemon_name.replace(/^(?:shiny|golden)\s+/i, '');
+          const variantName = `${variantLabel(row.is_shiny, row.is_golden)}${pokemonName}`;
+          const sprite = getGiveawayPokemonSprite({
+            pokemon: { id: row.pokemon_id, isShiny: Boolean(row.is_shiny), isGolden: Boolean(row.is_golden) },
+          });
+          const embed = new EmbedBuilder()
+            .setColor(0x0099ff)
+            .setTitle(`🔄 #${getCollectionDexNumber(row)} ${variantName}`)
+            .setDescription(`**Amount:** **${row.old_count.toLocaleString()}** → **${row.new_count.toLocaleString()}**`)
+            .setFooter({ text: `Global Collection updated • ${index + 1} of ${updated.length}` });
+          if (sprite) embed.setThumbnail(sprite);
+          return embed;
+        });
+        for (let index = 0; index < embeds.length; index += 10) {
+          await message.reply({ embeds: embeds.slice(index, index + 10) });
+        }
+        return;
       }
 
       if (sub === 'register' || sub === 'update') {

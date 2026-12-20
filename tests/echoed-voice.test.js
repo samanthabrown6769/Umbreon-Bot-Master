@@ -119,7 +119,7 @@ test('World Boss player damage records failed executions and shares the chain ac
   math.random = () => 0.99;
   const ctx = vm.createContext({
     battleFx: battle, getWorldBossTeamMoves: () => [{ teamIndex: 0, pokemon: { ...player, team_slot: 1, atk_iv: 15 }, types: ['normal'], moves: [base] }],
-    getHeldItemMoveType: (_name, type) => type, WORLD_BOSS_POOL: [], WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1,
+    getHeldItemMoveType: (_name, type) => type, WORLD_BOSS_POOL: [], WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_DEFENSE_MULTIPLIER: 3,
     typeEffectiveness: () => 1, isPlateItem: () => false, getHeldItemDamageMultiplier: () => 1,
     CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(), worldBossDefenceDrops: new Map(),
     applyWorldBossDamage: (_user, _boss, damage) => ({ damage, defeated: false, boss: { name: 'Boss' } }),
@@ -146,7 +146,7 @@ test('World Boss turns stay synchronized when returning to a previously used tea
   const template = { name: 'Boss', formId: 1, baseHp: 100, baseAtk: 50, baseDef: 50, baseSpd: 50 };
   const ctx = vm.createContext({
     WORLD_BOSS_POOL: [template], db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
-    createBattleField: battle.createField, combatStats: () => ({}), WORLD_BOSS_DUMMY_HP: 1600, battleFx: battle,
+    createBattleField: battle.createField, combatStats: () => ({}), WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_DEFENSE_MULTIPLIER: 3, battleFx: battle,
   });
   vm.runInContext(extract('function getWorldBossBattle(', '\nfunction worldBossCtx('), ctx);
   const state = (name) => ({ pokemon: { ...mon(name), id: name }, hp: 1000, types: ['normal'], moves: [], teamStates: shared });

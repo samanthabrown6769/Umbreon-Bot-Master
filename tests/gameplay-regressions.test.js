@@ -2319,24 +2319,26 @@ test('collection commands resolve normal, shiny and Golden Dex numbers to the co
   db.exec(`
     CREATE TABLE pokemon_forms (
       id INTEGER PRIMARY KEY, species_id INTEGER, species_name TEXT, name TEXT, slug TEXT,
-      is_default INTEGER, rarity TEXT
+      is_default INTEGER, rarity TEXT, sprite TEXT, shiny_sprite TEXT
     );
     CREATE TABLE catches (user_id TEXT, pokemon_id INTEGER, name TEXT, is_shiny INTEGER, is_golden INTEGER);
     CREATE TABLE global_collections (
       id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, is_shiny INTEGER, is_golden INTEGER,
-      pokemon_name TEXT, buy_price INTEGER, is_private INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      pokemon_name TEXT, buy_price INTEGER, owned_count INTEGER, is_private INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(user_id, pokemon_id, is_shiny, is_golden)
     );
   `);
-  const insertForm = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const insertForm = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
   for (const form of forms) {
-    insertForm.run(form.id, form.species_id, form.species_name, form.name, form.slug, form.is_default, form.rarity);
+    insertForm.run(form.id, form.species_id, form.species_name, form.name, form.slug, form.is_default, form.rarity, null, null);
   }
   db.prepare('INSERT INTO catches VALUES (?, ?, ?, ?, ?)').run('user', 1, 'Bulbasaur', 0, 1);
   const replies = [];
   const ctx = vm.createContext({
     db, command: 'coll', args: [], userId: 'user', PREFIX: '.', EmbedBuilder, parseAmount,
     EMOJIS: { pokecoin: 'coin' }, getPokemonDexNumbers, getGoldenDexNumber,
+    getPokemonShowdownSprite: (slug, shiny) => `https://example.com/${slug}-${shiny ? 'shiny' : 'normal'}.png`,
+    getGoldenSpriteUrl: (speciesId, slug) => `https://example.com/${slug}-golden.png`,
     marketDexNumbersByFormId: null, assertUserId: () => {},
     findPokemonForms: (query) => forms.filter((form) => form.name.toLowerCase().includes(query.toLowerCase())),
     getRarityEmojis: () => '',
@@ -2346,10 +2348,12 @@ test('collection commands resolve normal, shiny and Golden Dex numbers to the co
   vm.runInContext(extract(indexSource, 'function resolvePokemonForm(', '\nfunction getHuntTargetSprite(')
     + '\n' + extract(indexSource, 'function getDexQueryMarketVariant(', '\nfunction getPokemonFormDexNumber(')
     + '\n' + extract(indexSource, 'function getDexNumbersByFormId(', '\nfunction getPokemonSpriteDexNumber(')
-    + '\n' + extract(indexSource, 'function getCollectionDexNumber(', '\nfunction '), ctx);
+    + '\n' + extract(indexSource, 'function getCollectionDexNumber(', '\nfunction ')
+    + '\n' + extract(indexSource, 'function getGiveawayPokemonSprite(', '\n// The active promo items'), ctx);
   vm.runInContext(extract(dbSource, 'function getUserRegisteredCollections(', '\nfunction setGiveawayChannel('), ctx);
   vm.runInContext(`async function collection() { ${extract(indexSource, "    if (command === 'collection' ||", "\n    if (command === 'token'")} }`, ctx);
   const run = async (...args) => { ctx.args = args; await ctx.collection(); return replies.at(-1); };
+  assert.match(await run('update', 'all'), /no collections registered/);
   await run('register', '9001');
   assert.match(replies.at(-1), /Golden Bulbasaur/);
   await run('register', 'golden', 'bulbasaur');
@@ -2375,11 +2379,69 @@ test('collection commands resolve normal, shiny and Golden Dex numbers to the co
   const description = viewed.embeds[0].toJSON().description;
   assert.match(description, /#9001 Golden Bulbasaur/);
   assert.match(description, /Count: `1`/);
+  const insertCatch = db.prepare('INSERT INTO catches VALUES (?, ?, ?, ?, ?)');
+  insertCatch.run('user', 1, 'Bulbasaur', 0, 0);
+  insertCatch.run('user', 1, 'Bulbasaur', 0, 0);
+  insertCatch.run('user', 1, 'Shiny Bulbasaur', 1, 0);
+  insertCatch.run('other', 1, 'Bulbasaur', 0, 0);
+  db.prepare("DELETE FROM catches WHERE user_id = 'user' AND pokemon_id = 1 AND is_golden = 1").run();
+  db.prepare("UPDATE global_collections SET updated_at = '2000-01-01 00:00:00' WHERE user_id = 'user'").run();
+  const updated = await run('update', 'all');
+  assert.equal(updated.embeds.length, 4);
+  const updateEmbeds = updated.embeds.map((embed) => embed.toJSON());
+  assert.deepEqual(updateEmbeds.map((embed) => [embed.title, embed.description, embed.thumbnail.url]), [
+    ['🔄 #9001 Golden Bulbasaur', '**Amount:** **1** → **0**', 'https://example.com/bulbasaur-golden.png'],
+    ['🔄 #1 Bulbasaur', '**Amount:** **0** → **2**', 'https://example.com/bulbasaur-normal.png'],
+    ['🔄 #1001 Shiny Bulbasaur', '**Amount:** **0** → **1**', 'https://example.com/bulbasaur-shiny.png'],
+    ['🔄 #7719 Golden Alolan Vulpix', '**Amount:** **0** → **0**', 'https://example.com/vulpix-alola-golden.png'],
+  ]);
+  assert.match(updateEmbeds[0].footer.text, /1 of 4/);
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM global_collections WHERE updated_at <> '2000-01-01 00:00:00'").get().n === 4);
+  const unchanged = await run('update', 'all');
+  assert.deepEqual(unchanged.embeds.map((embed) => embed.toJSON().description), [
+    '**Amount:** **0** → **0**', '**Amount:** **2** → **2**',
+    '**Amount:** **1** → **1**', '**Amount:** **0** → **0**',
+  ]);
   await run('private', '9001');
   assert.equal(db.prepare('SELECT is_private FROM global_collections WHERE pokemon_id = 1 AND is_golden = 1').get().is_private, 1);
   await run('delete', '9001');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM global_collections WHERE pokemon_id = 1').get().n, 2);
+  for (let id = 2; id <= 13; id += 1) {
+    insertForm.run(id, id, `Batch${id}`, `Batch${id}`, `batch-${id}`, 1, 'Common', null, null);
+    assert.equal(ctx.registerCollection('user', id, `Batch${id}`, null), true);
+  }
+  const beforeBatch = replies.length;
+  await run('update', 'all');
+  const batches = replies.slice(beforeBatch);
+  assert.deepEqual(batches.map((batch) => batch.embeds.length), [10, 5]);
+  assert.equal(batches[1].embeds[4].toJSON().footer.text, 'Global Collection updated • 15 of 15');
   db.close();
+});
+
+test('collection count migration snapshots existing registrations without overwriting later counts', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE global_collections (user_id TEXT, pokemon_id INTEGER, is_shiny INTEGER, is_golden INTEGER);
+      CREATE TABLE catches (user_id TEXT, pokemon_id INTEGER, is_shiny INTEGER, is_golden INTEGER);
+      INSERT INTO global_collections VALUES ('user', 1, 0, 0), ('user', 1, 1, 0), ('other', 1, 0, 0);
+      INSERT INTO catches VALUES ('user', 1, 0, 0), ('user', 1, 0, 0), ('user', 1, 1, 0), ('other', 1, 0, 0);
+    `);
+    const ctx = vm.createContext({ db });
+    vm.runInContext(extract(dbSource, 'function ensureColumns(', '\ndb.exec('), ctx);
+    const migrate = extract(dbSource, "ensureColumns('global_collections'", '\ndb.prepare(`\n  INSERT INTO pokemon_user_seen_counts');
+    vm.runInContext(migrate, ctx);
+    assert.deepEqual(db.prepare('SELECT user_id, is_shiny, owned_count FROM global_collections ORDER BY rowid').all(), [
+      { user_id: 'user', is_shiny: 0, owned_count: 2 },
+      { user_id: 'user', is_shiny: 1, owned_count: 1 },
+      { user_id: 'other', is_shiny: 0, owned_count: 1 },
+    ]);
+    db.prepare("INSERT INTO catches VALUES ('user', 1, 0, 0)").run();
+    vm.runInContext(migrate, ctx);
+    assert.equal(db.prepare("SELECT owned_count FROM global_collections WHERE user_id = 'user' AND is_shiny = 0").get().owned_count, 2);
+  } finally {
+    db.close();
+  }
 });
 
 test('swap names and variant dex numbers select the same owned variant', () => {
@@ -5821,7 +5883,7 @@ test('World Boss Memento persists both attack drops after its user faints', () =
   const move = { name: 'Tackle', type: 'normal', power: 40, category: 'physical', accuracy: 100 };
   const ctx = vm.createContext({
     Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }],
-    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER: 1,
+    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_DEFENSE_MULTIPLIER: 3,
     db: { prepare: () => ({ get: () => ({ types: '["normal"]', species_id: 1 }) }) },
     createBattleField: battle.createField, combatStats: () => ({ atk: 100, def: 50, spd: 50 }),
     makeBattleCtx: (field, log, player, enemy) => ({ ...battleContext(), worldBoss: true, player, enemy, field, log }),
@@ -5861,7 +5923,7 @@ test('Octolock lowers World Boss defenses each turn until its source switches ou
   math.random = () => 0.5;
   const raid = vm.createContext({
     Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss' }],
-    WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, EMOJIS: {},
+    WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_DEFENSE_MULTIPLIER: 3, EMOJIS: {},
     db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
     getWorldBossTeamMoves: (team) => team.map((pokemon) => ({ pokemon, teamIndex: 0, types: ['normal'], moves: [attack] })),
     getHeldItemMoveType: (_name, type) => type, isPlateItem: () => false,
@@ -5922,6 +5984,68 @@ test('Baton Pass switches before the slower foe acts and passes effects before e
   } finally { Math.random = originalRandom; }
 });
 
+test('World Boss Defense triples its original stat and reduces physical and special move damage', () => {
+  const math = Object.create(Math);
+  math.random = () => 0.99;
+  const boss = { id: 42, name: 'Boss' };
+  const pokemon = { ...mon('Raider', ['normal']), id: 1, team_slot: 1, level: 100, atk: 100, atk_iv: 15 };
+  const moves = [
+    { name: 'Tackle', type: 'normal', power: 40, category: 'physical' },
+    { name: 'Swift', type: 'normal', power: 40, category: 'special' },
+  ];
+  const ctx = vm.createContext({
+    Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }],
+    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_DEFENSE_MULTIPLIER: 3, EMOJIS: {},
+    db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
+    createBattleField: battle.createField,
+    getWorldBossTeamMoves: (team) => team.map((entry) => ({ pokemon: entry, teamIndex: 0, types: ['normal'], moves })),
+    getHeldItemMoveType: (_name, type) => type, isPlateItem: () => false,
+    getHeldItemDamageMultiplier: () => 1, typeEffectiveness: () => 1,
+    CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(),
+    applyWorldBossDamage: (_userId, _bossId, damage) => ({ damage, defeated: false, boss }),
+  });
+  vm.runInContext(extract(indexSource, 'function combatStats(', '\nfunction makeLeagueButtons('), ctx);
+  vm.runInContext(extract(indexSource, 'function getWorldBossBattle(', '\nconst WORLD_BOSS_PROGRESS_INTERVAL_MS'), ctx);
+  const state = { pokemon, hp: 100, types: ['normal'], moves };
+  const bs = ctx.getWorldBossBattle(state, boss);
+  assert.equal(bs.boss.stats.def, 315);
+  const fight = { ...battleContext(), worldBoss: true, player: bs.mon, enemy: bs.boss, field: bs.field };
+  for (const index of [0, 1]) {
+    const ordinary = ctx.runWorldBossMove('user', [pokemon], boss, 0, index, 1, bs.mon, bs.boss, fight);
+    assert.equal(ordinary.damage, 153);
+    const stageDrop = ctx.runWorldBossMove('user', [pokemon], boss, 0, index, 2, bs.mon, bs.boss, fight);
+    assert.equal(stageDrop.damage, 306);
+  }
+});
+
+test('World Boss voucher activation displays the canonical World Boss emoji', async () => {
+  const announced = [];
+  const replied = [];
+  const ctx = vm.createContext({
+    command: 'bo', args: ['a', 'wb'], userId: 'user', PREFIX: '.', EmbedBuilder,
+    EMOJIS: { eventvoucher: ':voucher:' }, BONUS_EFFECT_TEXT: { wb: '+25% World Boss Pokémon drop rate.' },
+    BONUS_ANNOUNCEMENT_CHANNEL_ID: 'channel', BONUS_ANNOUNCEMENT_ROLE_ID: 'role',
+    getUser: () => ({ vouchers_used: 5 }),
+    activateEventVoucherBonus: (userId, username, query) => {
+      assert.deepEqual([userId, username, query], ['user', 'Trainer', 'wb']);
+      return { bonusKey: 'wb', powerful: true, cost: 5, duration: 7200000, expiresAt: 2000000000000 };
+    },
+    client: { channels: { fetch: async (id) => {
+      assert.equal(id, 'channel');
+      return { send: async (payload) => announced.push(payload) };
+    } } },
+    message: { author: { username: 'Trainer' }, reply: async (payload) => replied.push(payload) },
+  });
+  vm.runInContext(extract(dbSource, 'const PLAYER_BONUSES =', '\nconst EVENT_VOUCHER_ITEM'), ctx);
+  vm.runInContext(`async function bonus() { ${extract(indexSource, "    if (command === 'bonus' ||", "\n    if (command === 'counters'")} }`, ctx);
+  await ctx.bonus();
+  const emoji = '<:worldboss:1559925077167054978>';
+  assert.ok(indexSource.includes(`const WORLD_BOSS_EMOJI = '${emoji}'`));
+  assert.match(replied[0].content, new RegExp(emoji));
+  assert.match(announced[0].embeds[0].toJSON().description, new RegExp(emoji));
+  assert.equal(announced[0].embeds[0].toJSON().thumbnail.url, 'https://cdn.discordapp.com/emojis/1559925077167054978.png?size=128');
+});
+
 test('World Boss damage uses accuracy stages and blocks status moves', () => {
   const math = Object.create(Math);
   math.random = () => 0.75;
@@ -5932,7 +6056,7 @@ test('World Boss damage uses accuracy stages and blocks status moves', () => {
   let formLookups = 0;
   const ctx = vm.createContext({
     Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }],
-    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 0.25, EMOJIS: {},
+    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 0.25, WORLD_BOSS_DEFENSE_MULTIPLIER: 3, EMOJIS: {},
     db: { prepare: () => { formLookups += 1; return { get: () => ({ types: '["normal"]' }) }; } },
     createBattleField: battle.createField, combatStats: () => ({}),
     getWorldBossTeamMoves: (team) => team.map((entry) => ({ pokemon: entry, teamIndex: 0, types: ['normal'], moves: [move] })),
@@ -5979,7 +6103,7 @@ test('World Boss battles carry perfect special IVs and apply them to special dam
     ev_spa: 200, ev_spdef: 200, spa_iv: 31, spdef_iv: 31 };
   const ctx = vm.createContext({
     Math: math, battleFx: battle, WORLD_BOSS_POOL: [{ id: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }],
-    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 0.25,
+    WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 0.25, WORLD_BOSS_DEFENSE_MULTIPLIER: 3,
     db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
     createBattleField: battle.createField, combatStats: () => ({}),
     getWorldBossTeamMoves: (team) => team.map((entry) => ({ pokemon: entry, teamIndex: 0, types: ['normal'], moves: [move] })),
@@ -6271,7 +6395,7 @@ test('primal weather boosts World Boss damage', () => {
   const math = Object.assign(Object.create(Math), { random: () => 0.9 });
   let selectedMove;
   const ctx = vm.createContext({
-    Math: math, battleFx: battle, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_POOL: [],
+    Math: math, battleFx: battle, WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1, WORLD_BOSS_DEFENSE_MULTIPLIER: 3, WORLD_BOSS_POOL: [],
     worldBossDefenceDrops: new Map(), CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(),
     TYPE_BOOSTING_HELD_ITEMS: {}, EMOJIS: {},
     getWorldBossTeamMoves: (team) => [{ teamIndex: 0, pokemon: team[0], types: team[0].types, moves: [selectedMove] }],
@@ -8090,7 +8214,7 @@ test('Simple Beam affects world boss stat changes across switches and damaging m
   const pool = [{ id: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }];
   const ctx = vm.createContext({
     Math: math, battleFx: battle, WORLD_BOSS_POOL: pool, WORLD_BOSS_DUMMY_HP: 1600,
-    WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 0.25, EMOJIS: {},
+    WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 0.25, WORLD_BOSS_DEFENSE_MULTIPLIER: 3, EMOJIS: {},
     db: { prepare: () => ({ get: () => ({ types: '["normal"]' }) }) },
     createBattleField: battle.createField, combatStats: () => ({}),
     getWorldBossTeamMoves: (team) => team.map((pokemon) => ({

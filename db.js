@@ -1249,6 +1249,7 @@ db.exec(`
     is_shiny INTEGER NOT NULL DEFAULT 0,
     pokemon_name TEXT NOT NULL,
     buy_price INTEGER,
+    owned_count INTEGER,
     is_private INTEGER NOT NULL DEFAULT 0,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, pokemon_id, is_shiny)
@@ -1989,6 +1990,18 @@ if (!catchColumnsBeforeMigration.has('spa_iv')) {
 if (!catchColumnsBeforeMigration.has('spdef_iv')) {
   db.exec('UPDATE catches SET spdef_iv = (random() & 2147483647) % 32');
 }
+ensureColumns('global_collections', { owned_count: 'INTEGER' });
+db.prepare(`
+  UPDATE global_collections
+  SET owned_count = (
+    SELECT COUNT(*) FROM catches owned
+    WHERE owned.user_id = global_collections.user_id
+      AND owned.pokemon_id = global_collections.pokemon_id
+      AND owned.is_shiny = global_collections.is_shiny
+      AND owned.is_golden = global_collections.is_golden
+  )
+  WHERE owned_count IS NULL
+`).run();
 db.prepare(`
   INSERT INTO pokemon_user_seen_counts (user_id, pokemon_id, is_shiny, is_golden, seen_count)
   SELECT user_id, pokemon_id, is_shiny, is_golden, COUNT(*)
@@ -5863,7 +5876,7 @@ function takeUserItem(userId, itemName, amount = 1) {
 const PLAYER_BONUSES = Object.freeze({
   swap: { label: '+25% Golden/Shiny Swap rates', emoji: '🎟️' },
   shiny: { label: '+25% Checklist Shiny spawn weight', emoji: '<:eventticket:1558834590855077938>', short: 'Checklist Shiny' },
-  wb: { label: '+25% World Boss drop rate', emoji: '<:worldboss:1560318495084908646>', short: 'World Boss drop rate' },
+  wb: { label: '+25% World Boss drop rate', emoji: '<:worldboss:1559925077167054978>', short: 'World Boss drop rate' },
   dxp: { label: 'Double EXP Bonus', emoji: '<:dxpticket:1560320022029541446>', short: 'Double EXP' },
   fish: { label: 'Golden Fishing spawns', emoji: '<:goldenrod:1558856912655876246>', short: 'Golden Fishing' },
   hatch: { label: '2x Egg Hatch rate', emoji: '<:pokeegg:1581300234447753338>', short: 'Egg Hatch rate' },
@@ -10867,14 +10880,19 @@ function registerCollection(userId, pokemonId, pokemonName, buyPrice, isShiny = 
       ).get(userId).count;
       if (count >= 15) return false;
     }
+    const ownedCount = db.prepare(`
+      SELECT COUNT(*) AS count FROM catches
+      WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ?
+    `).get(userId, pokemonId, Number(isShiny), Number(isGolden)).count;
     db.prepare(`
-      INSERT INTO global_collections (user_id, pokemon_id, is_shiny, is_golden, pokemon_name, buy_price, is_private, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+      INSERT INTO global_collections (user_id, pokemon_id, is_shiny, is_golden, pokemon_name, buy_price, owned_count, is_private, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
       ON CONFLICT(user_id, pokemon_id, is_shiny, is_golden) DO UPDATE SET
         pokemon_name = excluded.pokemon_name,
         buy_price = excluded.buy_price,
+        owned_count = excluded.owned_count,
         updated_at = CURRENT_TIMESTAMP
-    `).run(userId, pokemonId, Number(isShiny), Number(isGolden), pokemonName.trim(), buyPrice);
+    `).run(userId, pokemonId, Number(isShiny), Number(isGolden), pokemonName.trim(), buyPrice, ownedCount);
     return true;
   }).immediate();
 }
@@ -10911,19 +10929,32 @@ function setCollectionPrivacy(userId, pokemonIdOrAll, isPrivate, isShiny = false
 
 function refreshAllCollections(userId) {
   assertUserId(userId);
-  return db.prepare(`
-    UPDATE global_collections
-    SET updated_at = CURRENT_TIMESTAMP,
-      pokemon_name = COALESCE((
-        SELECT owned.name FROM catches owned
-        WHERE owned.user_id = global_collections.user_id
-          AND owned.pokemon_id = global_collections.pokemon_id
-          AND owned.is_shiny = global_collections.is_shiny
-          AND owned.is_golden = global_collections.is_golden
-        LIMIT 1
-      ), pokemon_name)
-    WHERE user_id = ?
-  `).run(userId).changes;
+  return db.transaction(() => {
+    const rows = db.prepare(`
+      SELECT gc.*, pf.species_id, pf.slug AS pokemon_slug,
+        (SELECT COUNT(*) FROM catches owned
+          WHERE owned.user_id = gc.user_id AND owned.pokemon_id = gc.pokemon_id
+            AND owned.is_shiny = gc.is_shiny AND owned.is_golden = gc.is_golden) AS new_count,
+        (SELECT owned.name FROM catches owned
+          WHERE owned.user_id = gc.user_id AND owned.pokemon_id = gc.pokemon_id
+            AND owned.is_shiny = gc.is_shiny AND owned.is_golden = gc.is_golden
+          LIMIT 1) AS owned_name
+      FROM global_collections gc
+      LEFT JOIN pokemon_forms pf ON pf.id = gc.pokemon_id
+      WHERE gc.user_id = ?
+      ORDER BY gc.id
+    `).all(userId);
+    const update = db.prepare(`
+      UPDATE global_collections SET updated_at = CURRENT_TIMESTAMP, pokemon_name = ?, owned_count = ?
+      WHERE id = ?
+    `);
+    return rows.map((row) => {
+      const oldCount = row.owned_count ?? row.new_count;
+      const pokemonName = row.owned_name || row.pokemon_name;
+      update.run(pokemonName, row.new_count, row.id);
+      return { ...row, pokemon_name: pokemonName, old_count: oldCount };
+    });
+  }).immediate();
 }
 
 function setGiveawayChannel(guildId, channelId) {
