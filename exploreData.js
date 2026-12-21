@@ -1,37 +1,83 @@
+const EXPLORE_SECTORS = [
+  { type: 'grass', name: 'Grass', emoji: '🌿', ground: '#61994d', path: '#c5a86a', tree: '#397b42' },
+  { type: 'fire', name: 'Fire', emoji: '🔥', ground: '#a65a48', path: '#d2a16c', tree: '#825344' },
+  { type: 'water', name: 'Water', emoji: '🌊', ground: '#4f9caa', path: '#e2c68a', tree: '#3b8876' },
+  { type: 'electric', name: 'Electric', emoji: '⚡', ground: '#b8a04e', path: '#ead18a', tree: '#73934d' },
+  { type: 'ice', name: 'Ice', emoji: '🧊', ground: '#9fcbd3', path: '#e6e3cd', tree: '#61999e' },
+  { type: 'rock', name: 'Rock', emoji: '🪨', ground: '#a28a6a', path: '#dbc294', tree: '#657d52' },
+  { type: 'ground', name: 'Ground', emoji: '🏜️', ground: '#bb8a57', path: '#e8c48b', tree: '#79834d' },
+  { type: 'flying', name: 'Flying', emoji: '🪽', ground: '#7ba8b0', path: '#e0cda2', tree: '#518675' },
+  { type: 'bug', name: 'Bug', emoji: '🐛', ground: '#79964c', path: '#c9b574', tree: '#3e7446' },
+  { type: 'poison', name: 'Poison', emoji: '☠️', ground: '#8c699b', path: '#c4a5b2', tree: '#675584' },
+  { type: 'ghost', name: 'Ghost', emoji: '👻', ground: '#66678e', path: '#aaa0bc', tree: '#4d557c' },
+  { type: 'psychic', name: 'Psychic', emoji: '🔮', ground: '#bc7a99', path: '#e4b2bc', tree: '#86658c' },
+  { type: 'normal', name: 'Normal', emoji: '⭐', ground: '#a6a078', path: '#e1cca1', tree: '#648256' },
+  { type: 'fighting', name: 'Fighting', emoji: '🥊', ground: '#b47759', path: '#e5bb88', tree: '#6f8050' },
+  { type: 'steel', name: 'Steel', emoji: '⚙️', ground: '#84949a', path: '#c6c5b2', tree: '#537b75' },
+  { type: 'dragon', name: 'Dragon', emoji: '🐉', ground: '#7773a9', path: '#c3adcc', tree: '#4e6f81' },
+  { type: 'dark', name: 'Dark', emoji: '🌑', ground: '#635e79', path: '#a79eae', tree: '#424f68' },
+  { type: 'fairy', name: 'Fairy', emoji: '🧚', ground: '#c28eaa', path: '#eed0c3', tree: '#8c739c' },
+];
+const EXPLORE_WORLD = {
+  tileSize: 32, sectorTiles: 50, columns: 6, rows: 3, sectorWidth: 1600, sectorHeight: 1600,
+  width: 9600, height: 4800, obstacleCellSize: 160,
+};
+
+function getExploreSector(mapType, variant, x, y) {
+  if (mapType !== 'world' || variant !== 0) return null;
+  const column = Math.max(0, Math.min(EXPLORE_WORLD.columns - 1, Math.floor((x + 16) / EXPLORE_WORLD.sectorWidth)));
+  const row = Math.max(0, Math.min(EXPLORE_WORLD.rows - 1, Math.floor((y + 16) / EXPLORE_WORLD.sectorHeight)));
+  return EXPLORE_SECTORS[row * EXPLORE_WORLD.columns + column];
+}
+
+function getExploreSectorStart(type) {
+  const index = EXPLORE_SECTORS.findIndex((sector) => sector.type === type);
+  if (index === -1) throw new TypeError(`Unknown Explore sector: ${type}`);
+  return {
+    x: (index % EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorWidth + EXPLORE_WORLD.sectorWidth / 2,
+    y: Math.floor(index / EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorHeight + EXPLORE_WORLD.sectorHeight / 2,
+  };
+}
+
+function getExploreWorldObstacles() {
+  const obstacles = [];
+  const layouts = [
+    [[32, 64, 64, 64, 'water'], [224, 64, 32, 32, 'rock'], [256, 96, 32, 32, 'tree'],
+      [32, 288, 32, 32, 'tree'], [64, 320, 32, 32, 'rock'], [224, 256, 64, 64, 'water']],
+    [[32, 64, 32, 32, 'tree'], [64, 96, 32, 32, 'rock'], [224, 64, 64, 64, 'water'],
+      [32, 256, 64, 64, 'water'], [224, 288, 32, 32, 'tree'], [256, 320, 32, 32, 'rock']],
+    [[32, 64, 64, 64, 'water'], [224, 64, 32, 32, 'tree'], [256, 96, 32, 32, 'rock'],
+      [32, 288, 32, 32, 'rock'], [64, 320, 32, 32, 'tree'], [224, 256, 64, 64, 'water']],
+  ];
+  const clusterOffsets = [0, 384, 896, 1216];
+  for (const [index, sector] of EXPLORE_SECTORS.entries()) {
+    const originX = (index % EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorWidth;
+    const originY = Math.floor(index / EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorHeight;
+    for (const [clusterY, offsetY] of clusterOffsets.entries()) {
+      for (const [clusterX, offsetX] of clusterOffsets.entries()) {
+        if ((clusterX || clusterY) && (clusterX + clusterY + index) % 3 === 0) continue;
+        const layout = layouts[(index + clusterX + clusterY) % layouts.length];
+        for (const [x, y, width, height, kind] of layout) {
+          obstacles.push({ x: originX + offsetX + x, y: originY + offsetY + y, width, height, kind, sector: sector.type });
+        }
+      }
+    }
+    if (sector.type === 'water' || sector.type === 'ice') {
+      obstacles.push({ x: originX + 32, y: originY + 160, width: 32, height: 64, kind: 'water', sector: sector.type });
+    }
+    if (sector.type === 'rock' || sector.type === 'ground' || sector.type === 'steel') {
+      obstacles.push({ x: originX + 256, y: originY + 160, width: 32, height: 64, kind: 'rock', sector: sector.type });
+    }
+  }
+  return obstacles;
+}
+
+const EXPLORE_WORLD_OBSTACLES = getExploreWorldObstacles();
+
 const EXPLORE_MAPS = {
-  grass: {
-    name: 'Grass Map', emoji: '🌿',
-    images: [
-      { file: 'grass-1.png', width: 1023, height: 768, startX: 0.65, startY: 0.48, trainerSpriteSize: 24 },
-      { file: 'grass-2.png', width: 720, height: 624, startX: 0.5, startY: 0.5, trainerSpriteSize: 24 },
-    ],
-  },
-  fire: {
-    name: 'Fire Map', emoji: '🔥',
-    images: [
-      {
-        file: 'fire-1-replacement.png', width: 640, height: 490, startX: 0.5, startY: 0.55, trainerSpriteSize: 24,
-        blockedAreas: [
-          [254, 0, 408, 40], [239, 40, 405, 104],
-          [252, 104, 385, 153], [270, 153, 376, 171],
-        ],
-      },
-      {
-        file: 'fire-3.png', width: 448, height: 384, startX: 0.68, startY: 0.18, trainerSpriteSize: 24,
-        blockedAreas: [
-          [40, 55, 136, 104], [136, 71, 218, 104],
-          [142, 240, 305, 260], [160, 260, 304, 285],
-          [140, 285, 293, 305], [140, 305, 257, 321], [163, 321, 243, 338],
-        ],
-      },
-    ],
-  },
-  water: {
-    name: 'Water Map', emoji: '🌊',
-    images: [
-      { file: 'water-1.png', width: 640, height: 571, startX: 0.68, startY: 0.49, trainerSpriteSize: 24 },
-      { file: 'water-2-replacement.png', width: 384, height: 800, startX: 0.5, startY: 0.5 },
-    ],
+  world: {
+    name: 'World Map', emoji: '🗺️', sectors: EXPLORE_SECTORS,
+    images: [{ width: EXPLORE_WORLD.width, height: EXPLORE_WORLD.height, trainerSpriteSize: 24 }],
   },
 };
 
@@ -78,20 +124,19 @@ const EXPLORE_GOLDENS = { grass: 252, fire: 725, water: 393 };
 
 function selectExploreMap(args) {
   const input = args.map((arg) => arg.toLowerCase());
-  if (input.length === 0) return { mapKey: 'grass', backgroundIndex: null };
-  if (input.length === 1 && Object.hasOwn(EXPLORE_MAPS, input[0])) {
-    return { mapKey: input[0], backgroundIndex: null };
+  if (input.length === 0) return { mapKey: 'world', backgroundIndex: 0 };
+  if (['world', 'map', 'all'].includes(input[0])) {
+    if (input.length === 1) return { mapKey: 'world', backgroundIndex: 0 };
+    if (input.length === 2 && EXPLORE_SECTORS.some((sector) => sector.type === input[1])) {
+      return { mapKey: 'world', backgroundIndex: 0, sectorType: input[1] };
+    }
+    return null;
   }
-  const mapKeys = { gm: 'grass', fm: 'fire', wm: 'water' };
-  if (input.length !== 2 || !Object.hasOwn(mapKeys, input[0]) || !/^[1-9]\d*$/.test(input[1])) return null;
-  const mapKey = mapKeys[input[0]];
-  const backgroundIndex = Number(input[1]) - 1;
-  if (!Number.isSafeInteger(backgroundIndex) || backgroundIndex >= EXPLORE_MAPS[mapKey].images.length) return null;
-  return { mapKey, backgroundIndex };
+  return null;
 }
 
 function getExploreStepStatus(user, perks, now, getDailyResetDay, getNextDailyReset) {
-  const limit = user.has_patreon ? perks.exploreSteps : 0;
+  const limit = user.has_patreon && perks.exploreSteps !== 0 ? Infinity : 0;
   const expired = !user.last_explore_reset
     || getDailyResetDay(user.last_explore_reset) !== getDailyResetDay(now);
   return {
@@ -123,6 +168,11 @@ const EXPLORE_EXCLUSIVE_SHINY_IDS = new Set(
 );
 
 module.exports = {
+  EXPLORE_SECTORS,
+  EXPLORE_WORLD,
+  EXPLORE_WORLD_OBSTACLES,
+  getExploreSector,
+  getExploreSectorStart,
   EXPLORE_MAPS,
   EXPLORE_EXCLUSIVES,
   EXPLORE_GOLDENS,
