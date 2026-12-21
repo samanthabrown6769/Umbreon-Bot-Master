@@ -539,10 +539,13 @@ const { getCurrentPromo, getActivePromos, getDexPromos, getPastPromos, findPromo
 const { EVOLUTION_ITEMS, findEvolutionItem } = require('./evolution-items');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findBox, findVoteBox } = require('./boxes');
 const {
-  EXPLORE_MAPS,
+  EXPLORE_SECTORS,
   EXPLORE_EXCLUSIVES,
   EXPLORE_GOLDENS,
   EXPLORE_EXCLUSIVE_SHINY_IDS,
+  getExploreSector,
+  getExploreSectorStart,
+  getExplorePoolType,
   selectExploreMap,
   getExploreStepStatus,
   getExploreCatchRate,
@@ -5780,7 +5783,7 @@ function classifyEventEncounter(pokemon) {
 const exploreCatalogCache = new Map();
 const exploreLegendaryCache = new Map();
 function getExploreLegendaryEntries(mapKey) {
-  if (!Object.hasOwn(EXPLORE_MAPS, mapKey)) throw new TypeError(`Unknown Explore map: ${mapKey}`);
+  mapKey = getExplorePoolType(mapKey);
   let rows = exploreLegendaryCache.get(mapKey);
   if (!rows) {
     rows = db.prepare(`
@@ -5799,7 +5802,7 @@ function getExploreLegendaryEntries(mapKey) {
 }
 
 function getExploreCatalogEntries(mapKey) {
-  if (!Object.hasOwn(EXPLORE_MAPS, mapKey)) throw new TypeError(`Unknown Explore map: ${mapKey}`);
+  mapKey = getExplorePoolType(mapKey);
   const cached = exploreCatalogCache.get(mapKey);
   let rows = cached?.rows;
   if (!cached || Date.now() - cached.at >= 30000) {
@@ -5845,8 +5848,8 @@ function formToSpawn(form) {
 }
 
 function rollExploreExclusive(mapKey) {
-  const configured = EXPLORE_EXCLUSIVES[mapKey];
-  if (!configured?.length) throw new Error(`No Pokémon configured for Explore map "${mapKey}".`);
+  mapKey = getExplorePoolType(mapKey);
+  const configured = EXPLORE_EXCLUSIVES[mapKey] || [];
   const configuredIds = new Set(configured.map(([id]) => id));
   const entries = [
     ...configured,
@@ -5881,7 +5884,7 @@ function rollExploreEncounter(userId, mapKey = 'grass', channelRateBoost = 0, ab
       && ['intimidate', 'keen-eye'].includes(ability) && Math.random() < 0.3) return null;
   const canShiny = exclusive.canShiny;
   const perks = getPatreonPerks(userId);
-  if (EXPLORE_GOLDENS[mapKey] === exclusive.dex
+  if (EXPLORE_GOLDENS[getExplorePoolType(mapKey)] === exclusive.dex
       && Math.random() < EXPLORE_GOLDEN_CHANCE * (1 + perks.goldenBoost)) {
     pokemon.rarity = 'Golden';
     pokemon.isGolden = true;
@@ -16564,12 +16567,15 @@ async function handleMessageCreate(message) {
           .setColor(0x78c850)
           .setTitle('🗺️ Explore Exclusives')
           .setDescription(`${patreonLogo} Explore is available to trainers with an active Patreon tier.`)
-          .addFields(...Object.entries(EXPLORE_EXCLUSIVES).map(([key, entries]) => ({
-            name: `${EXPLORE_MAPS[key].emoji} ${EXPLORE_MAPS[key].name}`,
-            value: `**Shiny:** ${formatExclusivePool(entries.filter(([, , shiny]) => shiny)
-              .map(([id]) => ({ name: nameFor(id), isShiny: true })))}\n` +
-              `**Golden:** ${formatExclusivePokemon({ name: nameFor(EXPLORE_GOLDENS[key]), isGolden: true })}`,
-          })));
+          .addFields(...Object.entries(EXPLORE_EXCLUSIVES).map(([key, entries]) => {
+            const sector = EXPLORE_SECTORS.find((entry) => entry.type === key);
+            return {
+              name: `${sector.emoji} ${sector.name}`,
+              value: `**Shiny:** ${formatExclusivePool(entries.filter(([, , shiny]) => shiny)
+                .map(([id]) => ({ name: nameFor(id), isShiny: true })))}\n` +
+                `**Golden:** ${formatExclusivePokemon({ name: nameFor(EXPLORE_GOLDENS[key]), isGolden: true })}`,
+            };
+          }));
       } else if (exclusiveType === 'vote') {
         embed = new EmbedBuilder()
           .setColor(0xff69b4)
@@ -25009,7 +25015,7 @@ async function handleMessageCreate(message) {
 
     if (command === 'explore' || command === 'exp') {
       const selectedMap = selectExploreMap(args);
-      if (!selectedMap) return message.reply(`Usage: \`${PREFIX}explore <gm 1-2|fm 1-2|wm 1-2>\` (e.g. \`${PREFIX}explore gm 2\`)`);
+      if (!selectedMap) return message.reply(`Usage: \`${PREFIX}explore [world|map|all] [sector]\` (e.g. \`${PREFIX}explore world fire\`).`);
       const getStepLimit = () => getExploreStepStatus(
         getUser(userId), getPatreonPerks(userId), Date.now(), getDailyResetDay, getNextDailyReset
       ).limit;
@@ -25031,7 +25037,7 @@ async function handleMessageCreate(message) {
       }
       const theme = MAP_THEMES[mapKey];
       const backgroundIndex = selectedMap.backgroundIndex ?? Math.floor(Math.random() * theme.images.length);
-      const mapTitle = `${theme.name} ${backgroundIndex + 1}`;
+      const mapTitle = theme.name;
       const { width: mapWidth, height: mapHeight } = getExploreMapSize(mapKey, backgroundIndex);
       const background = theme.images[backgroundIndex];
       const readSteps = () => {
@@ -25046,8 +25052,12 @@ async function handleMessageCreate(message) {
         }
         return current.explore_steps_today || 0;
       };
-      let x = Math.floor((mapWidth - TRAINER_WIDTH) * background.startX);
-      let y = Math.floor((mapHeight - TRAINER_HEIGHT) * background.startY);
+      const start = background.startSector
+        ? getExploreSectorStart(selectedMap.sectorType || background.startSector)
+        : { x: Math.floor((mapWidth - TRAINER_WIDTH) * background.startX), y: Math.floor((mapHeight - TRAINER_HEIGHT) * background.startY) };
+      let x = start.x;
+      let y = start.y;
+      const getSector = () => getExploreSector(mapKey, backgroundIndex, x, y);
       const EXPLORE_ENCOUNTER_CHANCE = 0.6;
       let activeWild = null;
       let chest = null;
@@ -25103,6 +25113,8 @@ async function handleMessageCreate(message) {
         const limit = getStepLimit();
         const remainingSeconds = Math.max(0, Math.ceil((sessionEndsAt - Date.now()) / 1000));
         const currentUser = getUser(userId);
+        const sector = getSector();
+        const sectorText = sector ? ` — ${sector.emoji} ${sector.name}` : '';
         const scannerText = !finished && currentUser.explore_scanner
           ? ` — ${EXPLORE_ITEMS.scanner.emoji} ${remainingSeconds} seconds left${remainingSeconds < 15 ? ' ❗❗' : ''}`
           : '';
@@ -25132,7 +25144,7 @@ async function handleMessageCreate(message) {
             attachments: [],
           };
         return {
-          content: `🗺️ Map: ${theme.emoji} **${mapTitle}** — Steps today: **${steps}/${limit}**${scannerText}${finished ? summary : statusText}` +
+          content: `🗺️ Map: ${theme.emoji} **${mapTitle}**${sectorText} — Steps today: **${steps}/${Number.isFinite(limit) ? limit : 'Unlimited'}**${scannerText}${finished ? summary : statusText}` +
             (!finished && chest && chest.x === x && chest.y === y ? `\n${CHEST_EMOJI} Press 🔍 to open the chest!` : ''),
           ...image,
           embeds: !finished && activeEncounterEmbed ? [activeEncounterEmbed] : [],
@@ -25195,7 +25207,9 @@ async function handleMessageCreate(message) {
         const blockedBy = isSearch ? null : getExploreMoveBlockReason(mapKey, backgroundIndex, x, y, nextX, nextY);
         if (blockedBy) {
           return interaction.reply({
-            content: blockedBy === 'ladder' ? "It's too dark down there" : "That's too spicy for a swim",
+            content: blockedBy === 'ladder' ? "It's too dark down there"
+              : blockedBy === 'lava' ? "That's too spicy for a swim"
+                : `You can't move through that ${blockedBy}.`,
             ephemeral: true,
           });
         }
@@ -25256,7 +25270,7 @@ async function handleMessageCreate(message) {
               chestExpirationText = `\n${EXPLORE_ITEMS.dowsing.emoji} The chest will disappear in 2 movements!`;
             }
           } else if (Math.random() < CHEST_SPAWN_CHANCE + (getUser(userId).explore_item_ring ? CHEST_SPAWN_CHANCE / 10 : 0)) {
-            const isMoveAllowed = background.blockedAreas
+            const isMoveAllowed = mapKey === 'world' || background.blockedAreas
               ? (fromX, fromY, toX, toY) => !isExploreMoveBlocked(mapKey, backgroundIndex, fromX, fromY, toX, toY)
               : null;
             const viewport = getExploreViewport(mapKey, x, y, backgroundIndex);
@@ -25269,7 +25283,7 @@ async function handleMessageCreate(message) {
             }
           }
           if (Math.random() < Math.min(1, EXPLORE_ENCOUNTER_CHANCE * getExploreEncounterMultiplier(ability))) {
-            wild = rollExploreEncounter(userId, mapKey, getMessageChannelCatchRateBoost(userId, message), ability);
+            wild = rollExploreEncounter(userId, getSector()?.type || mapKey, getMessageChannelCatchRateBoost(userId, message), ability);
           }
           if (wild) {
             wild.overworldAbility = ability;
@@ -32248,7 +32262,7 @@ async function handleMessageCreate(message) {
         user, getPatreonPerks(userId), now, getDailyResetDay, getNextDailyReset
       );
       const exploreStatus = explore.limit
-        ? `Explore steps: **${explore.used}/${explore.limit}**${explore.resetAt ? ` — resets <t:${Math.floor(explore.resetAt / 1000)}:R>.` : '.'}`
+        ? `Explore steps: **${explore.used}/${Number.isFinite(explore.limit) ? explore.limit : 'Unlimited'}**${explore.resetAt ? ` — resets <t:${Math.floor(explore.resetAt / 1000)}:R>.` : '.'}`
         : 'Explore requires an active Patreon tier.';
       const staffRoles = await getWorldBossStaffRoles(userId);
       const staffSpawns = staffRoles.freeSpawns ? getStaffWorldBossSpawnCount(userId, now) : 0;

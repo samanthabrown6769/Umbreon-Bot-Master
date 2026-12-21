@@ -39,6 +39,12 @@ function getExploreSectorStart(type) {
   };
 }
 
+function getExplorePoolType(mapType) {
+  if (mapType === 'world') return 'grass';
+  if (EXPLORE_SECTORS.some((sector) => sector.type === mapType)) return mapType;
+  throw new TypeError(`Unknown Explore map: ${mapType}`);
+}
+
 function getExploreWorldObstacles() {
   const obstacles = [];
   const layouts = [
@@ -77,7 +83,7 @@ const EXPLORE_WORLD_OBSTACLES = getExploreWorldObstacles();
 const EXPLORE_MAPS = {
   world: {
     name: 'World Map', emoji: '🗺️', sectors: EXPLORE_SECTORS,
-    images: [{ width: EXPLORE_WORLD.width, height: EXPLORE_WORLD.height, trainerSpriteSize: 24 }],
+    images: [{ width: EXPLORE_WORLD.width, height: EXPLORE_WORLD.height, startSector: 'grass', trainerSpriteSize: 24 }],
   },
 };
 
@@ -173,6 +179,7 @@ module.exports = {
   EXPLORE_WORLD_OBSTACLES,
   getExploreSector,
   getExploreSectorStart,
+  getExplorePoolType,
   EXPLORE_MAPS,
   EXPLORE_EXCLUSIVES,
   EXPLORE_GOLDENS,

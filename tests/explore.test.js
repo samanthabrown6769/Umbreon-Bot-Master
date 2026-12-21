@@ -10,6 +10,7 @@ const data = require('../exploreData');
 const renderer = require('../exploreRenderer');
 const chests = require('../exploreChests');
 const { isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
+const testLegacyMaps = (name, fn) => test(name, { skip: !data.EXPLORE_MAPS.fire && 'The standalone maps were replaced by the world map.' }, fn);
 
 const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 function extract(start, end) {
@@ -58,7 +59,7 @@ test('Explore chests spawn within reach, last 5–15 movements, and have one-tim
 });
 
 test('Explore chests spawn fully inside the current viewport', () => {
-  const viewport = renderer.getExploreViewport('grass', 32, 32, 0);
+  const viewport = renderer.getExploreViewport('world', 32, 32, 0);
   for (let i = 0; i < 100; i += 1) {
     const chest = chests.spawnExploreChest(
       32, 32, 608, 448, 32, () => i / 100, null, viewport
@@ -430,20 +431,89 @@ test('rare Pokémon receipt logging does not send messages to a Discord channel'
 
 test('Explore map selectors choose the exact map and reject invalid choices', () => {
   for (const [args, mapKey, backgroundIndex] of [
-    [['gm', '1'], 'grass', 0], [['GM', '2'], 'grass', 1],
-    [['fm', '1'], 'fire', 0], [['fm', '2'], 'fire', 1],
-    [['wm', '1'], 'water', 0], [['wm', '2'], 'water', 1],
-    [[], 'grass', null], [['grass'], 'grass', null], [['fire'], 'fire', null], [['water'], 'water', null],
+    [[], 'world', 0], [['world'], 'world', 0], [['map'], 'world', 0], [['ALL'], 'world', 0],
   ]) {
     assert.deepEqual(data.selectExploreMap(args), { mapKey, backgroundIndex });
   }
-  for (const args of [['gm'], ['gm', '0'], ['gm', '3'], ['gm', '4'], ['fm', '3'], ['wm', '3'], ['wm', '1', 'extra'], ['__proto__', '1']]) {
+  for (const sector of data.EXPLORE_SECTORS) {
+    assert.deepEqual(data.selectExploreMap(['world', sector.type.toUpperCase()]), {
+      mapKey: 'world', backgroundIndex: 0, sectorType: sector.type,
+    });
+  }
+  for (const args of [['gm', '1'], ['grass'], ['world', 'missing'], ['world', 'fire', 'extra'], ['__proto__', '1']]) {
     assert.equal(data.selectExploreMap(args), null);
   }
-  assert.equal(data.EXPLORE_MAPS.fire.images[0].file, 'fire-1-replacement.png');
-  assert.equal(data.EXPLORE_MAPS.fire.images[1].file, 'fire-3.png');
-  assert.equal(data.EXPLORE_MAPS.water.images[1].file, 'water-2-replacement.png');
-  assert.deepEqual(renderer.getExploreMapSize('fire', 0), { width: 640, height: 490 });
+  assert.deepEqual(renderer.getExploreMapSize('world', 0), { width: 9600, height: 4800 });
+  assert.equal(data.getExploreSector('world', 0, 800, 800).type, 'grass');
+  assert.equal(data.getExploreSector('world', 0, 2400, 800).type, 'fire');
+  assert.equal(data.getExploreSector('world', 0, 9599, 4799).type, 'fairy');
+  assert.deepEqual(data.getExploreSectorStart('fire'), { x: 2400, y: 800 });
+});
+
+test('Explore renders the world without an asset and follows trainers across sectors', async () => {
+  const originalFetch = global.fetch;
+  const icon = createCanvas(4, 4);
+  icon.getContext('2d').fillStyle = '#ff00ff';
+  icon.getContext('2d').fillRect(0, 0, 4, 4);
+  const chest = createCanvas(4, 4);
+  chest.getContext('2d').fillStyle = '#00ff00';
+  chest.getContext('2d').fillRect(0, 0, 4, 4);
+  const requests = [];
+  global.fetch = async (url) => {
+    requests.push(url);
+    return { ok: true, arrayBuffer: async () => (url === chests.CHEST_IMAGE_URL ? chest : icon).toBuffer('image/png') };
+  };
+  try {
+    const render = async (x, y) => {
+      const image = await loadImage(await renderer.renderExploreMap('world', x, y, 'https://example.test/world.png'));
+      assert.equal(image.width, 640);
+      assert.equal(image.height, 480);
+      const canvas = createCanvas(640, 480);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      return ctx;
+    };
+    const grass = await render(800, 800);
+    const fire = await render(2400, 800);
+    const fairy = await render(9568, 4768);
+    assert.deepEqual([...grass.getImageData(320, 240, 1, 1).data], [255, 0, 255, 255]);
+    assert.deepEqual([...fire.getImageData(320, 240, 1, 1).data], [255, 0, 255, 255]);
+    assert.deepEqual([...fairy.getImageData(608, 448, 1, 1).data], [255, 0, 255, 255]);
+    assert.notDeepEqual([...grass.getImageData(20, 20, 1, 1).data], [...fire.getImageData(20, 20, 1, 1).data]);
+    assert.deepEqual(renderer.getExploreViewport('world', 0, 0), { x: 0, y: 0, width: 320, height: 240 });
+    assert.deepEqual(renderer.getExploreViewport('world', 9568, 4768), { x: 9280, y: 4560, width: 320, height: 240 });
+    assert.equal(requests.length, 1);
+    const withChest = await loadImage(await renderer.renderExploreMap('world', 800, 800, 'https://example.test/world.png', 0, { x: 832, y: 800 }));
+    const chestCanvas = createCanvas(640, 480);
+    const chestCtx = chestCanvas.getContext('2d');
+    chestCtx.drawImage(withChest, 0, 0);
+    assert.deepEqual([...chestCtx.getImageData(380, 270, 1, 1).data], [0, 255, 0, 255]);
+    await assert.rejects(renderer.renderExploreMap('world', 0, 0, null), /No trainer icon/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('Explore world obstacles block movement and chest positions across sectors', () => {
+  for (const sector of data.EXPLORE_SECTORS) {
+    const obstacle = data.EXPLORE_WORLD_OBSTACLES.find((entry) => entry.sector === sector.type);
+    const x = obstacle.x - 32;
+    const y = obstacle.y;
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, x, y, x + 32, y), obstacle.kind);
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, x + 32, y, x, y), obstacle.kind);
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, x, y, x, y), null);
+    const start = data.getExploreSectorStart(sector.type);
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, start.x, start.y, start.x, start.y), null);
+  }
+  const canMove = (x, y, nextX, nextY) => !renderer.isExploreMoveBlocked('world', 0, x, y, nextX, nextY);
+  for (const sector of ['grass', 'fire', 'water', 'fairy']) {
+    const start = data.getExploreSectorStart(sector);
+    const viewport = renderer.getExploreViewport('world', start.x, start.y);
+    const chest = chests.spawnExploreChest(start.x, start.y, 9568, 4768, 32, () => 0.5, canMove, viewport);
+    assert.ok(chest.x >= viewport.x && chest.y >= viewport.y);
+    assert.ok(chest.x + 32 <= viewport.x + viewport.width && chest.y + 32 <= viewport.y + viewport.height);
+    assert.equal(canMove(chest.x, chest.y, chest.x, chest.y), true);
+  }
 });
 
 test('Explore catalog pools use matching types and exclude special and event-only species', () => {
@@ -464,10 +534,11 @@ test('Explore catalog pools use matching types and exclude special and event-onl
     [8, 8, 'Event', 'Event', 'Common', '["grass"]', 1, 0, 0],
     [9, 9, 'Mega', 'Mega', 'Mega', '["grass"]', 1, 0, 0],
     [10, 10, 'Form', 'Form', 'Common', '["grass"]', 0, 0, 0],
+    [11, 11, 'Electric', 'Electric', 'Common', '["electric"]', 1, 0, 0],
   ]) insert.run(...row);
   let eventActive = true;
   const context = vm.createContext({
-    db, Date, EXPLORE_MAPS: data.EXPLORE_MAPS, SPECIAL_SPAWN_RESERVED_SPECIES: ['Reserved'],
+    db, Date, getExplorePoolType: data.getExplorePoolType, SPECIAL_SPAWN_RESERVED_SPECIES: ['Reserved'],
     isEventOpen: () => eventActive, halloweenEvent: {}, getEventPokemonKey: (row) => row.name === 'Event',
   });
   vm.runInContext(extract('const exploreCatalogCache =', '\nconst EXPLORE_GOLDEN_CHANCE'), context);
@@ -475,6 +546,8 @@ test('Explore catalog pools use matching types and exclude special and event-onl
   assert.deepEqual(ids('grass'), [1, 2]);
   assert.deepEqual(ids('fire'), [3]);
   assert.deepEqual(ids('water'), [4]);
+  assert.deepEqual(ids('electric'), [11]);
+  assert.deepEqual(ids('world'), [1, 2]);
   eventActive = false;
   assert.deepEqual(ids('grass'), [1, 2, 8]);
   assert.throws(() => context.getExploreCatalogEntries('invalid'), /Unknown Explore map/);
@@ -493,7 +566,7 @@ test('Explore Legendary pools use matching default forms from Generations 1–4 
       row.is_default, row.is_legendary, row.is_mythical);
   }
   const context = vm.createContext({
-    db, Date, EXPLORE_MAPS: data.EXPLORE_MAPS, SPECIAL_SPAWN_RESERVED_SPECIES: [],
+    db, Date, getExplorePoolType: data.getExplorePoolType, SPECIAL_SPAWN_RESERVED_SPECIES: [],
     isEventOpen: () => false, halloweenEvent: {}, getEventPokemonKey: () => null,
   });
   vm.runInContext(extract('const exploreCatalogCache =', '\nconst EXPLORE_GOLDEN_CHANCE'), context);
@@ -522,7 +595,7 @@ test('Explore Legendary roll has a 1/333 boundary and allows eligible Shinies', 
   const legendary = { id: 146, species_id: 146, name: 'Moltres', species_name: 'Moltres',
     rarity: 'Legendary', types: '["fire","flying"]', is_default: 1, is_legendary: 1 };
   const ctx = vm.createContext({
-    Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: { fire: [[4, 'Uncommon', false]] },
+    Math: math, isPaldeaEventOnlyEncounter, getExplorePoolType: data.getExplorePoolType, EXPLORE_EXCLUSIVES: { fire: [[4, 'Uncommon', false]] },
     isPokemonVariantRemoved: () => false,
     getExploreLegendaryEntries: () => [legendary], getExploreCatalogEntries: () => [],
     EXPLORE_GOLDENS: {},
@@ -636,7 +709,7 @@ test('Explore merges configured map Pokémon with typed catalog entries without 
   let roll = 0;
   math.random = () => roll;
   const context = vm.createContext({
-    Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: { grass: [[1, 'Uncommon', false]] },
+    Math: math, isPaldeaEventOnlyEncounter, getExplorePoolType: data.getExplorePoolType, EXPLORE_EXCLUSIVES: { grass: [[1, 'Uncommon', false]] },
     getExploreCatalogEntries: () => [
       { species_id: 1, rarity: 'Uncommon' }, { species_id: 2, rarity: 'Common' },
     ],
@@ -835,12 +908,12 @@ test('Explore step status follows the daily reset and current tier', () => {
   const now = 100000000;
   const user = { has_patreon: 1, explore_steps_today: 600, last_explore_reset: now - 1000 };
   assert.deepEqual(data.getExploreStepStatus(user, { exploreSteps: 500 }, now, getDailyResetDay, getNextDailyReset), {
-    limit: 500, used: 600, resetAt: getNextDailyReset(now),
+    limit: Infinity, used: 600, resetAt: getNextDailyReset(now),
   });
   assert.deepEqual(data.getExploreStepStatus(
     user, { exploreSteps: 2500 }, now + 86400000, getDailyResetDay, getNextDailyReset
   ), {
-    limit: 2500, used: 0, resetAt: getNextDailyReset(now + 86400000),
+    limit: Infinity, used: 0, resetAt: getNextDailyReset(now + 86400000),
   });
   const beforeReset = Date.parse('2026-11-10T04:59:00Z');
   user.last_explore_reset = Date.parse('2026-11-09T23:00:00Z');
@@ -851,7 +924,7 @@ test('Explore step status follows the daily reset and current tier', () => {
   assert.deepEqual(data.getExploreStepStatus(
     user, { exploreSteps: 500 }, afterReset, getDailyResetDay, getNextDailyReset
   ), {
-    limit: 500, used: 0, resetAt: Date.parse('2026-11-11T05:00:00Z'),
+    limit: Infinity, used: 0, resetAt: Date.parse('2026-11-11T05:00:00Z'),
   });
   user.has_patreon = 0;
   assert.equal(data.getExploreStepStatus(
@@ -877,7 +950,7 @@ test('Explore step counter resets on the daily boundary even before 24 hours ela
       Object.assign(user, fields);
     },
   });
-  const readSteps = extract('      const readSteps = () => {', '\n      let x =');
+  const readSteps = extract('      const readSteps = () => {', '\n      const start =');
   const readStepsFunction = vm.runInContext(`(() => { ${readSteps}; return readSteps; })()`, context);
   readStepsFunction();
   assert.equal(user.explore_steps_today, 600);
@@ -902,7 +975,7 @@ test('Explore overworld abilities apply their own rates and repel only Common en
   const context = vm.createContext({
     Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: { grass: [[1, 'Common', false], [2, 'Uncommon', false]] },
     isPokemonVariantRemoved: () => false,
-    getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
+    getExplorePoolType: data.getExplorePoolType, getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
     EXPLORE_GOLDENS: {}, db: { prepare: () => ({ get: (id) => ({
       id, species_id: id, slug: `pokemon-${id}`, name: `Pokemon ${id}`, species_name: `Pokemon ${id}`,
       rarity: 'Common', types: '["normal"]', is_default: 1,
@@ -1292,10 +1365,10 @@ test('checklist displays Explore usage, reset and access status', async () => {
   });
   vm.runInContext(`async function run() { ${extract("    if (command === 'checklist' || command === 'cl') {", "\n    if (command === 'trade'")} }`, context);
   await context.run();
-  assert.match(payloads.at(-1).embeds[0].data.description, /Explore steps: \*\*123\/500\*\* — resets/);
+  assert.match(payloads.at(-1).embeds[0].data.description, /Explore steps: \*\*123\/Unlimited\*\* — resets/);
   user.last_explore_reset = now - 86400000;
   await context.run();
-  assert.match(payloads.at(-1).embeds[0].data.description, /Explore steps: \*\*0\/500\*\*/);
+  assert.match(payloads.at(-1).embeds[0].data.description, /Explore steps: \*\*0\/Unlimited\*\*/);
   user.has_patreon = 0;
   await context.run();
   assert.match(payloads.at(-1).embeds[0].data.description, /Explore requires an active Patreon tier/);
@@ -1313,7 +1386,7 @@ test('checklist displays Explore usage, reset and access status', async () => {
   assert.doesNotMatch(payloads.at(-1).embeds[0].data.description, /Free World Boss spawns/);
 });
 
-test('Explore zooms each map and follows the trainer without cropping the map world', async () => {
+testLegacyMaps('Explore zooms each standalone map and follows the trainer without cropping the map world', async () => {
   const originalFetch = global.fetch;
   const icon = createCanvas(4, 4);
   const iconCtx = icon.getContext('2d');
@@ -1404,7 +1477,7 @@ test('Explore zooms each map and follows the trainer without cropping the map wo
   }
 });
 
-test('only the requested Explore maps use smaller trainer icons', async () => {
+test('the Explore world uses smaller trainer icons', async () => {
   const originalFetch = global.fetch;
   const icon = createCanvas(4, 4);
   icon.getContext('2d').fillStyle = '#ff00ff';
@@ -1412,11 +1485,10 @@ test('only the requested Explore maps use smaller trainer icons', async () => {
   global.fetch = async () => ({ ok: true, arrayBuffer: async () => icon.toBuffer('image/png') });
   try {
     for (const [map, variant, size] of [
-      ['grass', 0, 24], ['grass', 1, 24], ['fire', 0, 24],
-      ['fire', 1, 24], ['water', 0, 24], ['water', 1, 40],
+      ['world', 0, 24],
     ]) {
-      const { height } = renderer.getExploreMapSize(map, variant);
-      const zoom = map === 'water' && variant === 1 ? 1.5 : 2;
+      const { width, height } = renderer.getExploreMapSize(map, variant);
+      const zoom = 2;
       const image = await loadImage(await renderer.renderExploreMap(
         map, 304, Math.floor(height / 2) - 16, 'https://example.test/size-icon.png', variant
       ));
@@ -1425,7 +1497,7 @@ test('only the requested Explore maps use smaller trainer icons', async () => {
       ctx.drawImage(image, 0, 0);
       const posX = 304;
       const posY = Math.floor(height / 2) - 16;
-      const viewX = Math.max(0, Math.min(640 - 640 / zoom, posX + 16 - 320 / zoom));
+      const viewX = Math.max(0, Math.min(width - 640 / zoom, posX + 16 - 320 / zoom));
       const viewY = Math.max(0, Math.min(height - 480 / zoom, posY + 16 - 240 / zoom));
       const left = Math.floor((posX + (32 - size) / 2 - viewX) * zoom);
       const top = Math.floor((posY + 32 - size - viewY) * zoom);
@@ -1464,7 +1536,7 @@ test('Explore scales trainer icons while preserving their proportions', async ()
       ['https://example.test/tall.png', [[116, 144], [139, 191]], [[115, 144], [140, 191]]],
       ['https://example.test/wide.png', [[104, 168], [151, 191]], [[103, 168], [151, 167]]],
     ]) {
-      const image = await loadImage(await renderer.renderExploreMap('grass', 48, 64, url));
+      const image = await loadImage(await renderer.renderExploreMap('world', 48, 64, url));
       const canvas = createCanvas(image.width, image.height);
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0);
@@ -1487,7 +1559,7 @@ test('Explore keeps the trainer visible at map edges without changing movement b
   icon.getContext('2d').fillRect(0, 0, 4, 4);
   global.fetch = async () => ({ ok: true, arrayBuffer: async () => icon.toBuffer('image/png') });
   try {
-    const { width, height } = renderer.getExploreMapSize('grass', 0);
+    const { width, height } = renderer.getExploreMapSize('world', 0);
     assert.equal(renderer.TRAINER_WIDTH, 32);
     assert.equal(renderer.TRAINER_HEIGHT, 32);
     for (const [x, y, left, top] of [
@@ -1495,7 +1567,7 @@ test('Explore keeps the trainer visible at map edges without changing movement b
       [304, 224, 296, 224],
       [width - 32, height - 32, 584, 432],
     ]) {
-      const image = await loadImage(await renderer.renderExploreMap('grass', x, y, 'https://example.test/square.png'));
+      const image = await loadImage(await renderer.renderExploreMap('world', x, y, 'https://example.test/square.png'));
       const canvas = createCanvas(640, 480);
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0);
@@ -1510,7 +1582,7 @@ test('Explore keeps the trainer visible at map edges without changing movement b
   }
 });
 
-test('Fire Map 1 blocks lava and movement across it', () => {
+testLegacyMaps('Fire Map 1 blocks lava and movement across it', () => {
   const { width, height } = renderer.getExploreMapSize('fire', 0);
   const map = data.EXPLORE_MAPS.fire.images[0];
   for (const [sourceX, sourceY] of [[320, 20], [320, 80], [320, 130], [320, 160]]) {
@@ -1526,7 +1598,7 @@ test('Fire Map 1 blocks lava and movement across it', () => {
   assert.equal(renderer.isExploreMoveBlocked('water', 0, 300, 160, 332, 192), false);
 });
 
-test('Fire Maps block lava while leaving their starts accessible', () => {
+testLegacyMaps('Fire Maps block lava while leaving their starts accessible', () => {
   const targets = [
     { lava: [[320, 20], [320, 80], [320, 130], [320, 160]] },
     { lava: [[65, 75], [177, 86], [210, 248], [145, 312], [250, 312], [200, 330]] },
@@ -1550,7 +1622,7 @@ test('Fire Maps block lava while leaving their starts accessible', () => {
   assert.equal(renderer.getExploreMoveBlockReason('grass', 0, 300, 160, 332, 192), null);
 });
 
-test('Fire Map 2 stairs can be crossed in both directions', () => {
+testLegacyMaps('Fire Map 2 stairs can be crossed in both directions', () => {
   const map = data.EXPLORE_MAPS.fire.images[1];
   const { width, height } = renderer.getExploreMapSize('fire', 1);
   for (const [sourceX, top, bottom] of [[120, 129, 159], [328, 193, 223]]) {
@@ -1562,7 +1634,7 @@ test('Fire Map 2 stairs can be crossed in both directions', () => {
   }
 });
 
-test('Explore chests only spawn in positions reachable around lava within four moves', () => {
+testLegacyMaps('Explore chests only spawn in positions reachable around lava within four moves', () => {
   const canMove = (x, y, nextX, nextY) =>
     !renderer.isExploreMoveBlocked('fire', 0, x, y, nextX, nextY);
   const start = { x: 304, y: 230 };
@@ -1605,7 +1677,7 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
   const ctx = vm.createContext({
     Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES, EXPLORE_GOLDENS: data.EXPLORE_GOLDENS,
     isPokemonVariantRemoved: () => false,
-    getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
+    getExplorePoolType: data.getExplorePoolType, getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
     db: { prepare: () => ({ get: (id) => ({
       id, species_id: id, slug: `pokemon-${id}`, name: `Pokemon ${id}`, species_name: `Pokemon ${id}`,
       rarity: 'Common', types: '["normal"]', is_default: 1,
@@ -1666,7 +1738,7 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
       }
     }
   }
-  assert.throws(() => ctx.rollExploreEncounter('user', 'invalid'), /No Pokémon configured/);
+  assert.throws(() => ctx.rollExploreEncounter('user', 'invalid'), /Unknown Explore map/);
   ctx.EXPLORE_EXCLUSIVES = { grass: [[1, 'Uncommon', true], [906, 'Super Rare', true]] };
   ctx.getExploreCatalogEntries = () => [
     { species_id: 906, rarity: 'Super Rare' }, { species_id: 907, rarity: 'Rare' },
@@ -1678,7 +1750,7 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
   assert.equal(rolls.length, 0);
 });
 
-test('Explore session selects maps, enforces Patreon limits and preserves encounter modifiers', async () => {
+test('Explore session selects world sectors, enforces Patreon access and preserves encounter modifiers', async () => {
   const events = new EventEmitter();
   const user = { has_patreon: 1, patreon_tier: 'common', explore_steps_today: 0, last_explore_reset: Date.now(),
     grazz_buff_encounters: 5, repel_encounters: 7,
@@ -1714,6 +1786,7 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
   };
   let rollAbility;
   let shinyBoost;
+  let encounterSector;
   let encounterVariant = {};
   let nextRolls = [];
   let rewardChoice = 'shiny';
@@ -1732,8 +1805,9 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
         return Buffer.from('image');
       },
     }), Buffer, ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ComponentType,
-    command: 'explore', args: ['gm', '2'], message: msg, userId: 'trainer', PREFIX: '.',
+    command: 'explore', args: [], message: msg, userId: 'trainer', PREFIX: '.',
     selectExploreMap: data.selectExploreMap, getExploreStepStatus: data.getExploreStepStatus,
+    getExploreSector: data.getExploreSector, getExploreSectorStart: data.getExploreSectorStart,
     getDailyResetDay, getNextDailyReset,
     CHEST_EMOJI: chests.CHEST_EMOJI, CHEST_SPAWN_CHANCE: 0, EXPLORE_ITEMS: chests.EXPLORE_ITEMS,
     spawnExploreChest: (x, y) => ({ x, y: y - 32, stepsRemaining: chestLifetime }),
@@ -1758,6 +1832,7 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
     getExploreEncounterMultiplier: (ability) => { rollAbility = ability; return 1; },
     getMessageChannelCatchRateBoost: () => 5,
     rollExploreEncounter: (_id, map, boost) => {
+      encounterSector = map;
       shinyBoost = boost;
       return { id: 1, name: 'Bulbasaur', rarity: 'Uncommon', isExplore: true, map, ...encounterVariant };
     },
@@ -1781,6 +1856,7 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
     replyToInteractionFailure: async (_interaction, text) => { throw new Error(text); },
   });
   vm.runInContext(`async function run() { ${extract("    if (command === 'explore' || command === 'exp') {", "\n    if (command === 'team') {")} }`, ctx);
+  ctx.args = [];
   user.patreon_tier = null;
   await ctx.run();
   assert.match(payloads.at(-1), /requires an active Patreon tier/);
@@ -1796,12 +1872,12 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
   ctx.args = ['fm', '4'];
   await ctx.run();
   assert.match(payloads.at(-1), /Usage/);
-  ctx.args = ['gm', '2'];
+  ctx.args = [];
   payloads.length = 0;
   await ctx.run();
-  assert.match(payloads[0].content, /Grass Map 2.*0\/500/);
+  assert.match(payloads[0].content, /World Map.*Grass.*0\/Unlimited/);
   assert.doesNotMatch(payloads[0].content, /Session:.*seconds/);
-  assert.deepEqual(rendered.at(-1), { map: 'grass', variant: 1 });
+  assert.deepEqual(rendered.at(-1), { map: 'world', variant: 0 });
   assert.equal(ctx.activeExploreSessions.has('trainer'), true);
   ctx.command = 'explore';
   await ctx.run();
@@ -1827,6 +1903,7 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
   assert.equal(user.repel_encounters, 7);
   assert.equal(rollAbility, 'frisk');
   assert.equal(shinyBoost, 5);
+  assert.equal(encounterSector, 'grass');
   assert.match(payloads.at(-1).content, /❗ :uncommon: :pokemon: \*\*Bulbasaur\*\* appeared!/);
   assert.match(payloads.at(-1).content, /:balldex:/);
   assert.doesNotMatch(payloads.at(-1).content, /\*\*Uncommon\*\*/);
@@ -1834,9 +1911,11 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
   assert.doesNotMatch(payloads.at(-1).content, /throw a ball with the buttons on the right/i);
   assert.equal(payloads.at(-1).components[0].components[1].data.disabled, false);
   user.explore_steps_today = 500;
-  assert.match((await click('exp_down'))[0].content, /all of your exploring steps/);
-  assert.equal(cancelled, false);
+  assert.equal((await click('exp_down')).length, 0);
+  assert.equal(cancelled, true);
+  cancelled = false;
   user.explore_steps_today = 1;
+  await click('exp_up');
   const rendersBeforeSearch = rendered.length;
   await click('exp_search');
   assert.equal(rendered.length, rendersBeforeSearch);
@@ -1865,7 +1944,7 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
   encounterVariant = {};
   await click('exp_run');
   await endPromise;
-  assert.ok(payloads.at(-1).content.includes('<:caught:1560340176713031711> Pokémon caught (3): :pokemon:² :shiny:¹'));
+  assert.ok(payloads.at(-1).content.includes('<:caught:1581300188536905848> Pokémon caught (3): :pokemon:² :shiny:¹'));
   assert.ok(payloads.at(-1).content.includes(`${chests.CHEST_EMOJI} Items found (0): None`));
   assert.ok(payloads.at(-1).content.includes('coin Coins earned: **369**'));
   assert.doesNotMatch(payloads.at(-1).content, /Session:.*seconds/);
@@ -1888,7 +1967,7 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
   await click('exp_ball:pb');
   await click('exp_run');
   await endPromise;
-  assert.ok(payloads.at(-1).content.includes('Pokémon caught (3): <:001:1569731188774404146>² Unknown Pokémon¹'));
+  assert.ok(payloads.at(-1).content.includes(`Pokémon caught (3): ${spriteContext.getPokemonSpriteEmoji({ name: 'Bulbasaur' })}² Unknown Pokémon¹`));
   ctx.getPokemonSpriteEmoji = mockedSprite;
   encounterVariant = {};
 
@@ -2027,30 +2106,29 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
 
   user.explore_steps_today = 500;
   await ctx.run();
-  assert.equal(payloads.at(-1).components[0].components[0].data.disabled, true);
-  assert.match((await click('exp_up'))[0].content, /all of your exploring steps/);
-  assert.equal(user.explore_steps_today, 500);
+  assert.equal(payloads.at(-1).components[0].components[0].data.disabled, false);
+  assert.equal((await click('exp_up')).length, 0);
+  assert.equal(user.explore_steps_today, 501);
   await click('exp_run');
   await endPromise;
 
   user.explore_steps_today = 0;
   user.patreon_tier = 'golden';
-  ctx.args = ['wm', '1'];
+  ctx.args = ['world', 'water'];
   await ctx.run();
-  assert.match(payloads.at(-1).content, /Water Map 1.*0\/6000/);
-  assert.deepEqual(rendered.at(-1), { map: 'water', variant: 0 });
+  assert.match(payloads.at(-1).content, /World Map.*Water.*0\/Unlimited/);
+  assert.deepEqual(rendered.at(-1), { map: 'world', variant: 0 });
   await click('exp_up');
+  assert.equal(encounterSector, 'water');
   collector.stop('time');
   await endPromise;
   assert.equal(cancelled, true);
   assert.equal(ctx.activeExploreSessions.has('trainer'), false);
   assert.match(payloads.at(-1).content, /session has ended/);
 
-  const findObstaclePath = (variant, reason) => {
-    const map = data.EXPLORE_MAPS.fire.images[variant];
-    const { width, height } = renderer.getExploreMapSize('fire', variant);
-    const startX = Math.floor((width - renderer.TRAINER_WIDTH) * map.startX);
-    const startY = Math.floor((height - renderer.TRAINER_HEIGHT) * map.startY);
+  const findObstaclePath = (sector, reason) => {
+    const { width, height } = renderer.getExploreMapSize('world', 0);
+    const { x: startX, y: startY } = data.getExploreSectorStart(sector);
     const moves = [
       ['exp_up', 0, -32], ['exp_down', 0, 32], ['exp_left', -32, 0], ['exp_right', 32, 0],
       ['exp_nw', -32, -32], ['exp_ne', 32, -32], ['exp_sw', -32, 32], ['exp_se', 32, 32],
@@ -2063,7 +2141,7 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
         const nextX = Math.max(0, Math.min(width - renderer.TRAINER_WIDTH, x + dx));
         const nextY = Math.max(0, Math.min(height - renderer.TRAINER_HEIGHT, y + dy));
         if (nextX === x && nextY === y) continue;
-        const blocked = renderer.getExploreMoveBlockReason('fire', variant, x, y, nextX, nextY);
+        const blocked = renderer.getExploreMoveBlockReason('world', 0, x, y, nextX, nextY);
         if (blocked === reason) return [...path, id];
         const key = `${nextX},${nextY}`;
         if (!blocked && !visited.has(key)) {
@@ -2072,30 +2150,27 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
         }
       }
     }
-    throw new Error(`No reachable ${reason} on Fire Map ${variant + 1}`);
+    throw new Error(`No reachable ${reason} in ${sector}`);
   };
-  for (const variant of [0, 1]) {
-    const obstacles = [['lava', "That's too spicy for a swim"]];
-    for (const [reason, text] of obstacles) {
-      ctx.args = ['fm', String(variant + 1)];
+  for (const [sector, reason] of [['fire', 'water'], ['grass', 'tree']]) {
+      ctx.args = ['world', sector];
       user.explore_steps_today = 0;
       ctx.CHEST_SPAWN_CHANCE = 0;
       await ctx.run();
-      const path = findObstaclePath(variant, reason);
+      const path = findObstaclePath(sector, reason);
       for (const move of path.slice(0, -1)) await click(move);
       cancelled = false;
       const before = user.explore_steps_today;
-      assert.equal((await click(path.at(-1)))[0].content, text);
+      assert.equal((await click(path.at(-1)))[0].content, `You can't move through that ${reason}.`);
       assert.equal(user.explore_steps_today, before);
       assert.equal(cancelled, false);
       await click('exp_search');
       assert.equal(user.explore_steps_today, before + 1);
       await click('exp_run');
       await endPromise;
-    }
   }
 
-  ctx.args = ['wm', '1'];
+  ctx.args = ['world', 'water'];
   for (const [tier, [steps, seconds]] of Object.entries({
     common: [500, 90], uncommon: [2500, 100], rare: [4000, 120], superRare: [4500, 150],
     legendary: [5000, 180], shiny: [5500, 210], golden: [6000, 240],
@@ -2106,35 +2181,24 @@ test('Explore session selects maps, enforces Patreon limits and preserves encoun
     assert.ok(collectorOptions.time > seconds * 1000 - 1000 && collectorOptions.time <= seconds * 1000);
     assert.doesNotMatch(payloads.at(-1).content, /Session:.*seconds/);
     await click('exp_search');
-    assert.match(payloads.at(-1).content, new RegExp(`${steps}/${steps}`));
-    assert.match((await click('exp_search'))[0].content, /all of your exploring steps/);
-    assert.equal(user.explore_steps_today, steps);
+    assert.match(payloads.at(-1).content, new RegExp(`${steps}/Unlimited`));
+    assert.equal((await click('exp_search')).length, 0);
+    assert.equal(user.explore_steps_today, steps + 1);
     await click('exp_run');
     await endPromise;
   }
   user.patreon_tier = 'common';
   user.explore_steps_today = 0;
-  for (const [args, map, variant] of [
-    [['gm', '1'], 'grass', 0], [['gm', '2'], 'grass', 1],
-    [['fm', '1'], 'fire', 0], [['fm', '2'], 'fire', 1],
-    [['wm', '1'], 'water', 0], [['wm', '2'], 'water', 1],
+  for (const [args, sector] of [
+    [[], 'grass'], [['world', 'fire'], 'fire'], [['map', 'water'], 'water'], [['all', 'fairy'], 'fairy'],
   ]) {
     ctx.args = args;
     await ctx.run();
-    assert.deepEqual(rendered.at(-1), { map, variant });
-    if (map === 'water' && variant === 1) {
-      const before = user.explore_steps_today;
-      await click('exp_up');
-      assert.equal(user.explore_steps_today, before + 1);
-    }
-    await click('exp_run');
-    await endPromise;
-  }
-  for (const [map, variant] of [['grass', 1], ['fire', 1], ['water', 1]]) {
-    ctx.args = [map];
-    nextRolls = [0.999];
-    await ctx.run();
-    assert.deepEqual(rendered.at(-1), { map, variant });
+    assert.deepEqual(rendered.at(-1), { map: 'world', variant: 0 });
+    assert.ok(payloads.at(-1).content.toLowerCase().includes(sector));
+    const before = user.explore_steps_today;
+    await click('exp_up');
+    assert.equal(user.explore_steps_today, before + 1);
     await click('exp_run');
     await endPromise;
   }
@@ -2155,7 +2219,7 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
   const insert = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, 1, ?)');
   for (const id of data.EXPLORE_EXCLUSIVE_SPECIES_IDS) insert.run(id, `Pokemon ${id}`, id);
   const ctx = vm.createContext({
-    db, EmbedBuilder, EXPLORE_MAPS: data.EXPLORE_MAPS, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES,
+    db, EmbedBuilder, EXPLORE_SECTORS: data.EXPLORE_SECTORS, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES,
     EXPLORE_GOLDENS: data.EXPLORE_GOLDENS, command: 'excl', args: ['explore'], PREFIX: '.',
     findPokemonForms: () => [],
     getPokemonSpriteEmoji: (pokemon, channel, options) => {
