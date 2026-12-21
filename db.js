@@ -2461,7 +2461,7 @@ function assertUserId(userId) {
   }
 }
 
-const PATREON_TIER_OVERRIDES = Object.freeze({ '426946381098254336': 'golden' });
+const PATREON_TIER_OVERRIDES = Object.freeze({});
 
 function getUser(userId) {
   assertUserId(userId);
@@ -2932,6 +2932,27 @@ db.exec(`
     PRIMARY KEY (month_key, user_id)
   );
 `);
+
+function migrateRemovedPatreonPerks() {
+  db.transaction(() => {
+    const migration = 'remove_patreon_perks_426946381098254336';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const userId = '426946381098254336';
+    db.prepare(`
+      UPDATE users SET patreon_tier = NULL, has_patreon = 0, patreon_rewards_available_at = 0
+      WHERE id = ?
+    `).run(userId);
+    db.prepare(`
+      DELETE FROM patreon_monthly_recipients
+      WHERE user_id = ? AND NOT EXISTS (
+        SELECT 1 FROM patreon_monthly_sent
+        WHERE user_id = patreon_monthly_recipients.user_id AND month_key = patreon_monthly_recipients.month_key
+      )
+    `).run(userId);
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
+}
+migrateRemovedPatreonPerks();
 
 function savePatreonMonthlySnapshot(monthKey, recipients, now = Date.now()) {
   return db.transaction(() => {
@@ -10531,11 +10552,37 @@ function disbandClan(userId) {
 db.exec('CREATE TABLE IF NOT EXISTS banned_users (user_id TEXT PRIMARY KEY, banned_at INTEGER NOT NULL)');
 db.exec('CREATE TABLE IF NOT EXISTS temporary_banned_users (user_id TEXT PRIMARY KEY, banned_at INTEGER NOT NULL)');
 
-const QUIET_BANNED_USER_ID = '426946381098254336';
-
 const auctions = require('./auctions').createAuctions({
   db, getUser, incrementUser, addUserItem, saveCatch, rebaseTransferredPokemon, syncNewCatchState,
 });
+
+function removeBannedClanMember(userId) {
+  const member = db.prepare('SELECT clan_id FROM clan_members WHERE user_id = ?').get(userId);
+  if (!member) {
+    db.prepare("UPDATE users SET clan = 'None' WHERE id = ? AND clan != 'None'").run(userId);
+    return;
+  }
+  const clan = db.prepare('SELECT * FROM clans WHERE id = ?').get(member.clan_id);
+  if (!clan) return;
+  const members = db.prepare(`
+    SELECT user_id FROM clan_members WHERE clan_id = ? AND user_id != ? ORDER BY joined_at, rowid
+  `).all(clan.id, userId).filter((entry) => !isUserBanned(entry.user_id));
+  preserveClanMemberCatches(clan.id, userId);
+  db.prepare('DELETE FROM clan_members WHERE user_id = ?').run(userId);
+  db.prepare("UPDATE users SET clan = 'None' WHERE id = ?").run(userId);
+  if (!members.length) {
+    db.prepare("UPDATE users SET clan = 'None' WHERE clan = ?").run(clan.name);
+    db.prepare('DELETE FROM clans WHERE id = ?').run(clan.id);
+    return;
+  }
+  let coLeaders = getClanCoLeaderIds(clan).filter((id) => id !== userId && !isUserBanned(id));
+  if (clan.leader_id === userId) {
+    const successor = coLeaders.find((id) => members.some((entry) => entry.user_id === id)) || members[0].user_id;
+    coLeaders = coLeaders.filter((id) => id !== successor);
+    db.prepare('UPDATE clans SET leader_id = ? WHERE id = ?').run(successor, clan.id);
+  }
+  saveClanCoLeaderIds(clan.id, coLeaders);
+}
 
 function banUser(userId) {
   return db.transaction(() => {
@@ -10543,13 +10590,18 @@ function banUser(userId) {
     auctions.settle();
     auctions.cancelLeadingBids(userId);
     db.prepare('INSERT OR REPLACE INTO banned_users (user_id, banned_at) VALUES (?, ?)').run(userId, Date.now());
+    removeBannedClanMember(userId);
     return auctions.confiscate(userId, Date.now(), auctions.getEligibility(), { queued: true, startingBid: 10 });
   }).immediate();
 }
 
 function tempBanUser(userId) {
-  return db.prepare('INSERT OR IGNORE INTO temporary_banned_users (user_id, banned_at) VALUES (?, ?)')
-    .run(userId, Date.now()).changes > 0;
+  return db.transaction(() => {
+    if (isUserBanned(userId)) return false;
+    db.prepare('INSERT INTO temporary_banned_users (user_id, banned_at) VALUES (?, ?)').run(userId, Date.now());
+    removeBannedClanMember(userId);
+    return true;
+  }).immediate();
 }
 
 function banUsers(userIds) {
@@ -10593,11 +10645,25 @@ function isUserTemporarilyBanned(userId) {
   return !!db.prepare('SELECT 1 FROM temporary_banned_users WHERE user_id = ?').get(userId);
 }
 
-function migrateQuietBannedUser() {
+function migratePermanentlyBannedUser() {
   db.transaction(() => {
-    const migration = 'unban_quiet_spawn_user_426946381098254336';
+    const migration = 'permanent_ban_user_426946381098254336';
     if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
-    unbanUser(QUIET_BANNED_USER_ID);
+    const userId = '426946381098254336';
+    db.prepare('DELETE FROM temporary_banned_users WHERE user_id = ?').run(userId);
+    db.prepare('INSERT OR IGNORE INTO banned_users (user_id, banned_at) VALUES (?, ?)').run(userId, Date.now());
+    db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
+  }).immediate();
+}
+
+function migrateBannedClanMemberships() {
+  db.transaction(() => {
+    const migration = 'remove_banned_clan_memberships';
+    if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
+    const users = db.prepare(`
+      SELECT user_id FROM banned_users UNION SELECT user_id FROM temporary_banned_users
+    `).all();
+    for (const { user_id: userId } of users) removeBannedClanMember(userId);
     db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
   }).immediate();
 }
@@ -11857,7 +11923,6 @@ db.exec(`
 `);
 
 function logRareSpawn({ userId, username, guildId, pokemonId, pokemonName, rarity, isShiny, isGolden }) {
-  if (String(userId) === QUIET_BANNED_USER_ID) return;
   db.prepare(`
     INSERT INTO rare_spawn_log
       (user_id, username, guild_id, pokemon_id, pokemon_name, rarity, is_shiny, is_golden, caught_at)
@@ -11872,10 +11937,10 @@ function logRareSpawn({ userId, username, guildId, pokemonId, pokemonName, rarit
 function getRareSpawnLog({ userId = null, limit = 10 } = {}) {
   const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 10, 1), 25);
   return userId
-    ? db.prepare('SELECT * FROM rare_spawn_log WHERE user_id = ? AND user_id != ? ORDER BY id DESC LIMIT ?')
-      .all(String(userId), QUIET_BANNED_USER_ID, safeLimit)
-    : db.prepare('SELECT * FROM rare_spawn_log WHERE user_id != ? ORDER BY id DESC LIMIT ?')
-      .all(QUIET_BANNED_USER_ID, safeLimit);
+    ? db.prepare('SELECT * FROM rare_spawn_log WHERE user_id = ? ORDER BY id DESC LIMIT ?')
+      .all(String(userId), safeLimit)
+    : db.prepare('SELECT * FROM rare_spawn_log ORDER BY id DESC LIMIT ?')
+      .all(safeLimit);
 }
 
 function getDailyBall(factionKey = '', date = new Date()) {
@@ -12270,7 +12335,8 @@ for (const table of ['catches', 'market', 'pokemon_gifts']) {
   }
 }
 
-migrateQuietBannedUser();
+migratePermanentlyBannedUser();
+migrateBannedClanMemberships();
 
 module.exports = {
   isPokemonVariantRemoved,
@@ -12596,7 +12662,6 @@ module.exports = {
   unbanUser,
   isUserBanned,
   isUserTemporarilyBanned,
-  QUIET_BANNED_USER_ID,
   wipeUserData,
   deleteClanByName,
   trackClanActivity,

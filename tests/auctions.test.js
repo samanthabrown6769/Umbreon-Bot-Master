@@ -546,7 +546,7 @@ test('multiban is atomic and skips previously banned accounts', () => {
   const source = fs.readFileSync(require.resolve('../db.js'), 'utf8');
   const start = source.indexOf('function banUser(');
   const end = source.indexOf('\nfunction wipeUserData(', start);
-  const context = vm.createContext({ db, auctions, Date });
+  const context = vm.createContext({ db, auctions, Date, removeBannedClanMember: () => {} });
   vm.runInContext(source.slice(start, end), context);
   db.exec(`CREATE TRIGGER reject_second BEFORE INSERT ON pokemon_auctions
     WHEN NEW.source_user_id = 'alice' BEGIN SELECT RAISE(ABORT, 'queue failed'); END`);
@@ -758,7 +758,6 @@ test('commands targeting a banned user return their username, except admin unban
   const bannedIds = new Set(['12345678901234567']);
   const fetchCalls = [];
   const context = vm.createContext({
-    QUIET_BANNED_USER_ID: '426946381098254336',
     isUserBanned: (id) => bannedIds.has(id),
     isUserTemporarilyBanned: () => false,
     client: {
@@ -775,13 +774,18 @@ test('commands targeting a banned user return their username, except admin unban
   vm.runInContext(source.slice(start, end), context);
   const mentions = new Map([['12345678901234567', { username: 'MentionedTrainer' }]]);
   const message = { mentions: { users: mentions } };
-  const mentionedTarget = await context.getBannedCommandTargetName(
+  const profileTarget = await context.getBannedCommandTargetName(
     message, '.profile <@12345678901234567>', 'profile', ['<@12345678901234567>']
+  );
+  assert.equal(profileTarget.name, 'MentionedTrainer');
+  assert.equal(profileTarget.temporary, false);
+  const mentionedTarget = await context.getBannedCommandTargetName(
+    message, '.trade <@12345678901234567>', 'trade', ['<@12345678901234567>']
   );
   assert.equal(mentionedTarget.name, 'MentionedTrainer');
   assert.equal(mentionedTarget.temporary, false);
   const fetchedTarget = await context.getBannedCommandTargetName(
-    { mentions: { users: new Map() } }, '.profile 12345678901234567', 'profile', ['12345678901234567']
+    { mentions: { users: new Map() } }, '.trade 12345678901234567', 'trade', ['12345678901234567']
   );
   assert.equal(fetchedTarget.name, 'BannedTrainer');
   assert.equal(fetchedTarget.temporary, false);
@@ -800,7 +804,7 @@ test('temporary bans block access without removing Pokémon or player data and u
   const start = source.indexOf('function banUser(');
   const end = source.indexOf('\nfunction deleteClanByName(', start);
   assert.ok(start >= 0 && end > start);
-  const context = vm.createContext({ db, auctions, Date });
+  const context = vm.createContext({ db, auctions, Date, removeBannedClanMember: () => {} });
   vm.runInContext(source.slice(start, end), context);
 
   assert.equal(context.tempBanUser('alice'), true);
@@ -954,7 +958,7 @@ test('ban, backfill and wipe atomically move eligible Pokémon into auctions', (
   const start = source.indexOf('function banUser(');
   const end = source.indexOf('\nfunction deleteClanByName(', start);
   assert.ok(start >= 0 && end > start);
-  const context = vm.createContext({ db, auctions, Date });
+  const context = vm.createContext({ db, auctions, Date, removeBannedClanMember: () => {} });
   vm.runInContext(source.slice(start, end), context);
   db.exec("CREATE TRIGGER reject_auction BEFORE INSERT ON pokemon_auctions BEGIN SELECT RAISE(ABORT, 'queue failed'); END");
   assert.throws(() => context.banUser('source'), /queue failed/);

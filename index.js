@@ -397,7 +397,6 @@ const {
   unbanUser,
   isUserBanned,
   isUserTemporarilyBanned,
-  QUIET_BANNED_USER_ID,
   wipeUserData,
   deleteClanByName,
   trackClanActivity,
@@ -6886,8 +6885,7 @@ function isBotAdmin(message) {
   return isConfiguredBotAdmin(message);
 }
 
-function getClanMemberCatchDisplay(userId, catches, fishes = 0, adminLookup = false) {
-  if (adminLookup && userId === QUIET_BANNED_USER_ID) return 0;
+function getClanMemberCatchDisplay(catches, fishes = 0) {
   return catches + fishes;
 }
 
@@ -6987,7 +6985,6 @@ function rollBossCoinVariant(template) {
 const isEternamaxWorldBoss = (entry) => /eternamax|eternatus/i.test(entry.name);
 
 async function spawnWorldBossForUser(message, userId, requestedName = '') {
-  if (userId === QUIET_BANNED_USER_ID) return message.reply('⛔ You cannot access World Bosses or auctions.');
   if (!message.guild) return message.reply('Use this in a server.');
   const staffRoles = await getWorldBossStaffRoles(userId);
   const activeBoss = getActiveWorldBoss();
@@ -9002,7 +8999,7 @@ async function sendEventChecklistAnnouncements() {
 }
 
 async function announceEventCatch(guild, user, pokemon, eventCatch) {
-  if (!guild || !eventCatch?.added || user?.id === QUIET_BANNED_USER_ID) return;
+  if (!guild || !eventCatch?.added) return;
   const channels = await resolveAnnouncementChannels(getAllEventAnnouncementChannels(halloweenEvent.id));
   if (!channels.length) return;
 
@@ -9033,7 +9030,7 @@ async function announceEventCatch(guild, user, pokemon, eventCatch) {
 }
 
 async function announceEventChecklistCompletion(guild, user, rewardPokemon, progressCount, fallbackChannel = null, rewardTier = 'full') {
-  if (!guild || user?.id === QUIET_BANNED_USER_ID) return;
+  if (!guild) return;
   const channels = await resolveAnnouncementChannels(getAllEventAnnouncementChannels(halloweenEvent.id));
   if (!channels.length && fallbackChannel) channels.push(fallbackChannel);
   if (!channels.length) return;
@@ -9173,23 +9170,6 @@ function isAdminCommand(command, args) {
     || (['lottery', 'lot'].includes(command) && ['channel', 'setchannel'].includes(subcommand));
 }
 
-function isQuietUserRestrictedCommand(command, args = []) {
-  const normalized = String(command || '').toLowerCase();
-  const action = String(args[0] || '').toLowerCase();
-  if (['worldboss', 'wb'].includes(normalized) && ['stats', 's'].includes(action)) return false;
-  return ['worldboss', 'wb', 'adminboss', 'auction', 'auc'].includes(normalized)
-    || (['admin', 'admingive'].includes(normalized) && ['boss', 'auction'].includes(action))
-    || (normalized === 'use' && (/^bosscoins?$/i.test(action) || /^boss\s+coins?$/i.test(args.slice(0, 2).join(' '))));
-}
-
-function isQuietUserRestrictedInteraction(interaction) {
-  if (interaction.isChatInputCommand?.()) {
-    const args = String(interaction.options?.getString?.('arguments') || '').trim().split(/\s+/);
-    return isQuietUserRestrictedCommand(interaction.commandName, args);
-  }
-  return /^(?:worldboss|wbregister|wbhs|auction|auctionqueue):/.test(interaction.customId || '');
-}
-
 function normalizeAdminGiveArgs(args, mentionedTargetId = null, resolvePokemon = null) {
   const targetPattern = /^(?:<@!?(\d{15,25})>|(\d{15,25}))$/;
   const kinds = new Set(['pokemon', 'item', 'coin', 'coins', 'pkc', 'token', 'tokens', 'patreontoken', 'patreontokens']);
@@ -9223,15 +9203,12 @@ function normalizeAdminGiveArgs(args, mentionedTargetId = null, resolvePokemon =
 async function getBannedCommandTargetName(message, input, command, args) {
   if (command === 'admin' && args[0]?.toLowerCase() === 'unban') return null;
   const ids = new Set(message.mentions.users.keys());
-  for (const id of input.match(/\b\d{15,25}\b/g) || []) ids.add(id);
+  const userInput = input.replace(/<@&\d{15,25}>|<#\d{15,25}>/g, '');
+  for (const id of userInput.match(/\b\d{15,25}\b/g) || []) ids.add(id);
   for (const id of ids) {
-    const quietProfileTarget = id === QUIET_BANNED_USER_ID && (
-      (['stats', 's', 'profile', 'pr', 'pro'].includes(command) && args.length <= 1)
-      || (['worldboss', 'wb'].includes(command) && ['stats', 's'].includes(args[0]?.toLowerCase()))
-    );
-    if (quietProfileTarget && [QUIET_BANNED_USER_ID, '1514082847609061541'].includes(message.author?.id)) continue;
-    if (!quietProfileTarget && (id === QUIET_BANNED_USER_ID || !isUserBanned(id))) continue;
+    if (!isUserBanned(id)) continue;
     let target = message.mentions.users.get(id) || client.users.cache.get(id);
+    if (!target?.username) target = null;
     if (!target) {
       try {
         target = await client.users.fetch(id);
@@ -9239,13 +9216,13 @@ async function getBannedCommandTargetName(message, input, command, args) {
         console.error(`Failed to fetch banned command target ${id}:`, error);
         return {
           name: `<@${id}>`,
-          temporary: quietProfileTarget ? false : isUserTemporarilyBanned(id),
+          temporary: isUserTemporarilyBanned(id),
         };
       }
     }
     return {
       name: target.username || `<@${id}>`,
-      temporary: quietProfileTarget ? false : isUserTemporarilyBanned(id),
+      temporary: isUserTemporarilyBanned(id),
     };
   }
   return null;
@@ -9281,7 +9258,7 @@ async function sendAdminCommandLog(message) {
 }
 
 async function notifyAdminOfRareSpawn(guild, user, pokemon, source, isGolden) {
-  if (!BOT_LOG_CHANNEL_ID || user?.id === QUIET_BANNED_USER_ID) return;
+  if (!BOT_LOG_CHANNEL_ID) return;
   const prefix = isGolden ? 'Golden ' : pokemon.isShiny ? 'Shiny ' : '';
   const content =
     `🔎 **${user.username}** (\`${user.id}\`) received **${prefix}${pokemon.name}** (${isGolden ? 'Golden' : pokemon.rarity})\n` +
@@ -9304,7 +9281,7 @@ async function notifyAdminIfRareGrant(guild, user, pokemon, source, isShiny, isG
 }
 
 async function announceRareSpawn(guild, user, pokemon, source, { activity = 'found' } = {}) {
-  if (!guild || !pokemon || user?.id === QUIET_BANNED_USER_ID) return;
+  if (!guild || !pokemon) return;
   const eventPokemonKey = getEventPokemonKey(pokemon);
   const rarity = `${pokemon.rarity}`.toLowerCase();
   const isGmax = rarity === 'gmax';
@@ -9391,7 +9368,7 @@ async function announceRareSpawn(guild, user, pokemon, source, { activity = 'fou
 }
 
 async function announceBattleIconDrop(guild, user, iconIndex) {
-  if (!guild || user?.id === QUIET_BANNED_USER_ID) return;
+  if (!guild) return;
   try {
     const wins = getBattleIconTrainerWins(user.id, iconIndex);
     const rareChannels = await resolveRareSpawnAnnouncementChannels(guild.id);
@@ -9426,7 +9403,6 @@ async function sendRareSpawnChannelEmbed(guild, embed) {
 }
 
 async function announcePromoItemFound(guild, user, promo, source, newTotal) {
-  if (user?.id === QUIET_BANNED_USER_ID) return;
   const name = getRareSpawnNameHidden(user.id) ? 'somebody' : user.username;
   const sourceLabel = { catch: 'Pokémon catch', fish: 'Fishing catch', battle: 'Battle', egg: 'Egg hatch' }[source] || source;
   const drop = promo.drops?.[source];
@@ -9488,7 +9464,6 @@ async function rollActivityPromoDrops(user, guild, channel, source) {
 }
 
 async function announcePromoClaim(guild, user, promo) {
-  if (user?.id === QUIET_BANNED_USER_ID) return;
   const name = getRareSpawnNameHidden(user.id) ? 'somebody' : user.username;
   const embed = new EmbedBuilder()
     .setColor(RARITY_COLORS.golden)
@@ -13924,9 +13899,10 @@ async function handleStatsCommand(message, args) {
   }
   if (resolved.error === 'not_found') return message.reply('User not found.');
   const target = resolved.user;
-  if (target.id === QUIET_BANNED_USER_ID
-      && ![QUIET_BANNED_USER_ID, '1514082847609061541'].includes(message.author?.id)) {
-    return message.reply(`${target.username} is permanently banned from the game`);
+  if (isUserBanned(target.id)) {
+    return message.reply(isUserTemporarilyBanned(target.id)
+      ? `⛔ ${target.username} is temporarily banned from the game. Please contact the staff team if you believe this is a mistake.`
+      : `${target.username} is permanently banned from the game`);
   }
   if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(target.id)) {
     return message.reply(`<@${target.id}> does not have a profile.`);
@@ -14030,16 +14006,7 @@ async function handleStatsCommand(message, args) {
 }
 
 client.on('interactionCreate', (interaction) => {
-  if (interaction.user?.id === QUIET_BANNED_USER_ID && isQuietUserRestrictedInteraction(interaction)) {
-    if (interaction.isRepliable?.()) {
-      interaction.reply({
-        content: '⛔ You cannot access World Bosses or auctions.',
-        flags: MessageFlags.Ephemeral,
-      }).catch(() => {});
-    }
-    return;
-  }
-  if (interaction.user && interaction.user.id !== QUIET_BANNED_USER_ID && isUserBanned(interaction.user.id)) {
+  if (interaction.user && isUserBanned(interaction.user.id)) {
     const notice = isUserTemporarilyBanned(interaction.user.id)
       ? '⛔ You are temporarily banned from this bot. Please contact the staff team if you believe this is a mistake.'
       : '⛔ You are banned from this bot.';
@@ -14232,7 +14199,8 @@ async function handleSlashCommand(interaction) {
     }
     const mentionedUsers = new Collection();
     for (const id of new Set(mentionIds)) {
-      const mentioned = selectedUser?.id === id ? selectedUser : await client.users.fetch(id);
+      const mentioned = selectedUser?.id === id ? selectedUser
+        : isUserBanned(id) ? (client.users.cache.get(id) || { id }) : await client.users.fetch(id);
       mentionedUsers.set(id, mentioned);
     }
     if (selectedUser) mentionedUsers.set(selectedUser.id, selectedUser);
@@ -15799,7 +15767,7 @@ async function handleMessageCreate(message) {
       });
   }
   if (!message.content.startsWith(PREFIX)) {
-    trackAutoSpawnMessage(message);
+    if (!isUserBanned(message.author.id)) trackAutoSpawnMessage(message);
     return;
   }
   const input = message.content.slice(PREFIX.length).trim();
@@ -15807,13 +15775,10 @@ async function handleMessageCreate(message) {
   ignoreImplicitReplyMention(message);
   let args = input.split(/\s+/);
   let command = args.shift().toLowerCase();
-  if (message.author.id === QUIET_BANNED_USER_ID && isQuietUserRestrictedCommand(command, args)) {
-    return message.reply('⛔ You cannot access World Bosses or auctions.');
-  }
   if (BOT_LOG_CHANNEL_ID && isAdminCommand(command, args) && shouldLogAdminCommand(message, command, args)) {
     void sendAdminCommandLog(message);
   }
-  if (message.author.id !== QUIET_BANNED_USER_ID && isUserBanned(message.author.id)) {
+  if (isUserBanned(message.author.id)) {
     if (isUserTemporarilyBanned(message.author.id)) {
       return message.reply('⛔ You are temporarily banned from this bot. Please contact the staff team if you believe this is a mistake.');
     }
@@ -19459,7 +19424,7 @@ async function handleMessageCreate(message) {
         if (!targetId) return message.reply(`Usage: \`${PREFIX}admin tempban <@User|id>\`.`);
         if (isUserBanned(targetId)) return message.reply(`ℹ️ <@${targetId}> is already banned.`);
         tempBanUser(targetId);
-        return message.reply(`⛔ Temporarily banned <@${targetId}>. Their Pokémon and data are unchanged. They will be told to contact the staff team; use \`${PREFIX}admin unban ${targetId}\` to restore access.`);
+        return message.reply(`⛔ Temporarily banned <@${targetId}> and removed them from their clan. Their Pokémon and data are unchanged. They will be told to contact the staff team; use \`${PREFIX}admin unban ${targetId}\` to restore access.`);
       }
 
       if (command === 'admin' && ['ban', 'unban', 'wipe'].includes(subtype)) {
@@ -19474,7 +19439,7 @@ async function handleMessageCreate(message) {
         if (subtype === 'ban') {
           if (isUserBanned(targetId)) return message.reply(`ℹ️ <@${targetId}> is already banned.`);
           const auctioned = banUser(targetId);
-          return message.reply(`🔨 Banned <@${targetId}> from the bot. ${auctioned} eligible Pokémon queued for auction. Use \`${PREFIX}admin wipe ${targetId} confirm\` to also delete their data.`);
+          return message.reply(`🔨 Banned <@${targetId}> from the bot and removed them from their clan. ${auctioned} eligible Pokémon queued for auction. Use \`${PREFIX}admin wipe ${targetId} confirm\` to also delete their data.`);
         }
         if (args[2]?.toLowerCase() !== 'confirm') {
           return message.reply(`⚠️ This sends eligible Pokémon to auction and permanently deletes other Pokémon and personal data for <@${targetId}>, while keeping clan membership and clan lifetime totals. Run \`${PREFIX}admin wipe ${targetId} confirm\` to proceed.`);
@@ -20419,7 +20384,6 @@ async function handleMessageCreate(message) {
         );
       }
       if (subCommand === 'register') {
-        if (userId === QUIET_BANNED_USER_ID) return message.reply('⛔ You cannot access World Bosses or auctions.');
         if (!WORLD_BOSS_GUILD_IDS.has(message.guildId)) {
           return message.reply('❌ World Boss registration is only available in configured World Boss servers. You can still fight from anywhere once registered.');
         }
@@ -20872,16 +20836,11 @@ async function handleMessageCreate(message) {
           currentPage = Math.min(currentPage, pageCount - 1);
           const rows = stats.rows.map((row) => ({
             ...row,
-            period_catches: getClanMemberCatchDisplay(row.user_id, row.period_catches, 0, adminLookup),
+            period_catches: getClanMemberCatchDisplay(row.period_catches),
             categoryCount: category === 'catches'
-              ? getClanMemberCatchDisplay(row.user_id, row.categoryCount, 0, adminLookup)
+              ? getClanMemberCatchDisplay(row.categoryCount)
               : row.categoryCount,
           }));
-          if (adminLookup && category === 'catches') {
-            rows.sort((left, right) => right.period_catches - left.period_catches
-              || Number(left.user_id === QUIET_BANNED_USER_ID) - Number(right.user_id === QUIET_BANNED_USER_ID));
-            rows.forEach((row, index) => { row.rank = index + 1; });
-          }
           const periodLabel = `${period[0].toUpperCase()}${period.slice(1)}`;
           const formatActivityStats = (values) => [
             `<:caught:1581300188536905848>  ${values.catches.toLocaleString()}`,
@@ -21008,7 +20967,7 @@ async function handleMessageCreate(message) {
         const ranked = getClanMembers(memberClan.id)
           .map((member) => ({
             ...member,
-            total: getClanMemberCatchDisplay(member.user_id, member.catches, member.fishes, adminLookup),
+            total: getClanMemberCatchDisplay(member.catches, member.fishes),
           }))
           .sort((a, b) => b.total - a.total || a.joined_at.localeCompare(b.joined_at));
         const pageSize = 15;
@@ -21799,7 +21758,7 @@ async function handleMessageCreate(message) {
       const joinedTimestamp = clanMember ? dateTimestamp(clanMember.joined_at) : null;
       const personalContribution = clanMember
         ? `\n\nYour personal contributions to ${clan.name}\n` +
-          `<:caught:1581300188536905848> ${getClanMemberCatchDisplay(clanMember.user_id, clanMember.catches, 0, adminLookup).toLocaleString()} • ` +
+          `<:caught:1581300188536905848> ${getClanMemberCatchDisplay(clanMember.catches).toLocaleString()} • ` +
           `${EMOJIS.pokeEgg} ${clanMember.hatches.toLocaleString()} • 🎟️ ${clanMember.swaps.toLocaleString()} • ` +
           `🤖 ${clanMember.catchbot.toLocaleString()} • ${EMOJIS.oldrod} ${clanMember.fishes.toLocaleString()}\n` +
           `💵 Donated: ${EMOJIS.pokecoin} ${clanMember.donated_coins.toLocaleString()}\n` +
@@ -30711,7 +30670,6 @@ async function handleMessageCreate(message) {
     }
 
     if (command === 'auction' || command === 'auc') {
-      if (userId === QUIET_BANNED_USER_ID) return message.reply('⛔ You cannot access World Bosses or auctions.');
       auctions.settle();
       const action = args[0]?.toLowerCase();
       if (action === 'bid') {
@@ -32126,9 +32084,10 @@ async function handleMessageCreate(message) {
       if (resolved.error === 'not_found') return message.reply('User not found.');
       const profileTarget = resolved.user;
       const profileId = profileTarget.id;
-      if (profileId === QUIET_BANNED_USER_ID
-          && ![QUIET_BANNED_USER_ID, '1514082847609061541'].includes(message.author?.id)) {
-        return message.reply(`${profileTarget.username} is permanently banned from the game`);
+      if (isUserBanned(profileId)) {
+        return message.reply(isUserTemporarilyBanned(profileId)
+          ? `⛔ ${profileTarget.username} is temporarily banned from the game. Please contact the staff team if you believe this is a mistake.`
+          : `${profileTarget.username} is permanently banned from the game`);
       }
       const user = getUser(profileId);
 

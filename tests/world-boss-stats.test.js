@@ -118,7 +118,7 @@ test('staff spawns are free twice, preserve failed attempts, and show a persiste
   const template = { name: 'Boss' };
   const records = [];
   const ctx = vm.createContext({
-    QUIET_BANNED_USER_ID: 'banned', getWorldBossStaffRoles: async () => roles,
+    getWorldBossStaffRoles: async () => roles,
     getActiveWorldBoss: () => active, WORLD_BOSS_SPAWN_ALLOWED_USER_IDS: new Set(['legacy']),
     WORLD_BOSS_STAFF_FREE_SPAWNS: 2, PREFIX: '.', EMOJIS: { bosscoin: 'coin' }, Date,
     findBossCoinTemplate: () => template, rollBossCoinVariant: (boss) => boss,

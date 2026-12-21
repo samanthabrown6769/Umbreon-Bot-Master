@@ -853,7 +853,6 @@ test('stats reports users without an existing profile without creating one', asy
   let summaryCalls = 0;
   const targetId = '123456789012345';
   const context = vm.createContext({
-    QUIET_BANNED_USER_ID: '426946381098254336',
     PREFIX: '.',
     resolveCommandUser: async () => ({ user: { id: targetId } }),
     db: {
@@ -1196,7 +1195,6 @@ test('slash dispatch only handles supported commands and respects bans', async (
   const calls = [];
   let listener;
   const ctx = vm.createContext({
-    QUIET_BANNED_USER_ID: '426946381098254336',
     client: { on: (_event, handler) => { listener = handler; } },
     isUserBanned: (id) => id === 'banned',
     isUserTemporarilyBanned: () => false,
@@ -1244,7 +1242,6 @@ test('slash commands reuse prefix routing, arguments, bans, throttling and inter
   };
   let locked = false;
   const ctx = vm.createContext({
-    QUIET_BANNED_USER_ID: '426946381098254336',
     PREFIX: '.', BOT_LOG_CHANNEL_ID: null, EMOJIS: {}, RARITY_EMOJIS: {}, Collection, MessageFlags, EmbedBuilder,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType,
     client: { users: { fetch: async (id) => {
@@ -1465,7 +1462,6 @@ test('slash server commands resolve channel and role targets and retain permissi
   const errors = [];
   let botAdmin = false;
   const ctx = vm.createContext({
-    QUIET_BANNED_USER_ID: '426946381098254336',
     PREFIX: '.', BOT_LOG_CHANNEL_ID: null, EMOJIS: {}, Collection, MessageFlags, EmbedBuilder,
     PermissionsBitField, ChannelType,
     client: { users: { cache: new Map() }, user: { displayAvatarURL: () => 'https://example.com/avatar.png' } },
@@ -1564,6 +1560,7 @@ test('slash commands acknowledge failures and preserve multiple replies', async 
   const ctx = vm.createContext({
     PREFIX: '.', Collection, MessageFlags,
     client: { users: { fetch: async () => { throw new Error('fetch failed'); } } },
+    isUserBanned: () => false,
     console: { error: (...args) => errors.push(args) },
     handleMessageCreate: async (message) => {
       await message.reply('first');
@@ -3876,7 +3873,7 @@ test('clan stats shortcuts select the same periods as their full names', async (
   const seen = [];
   const ctx = vm.createContext({
     args: [], userId: 'user', PREFIX: '.', playerClan: { id: 1, name: 'Clan' },
-    adminLookup: false, QUIET_BANNED_USER_ID: '426946381098254336',
+    adminLookup: false,
     client: { emojis: { cache: { find: () => null } } },
     EMOJIS: { oldrod: ':rod:', pokeEgg: ':egg:' }, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
     getClanActivityStats: (_clan, period, category) => {
@@ -3947,7 +3944,7 @@ test('bare clan-name lookup is restricted to bot admins', () => {
   assert.deepEqual(requestedNames, ['Mewtwos Multiverse']);
 });
 
-test('admin clan member lookups show zero catches for the designated trainer without changing other users or stored activity', async () => {
+test('admin clan member lookups show the same catches as ordinary viewers without changing stored activity', async () => {
   const targetId = '426946381098254336';
   const members = [
     { user_id: targetId, catches: 100, fishes: 50, joined_at: '2026-01-01' },
@@ -3957,7 +3954,7 @@ test('admin clan member lookups show zero catches for the designated trainer wit
   const replies = [];
   const ctx = vm.createContext({
     args: ['members', 'Test', 'Clan'], subcommand: 'members', playerClan: null,
-    adminLookup: false, QUIET_BANNED_USER_ID: targetId,
+    adminLookup: false,
     getClanByName: () => ({ id: 1, name: 'Test Clan', leader_id: 'other' }),
     getClanMembers: () => members, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
     message: { reply: async (payload) => { replies.push(payload); } },
@@ -3967,19 +3964,19 @@ test('admin clan member lookups show zero catches for the designated trainer wit
     `\nasync function run() { ${extract(indexSource, "      if (subcommand === 'members') {", "\n      if (subcommand === 'hs') {")} }`,
     ctx
   );
-  for (const [admin, catches] of [[false, 150], [true, 0]]) {
+  for (const [admin, catches] of [[false, 150], [true, 150]]) {
     ctx.adminLookup = admin;
     await ctx.run();
     const description = replies.at(-1).embeds[0].toJSON().description;
     assert.match(description, new RegExp(`<@${targetId}> — <:caught:\\d+> \\*\\*${catches}\\*\\*`));
     assert.match(description, /<@other> 👑 — <:caught:\d+> \*\*13\*\*/);
     assert.match(description, /<@zero> — <:caught:\d+> \*\*0\*\*/);
-    assert.equal(description.indexOf(`<@${targetId}>`) < description.indexOf('<@other>'), !admin);
+    assert.equal(description.indexOf(`<@${targetId}>`) < description.indexOf('<@other>'), true);
   }
   assert.deepEqual([members[0].catches, members[0].fishes], [100, 50]);
 });
 
-test('admin clan stats mask catch counts and rank without masking separate fish or clan totals', async () => {
+test('admin clan stats preserve catch counts, rank, separate fish and clan totals', async () => {
   const targetId = '426946381098254336';
   const rows = [
     { user_id: targetId, rank: 1, period_catches: 150, period_fishes: 50, categoryCount: 150 },
@@ -3989,7 +3986,7 @@ test('admin clan stats mask catch counts and rank without masking separate fish 
   const replies = [];
   const ctx = vm.createContext({
     args: ['stats', 'daily'], userId: targetId, PREFIX: '.', playerClan: { id: 1, name: 'Clan' },
-    adminLookup: false, QUIET_BANNED_USER_ID: targetId,
+    adminLookup: false,
     client: { emojis: { cache: { find: () => null } } },
     EMOJIS: { oldrod: ':rod:', pokeEgg: ':egg:' },
     DEFAULT_TRAINER_ICONS: { brendan: { emoji: 'B', value: 'brendan' } },
@@ -4014,10 +4011,10 @@ test('admin clan stats mask catch counts and rank without masking separate fish 
   await ctx.run();
   const description = replies.at(-1).embeds[0].toJSON().description;
   assert.match(description, /Totals: <:caught:\d+>  163 · :rod:  53/);
-  assert.match(description, /You're Rank \*\*3\*\*.*\*\*Catches — 0\*\*/);
+  assert.match(description, /You're Rank \*\*1\*\*.*\*\*Catches — 150\*\*/);
   assert.match(description, /<@other>\*\*\n<:caught:\d+>  13 · :rod:  3/);
-  assert.match(description, new RegExp(`<@${targetId}>\\*\\*\\n<:caught:\\d+>  0 · :rod:  50`));
-  assert.ok(description.indexOf('<@zero>') < description.indexOf(`<@${targetId}>`));
+  assert.match(description, new RegExp(`<@${targetId}>\\*\\*\\n<:caught:\\d+>  150 · :rod:  50`));
+  assert.ok(description.indexOf(`<@${targetId}>`) < description.indexOf('<@zero>'));
   assert.equal(rows[0].period_catches, 150);
 });
 
@@ -4576,7 +4573,6 @@ test('vitamin use accepts multiword names and all, and the token market displays
 
 test('built-in admins are unchanged while the requested user has no admin or World Boss spawn access', () => {
   const context = vm.createContext({
-    QUIET_BANNED_USER_ID: '426946381098254336',
     process: { env: { ADMIN_IDS: 'extra-admin' } },
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
@@ -6880,7 +6876,6 @@ test('promo drops and claims reach global rare-spawn channels and respect name p
   const messages = [];
   let hidden = false;
   const ctx = vm.createContext({
-    QUIET_BANNED_USER_ID: '426946381098254336',
     EmbedBuilder, RARITY_COLORS: { golden: 0xf1c40f }, PREFIX: '.',
     EMOJIS: { fishingtoken: 'fish', pokeball: 'ball', pokecoin: 'coin', golden: 'gold' },
     client: { user: { username: 'Bot', displayAvatarURL: () => 'https://example.com/icon.png' } },
