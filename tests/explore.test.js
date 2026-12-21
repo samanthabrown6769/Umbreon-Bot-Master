@@ -494,6 +494,43 @@ test('Explore renders the world without an asset and follows trainers across sec
   }
 });
 
+test('Explore terrain is stable and trainer sprites use smooth, clean edges', async () => {
+  const originalFetch = global.fetch;
+  const icon = createCanvas(3, 3);
+  icon.getContext('2d').fillStyle = '#ff00ff';
+  icon.getContext('2d').fillRect(1, 1, 1, 1);
+  global.fetch = async () => ({ ok: true, arrayBuffer: async () => icon.toBuffer('image/png') });
+  const render = async (x, y) => {
+    const png = await renderer.renderExploreMap('world', x, y, 'https://example.test/terrain-detail.png');
+    const image = await loadImage(png);
+    const canvas = createCanvas(640, 480);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    return { png, ctx };
+  };
+  try {
+    const first = await render(0, 0);
+    const second = await render(0, 0);
+    assert.deepEqual(first.png, second.png);
+    const data = first.ctx.getImageData(0, 0, 640, 480).data;
+    const colors = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      const key = `${data[i]},${data[i + 1]},${data[i + 2]}`;
+      colors.set(key, (colors.get(key) || 0) + 1);
+    }
+    for (const color of ['255,240,168', '248,167,183', '238,230,255', '101,158,89', '52,109,65', '236,237,224', '143,184,116']) {
+      assert.ok(colors.get(color) > 10, `Missing terrain detail ${color}`);
+    }
+    const { ctx } = await render(800, 800);
+    const center = [...ctx.getImageData(320, 248, 1, 1).data];
+    assert.ok(center[0] > 220 && center[1] < 100 && center[2] > 180);
+    const edge = [...ctx.getImageData(312, 232, 1, 1).data];
+    assert.ok(edge[0] > 197 && edge[1] < 168 && edge[2] > 106);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test('Explore world obstacles block movement and chest positions across sectors', () => {
   for (const sector of data.EXPLORE_SECTORS) {
     const obstacle = data.EXPLORE_WORLD_OBSTACLES.find((entry) => entry.sector === sector.type);

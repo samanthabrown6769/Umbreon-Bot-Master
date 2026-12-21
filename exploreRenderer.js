@@ -160,6 +160,173 @@ async function loadTrainerIcon(url) {
   return iconCache.get(url);
 }
 
+function mixColor(color, other, amount) {
+  const channels = (value) => [1, 3, 5].map((index) => parseInt(value.slice(index, index + 2), 16));
+  const a = channels(color);
+  const b = channels(other);
+  return `#${a.map((value, index) => Math.round(value + (b[index] - value) * amount).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function terrainNoise(x, y, salt = 0) {
+  let value = Math.imul(x + 1, 374761393) + Math.imul(y + 1, 668265263) + Math.imul(salt + 1, 144269);
+  value = Math.imul(value ^ (value >>> 13), 1274126177);
+  return (value ^ (value >>> 16)) >>> 0;
+}
+
+function fillPolygon(ctx, color, points) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (const [x, y] of points.slice(1)) ctx.lineTo(x, y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawGrass(ctx, x, y, sector, variant) {
+  const dark = mixColor(sector.tree, '#284b3d', 0.3);
+  const light = mixColor(sector.tree, '#c4e98b', 0.32);
+  ctx.fillStyle = dark;
+  ctx.fillRect(x + 3, y + 5, 1, 3);
+  ctx.fillRect(x + 8, y + 4, 1, 4);
+  ctx.fillStyle = light;
+  ctx.fillRect(x + 1, y + 3, 1, 3);
+  ctx.fillRect(x + 2, y + 5, 1, 2);
+  ctx.fillRect(x + 4, y + 2, 1, 4);
+  ctx.fillRect(x + 6, y + 3, 1, 3);
+  ctx.fillRect(x + 7, y + 5, 1, 2);
+  if (variant) ctx.fillRect(x + 10, y + 2, 1, 3);
+}
+
+function drawFlower(ctx, x, y, sector, variant) {
+  const flowers = {
+    grass: ['#fff0a8', '#f8a7b7', '#eee6ff'],
+    fairy: ['#f8a7d1', '#fff0a8', '#eee6ff'],
+    water: ['#e4f4ff', '#a9e8ed', '#fff0a8'],
+    psychic: ['#f6afd6', '#eee6ff', '#fff0a8'],
+  };
+  const colors = flowers[sector.type] || ['#fff0a8', '#f7c2d1', '#e8e5ff'];
+  ctx.fillStyle = mixColor(sector.tree, '#233d35', 0.35);
+  ctx.fillRect(x + 2, y + 3, 1, 4);
+  ctx.fillRect(x + 3, y + 5, 2, 1);
+  ctx.fillStyle = mixColor(sector.tree, '#a8d782', 0.4);
+  ctx.fillRect(x, y + 5, 2, 1);
+  ctx.fillStyle = colors[variant % colors.length];
+  ctx.fillRect(x + 1, y, 2, 1);
+  ctx.fillRect(x, y + 1, 4, 1);
+  ctx.fillRect(x + 1, y + 2, 2, 1);
+  ctx.fillStyle = '#ffe18a';
+  ctx.fillRect(x + 1, y + 1, 1, 1);
+}
+
+function drawTerrain(ctx, x, y, sector, occupied) {
+  const onPath = isWorldPath(x, y);
+  const noise = terrainNoise(x / EXPLORE_WORLD.tileSize, y / EXPLORE_WORLD.tileSize);
+  if (onPath) {
+    if (noise % 5 === 0) {
+      ctx.fillStyle = mixColor(sector.path, '#fff3ce', 0.4);
+      ctx.fillRect(x + 8 + noise % 9, y + 7 + (noise >>> 4) % 13, 3, 1);
+      ctx.fillStyle = mixColor(sector.path, '#876b57', 0.2);
+      ctx.fillRect(x + 18, y + 22, 2, 1);
+    }
+    return;
+  }
+  if (occupied) return;
+  const grassSectors = !['fire', 'rock', 'ground', 'steel', 'ice'].includes(sector.type);
+  if (noise % 11 === 0 && grassSectors) {
+    drawFlower(ctx, x + 10 + (noise >>> 4) % 8, y + 8 + (noise >>> 8) % 8, sector, noise >>> 12);
+  } else if (noise % 4 === 0 && grassSectors) {
+    drawGrass(ctx, x + 7 + (noise >>> 4) % 8, y + 8 + (noise >>> 8) % 9, sector, noise % 3);
+  } else if (noise % 9 === 0) {
+    ctx.fillStyle = mixColor(sector.ground, '#fff0c8', 0.2);
+    ctx.fillRect(x + 8 + (noise >>> 4) % 9, y + 10 + (noise >>> 8) % 9, 2, 1);
+  }
+}
+
+function isWorldPath(x, y) {
+  const tile = EXPLORE_WORLD.tileSize;
+  return Math.abs(x % EXPLORE_WORLD.sectorWidth + tile / 2 - EXPLORE_WORLD.sectorWidth / 2) <= tile
+    || Math.abs(y % EXPLORE_WORLD.sectorHeight + tile / 2 - EXPLORE_WORLD.sectorHeight / 2) <= tile;
+}
+
+function drawObstacleShadow(ctx, x, y, width) {
+  ctx.fillStyle = '#263e3d';
+  ctx.globalAlpha = 0.22;
+  ctx.beginPath();
+  ctx.ellipse(x + width / 2, y, width * 0.43, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function drawRock(ctx, x, y, width, height, sector) {
+  const dark = mixColor('#697b89', sector.ground, 0.1);
+  const base = mixColor('#97a4a8', sector.ground, 0.12);
+  const light = mixColor('#dce5de', sector.ground, 0.08);
+  drawObstacleShadow(ctx, x, y + height - 3, width);
+  if (width >= 32 && height >= 64) {
+    drawRock(ctx, x, y, width, 32, sector);
+    drawRock(ctx, x, y + 32, width, 32, sector);
+    return;
+  }
+  fillPolygon(ctx, '#52616d', [[x + 7, y + 6], [x + 21, y + 6], [x + 27, y + 11],
+    [x + 29, y + 22], [x + 25, y + 28], [x + 7, y + 28], [x + 3, y + 23], [x + 3, y + 14]]);
+  fillPolygon(ctx, dark, [[x + 7, y + 8], [x + 21, y + 8], [x + 26, y + 13],
+    [x + 28, y + 22], [x + 24, y + 26], [x + 7, y + 26], [x + 4, y + 22], [x + 4, y + 15]]);
+  fillPolygon(ctx, base, [[x + 8, y + 8], [x + 20, y + 8], [x + 23, y + 12],
+    [x + 19, y + 18], [x + 8, y + 21], [x + 5, y + 18], [x + 5, y + 14]]);
+  fillPolygon(ctx, light, [[x + 8, y + 8], [x + 20, y + 8], [x + 22, y + 11],
+    [x + 17, y + 11], [x + 13, y + 14], [x + 8, y + 14], [x + 6, y + 17], [x + 6, y + 13]]);
+  ctx.fillStyle = '#ecede0';
+  ctx.fillRect(x + 9, y + 9, 8, 1);
+  ctx.fillStyle = '#5d727e';
+  ctx.fillRect(x + 17, y + 19, 2, 3);
+  ctx.fillRect(x + 19, y + 17, 2, 2);
+}
+
+function drawTree(ctx, x, y, width, sector) {
+  const shade = mixColor(sector.tree, '#233b3a', 0.4);
+  const base = mixColor(sector.tree, '#6ca66a', 0.1);
+  const light = mixColor(sector.tree, '#c4e88d', 0.38);
+  const highlight = mixColor(light, '#f2f5b3', 0.25);
+  drawObstacleShadow(ctx, x, y + 29, width);
+  ctx.fillStyle = '#684d3b';
+  ctx.fillRect(x + 13, y + 20, 6, 10);
+  ctx.fillStyle = '#bc9162';
+  ctx.fillRect(x + 14, y + 21, 2, 7);
+  ctx.fillStyle = shade;
+  ctx.fillRect(x + 8, y + 3, 16, 23);
+  ctx.fillRect(x + 3, y + 9, 26, 13);
+  ctx.fillRect(x + 6, y + 6, 20, 19);
+  ctx.fillStyle = base;
+  ctx.fillRect(x + 8, y + 4, 15, 19);
+  ctx.fillRect(x + 4, y + 10, 23, 9);
+  ctx.fillRect(x + 6, y + 7, 19, 15);
+  ctx.fillStyle = light;
+  ctx.fillRect(x + 9, y + 5, 12, 8);
+  ctx.fillRect(x + 6, y + 10, 11, 6);
+  ctx.fillRect(x + 8, y + 7, 15, 8);
+  ctx.fillStyle = highlight;
+  ctx.fillRect(x + 10, y + 6, 7, 2);
+  ctx.fillRect(x + 8, y + 9, 3, 3);
+  ctx.fillStyle = shade;
+  ctx.fillRect(x + 21, y + 17, 3, 3);
+  ctx.fillRect(x + 11, y + 22, 8, 2);
+}
+
+function drawWater(ctx, x, y, width, height) {
+  ctx.fillStyle = '#337e9b';
+  ctx.fillRect(x, y, width, height);
+  ctx.fillStyle = '#69bfd1';
+  ctx.fillRect(x + 2, y + 2, width - 4, height - 4);
+  ctx.fillStyle = '#4fa8c0';
+  ctx.fillRect(x + 3, y + 4, width - 6, height - 7);
+  ctx.fillStyle = '#a6e4e5';
+  for (let row = 0; row < height / 16; row += 1) {
+    const offset = row % 2 ? 11 : 5;
+    ctx.fillRect(x + offset, y + 7 + row * 16, Math.min(12, width - offset - 4), 1);
+    ctx.fillRect(x + offset + 3, y + 8 + row * 16, 5, 1);
+  }
+}
+
 function drawWorldBackground(ctx, viewport) {
   const tile = EXPLORE_WORLD.tileSize;
   const sectorWidth = EXPLORE_WORLD.sectorWidth;
@@ -168,58 +335,71 @@ function drawWorldBackground(ctx, viewport) {
   const top = Math.floor(viewport.y / tile) * tile;
   const right = Math.min(EXPLORE_WORLD.width, viewport.x + viewport.width);
   const bottom = Math.min(EXPLORE_WORLD.height, viewport.y + viewport.height);
-  ctx.fillStyle = '#24384a';
-  ctx.fillRect(viewport.x, viewport.y, viewport.width, viewport.height);
+  const obstacles = getWorldObstacles(left - 4, top - 4, right + 4, bottom + 4);
+  const occupied = new Set();
+  for (const obstacle of obstacles) {
+    for (let y = Math.floor(obstacle.y / tile); y < (obstacle.y + obstacle.height) / tile; y += 1) {
+      for (let x = Math.floor(obstacle.x / tile); x < (obstacle.x + obstacle.width) / tile; x += 1) occupied.add(`${x},${y}`);
+    }
+  }
+  for (let row = Math.floor(top / sectorHeight); row <= Math.floor((bottom - 1) / sectorHeight); row += 1) {
+    for (let column = Math.floor(left / sectorWidth); column <= Math.floor((right - 1) / sectorWidth); column += 1) {
+      const sector = MAP_THEMES.world.sectors[row * EXPLORE_WORLD.columns + column];
+      const originX = column * sectorWidth;
+      const originY = row * sectorHeight;
+      ctx.fillStyle = sector.ground;
+      ctx.fillRect(originX, originY, sectorWidth, sectorHeight);
+      ctx.fillStyle = mixColor(sector.path, sector.ground, 0.3);
+      ctx.fillRect(originX, originY + sectorHeight / 2 - 36, sectorWidth, 72);
+      ctx.fillRect(originX + sectorWidth / 2 - 36, originY, 72, sectorHeight);
+      ctx.fillStyle = sector.path;
+      ctx.fillRect(originX, originY + sectorHeight / 2 - 32, sectorWidth, 64);
+      ctx.fillRect(originX + sectorWidth / 2 - 32, originY, 64, sectorHeight);
+    }
+  }
   for (let y = top; y < bottom; y += tile) {
     for (let x = left; x < right; x += tile) {
       if (x < 0 || y < 0) continue;
       const column = Math.floor(x / sectorWidth);
       const row = Math.floor(y / sectorHeight);
       const sector = MAP_THEMES.world.sectors[row * EXPLORE_WORLD.columns + column];
-      const localX = x % sectorWidth;
-      const localY = y % sectorHeight;
-      const onPath = Math.abs(localX - sectorWidth / 2) < 32 || Math.abs(localY - sectorHeight / 2) < 32;
-      ctx.fillStyle = onPath ? sector.path : sector.ground;
-      ctx.fillRect(x, y, tile, tile);
-      if (!onPath && (x / tile * 17 + y / tile * 13) % 7 === 0) {
-        ctx.fillStyle = sector.tree;
-        ctx.globalAlpha = 0.3;
-        ctx.fillRect(x + 8, y + 8, 3, 3);
-        ctx.fillRect(x + 18, y + 20, 2, 2);
-        ctx.globalAlpha = 1;
-      }
+      drawTerrain(ctx, x, y, sector, occupied.has(`${x / tile},${y / tile}`));
     }
   }
   ctx.strokeStyle = '#263a45';
-  ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.18;
+  ctx.lineWidth = 1;
   for (let x = Math.ceil(viewport.x / sectorWidth) * sectorWidth; x < right; x += sectorWidth) {
     ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
   }
   for (let y = Math.ceil(viewport.y / sectorHeight) * sectorHeight; y < bottom; y += sectorHeight) {
     ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
   }
-  for (const obstacle of getWorldObstacles(left, top, right, bottom)) {
+  ctx.globalAlpha = 1;
+  for (const obstacle of obstacles) {
     const { x, y, width, height, kind } = obstacle;
-    if (kind === 'water') {
-      ctx.fillStyle = '#286b93';
-      ctx.fillRect(x, y, width, height);
-      ctx.fillStyle = '#70c9e0';
-      ctx.fillRect(x + 4, y + 6, width - 8, 3);
-      ctx.fillRect(x + 12, y + height - 9, width - 16, 3);
-    } else if (kind === 'rock') {
-      ctx.fillStyle = '#555b68';
-      ctx.fillRect(x + 3, y + 7, width - 6, height - 7);
-      ctx.fillStyle = '#a6a9ab';
-      ctx.fillRect(x + 6, y + 3, width - 12, height - 13);
-    } else {
-      ctx.fillStyle = '#62482c';
-      ctx.fillRect(x + width / 2 - 3, y + height - 8, 6, 8);
-      ctx.fillStyle = '#244f38';
-      ctx.fillRect(x + 2, y + 3, width - 4, height - 10);
-      ctx.fillStyle = '#39824c';
-      ctx.fillRect(x + 6, y + 1, width - 12, height - 14);
-    }
+    const sector = MAP_THEMES.world.sectors.find((entry) => entry.type === obstacle.sector);
+    if (kind === 'water') drawWater(ctx, x, y, width, height);
+    else if (kind === 'rock') drawRock(ctx, x, y, width, height, sector);
+    else drawTree(ctx, x, y, width, sector);
   }
+}
+
+function drawExploreSprite(ctx, image, x, y, width, height, zoom, viewport, shadow = false) {
+  const left = Math.round((x - viewport.x) * zoom);
+  const top = Math.round((y - viewport.y) * zoom);
+  const renderedWidth = Math.max(1, Math.round(width * zoom));
+  const renderedHeight = Math.max(1, Math.round(height * zoom));
+  if (shadow) {
+    ctx.save();
+    ctx.fillStyle = '#263e3d';
+    ctx.globalAlpha = 0.26;
+    ctx.beginPath();
+    ctx.ellipse(left + renderedWidth / 2, top + renderedHeight - 2, renderedWidth * 0.34, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.drawImage(image, left, top, renderedWidth, renderedHeight);
 }
 
 async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, chest = null) {
@@ -238,6 +418,9 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
   ctx.translate(-viewport.x, -viewport.y);
   if (mapType === 'world') drawWorldBackground(ctx, viewport);
   else ctx.drawImage(background, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   const spriteSize = map.trainerSpriteSize ?? TRAINER_SPRITE_SIZE;
   if (chestIcon) {
     const chestSize = spriteSize * 0.9;
@@ -246,14 +429,14 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
     const chestHeight = chestIcon.height * chestScale;
     const chestX = Math.max(0, Math.min(width - chestWidth, chest.x + (TRAINER_WIDTH - chestWidth) / 2));
     const chestY = Math.max(0, Math.min(height - chestHeight, chest.y + TRAINER_HEIGHT - chestHeight));
-    ctx.drawImage(chestIcon, chestX, chestY, chestWidth, chestHeight);
+    drawExploreSprite(ctx, chestIcon, chestX, chestY, chestWidth, chestHeight, zoom, viewport);
   }
   const scale = Math.min(spriteSize / trainer.width, spriteSize / trainer.height);
   const trainerWidth = trainer.width * scale;
   const trainerHeight = trainer.height * scale;
   const trainerX = Math.max(0, Math.min(width - trainerWidth, posX + (TRAINER_WIDTH - trainerWidth) / 2));
   const trainerY = Math.max(0, Math.min(height - trainerHeight, posY + TRAINER_HEIGHT - trainerHeight));
-  ctx.drawImage(trainer, trainerX, trainerY, trainerWidth, trainerHeight);
+  drawExploreSprite(ctx, trainer, trainerX, trainerY, trainerWidth, trainerHeight, zoom, viewport, true);
   return canvas.encode('png');
 }
 
