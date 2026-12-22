@@ -808,7 +808,8 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
   }
   const targetsWorldBoss = foeTarget || eff.perish || (eff.curse && m.types.includes('ghost'));
   const lowersBossStats = Object.values(eff.drop || {}).some((delta) => delta < 0);
-  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && key !== 'simple-beam' && !lowersBossStats
+  if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && key !== 'simple-beam'
+      && !eff.abilityUser && !(eff.abilitySwap && t.ability) && !lowersBossStats
       && eff.flag !== 'octolock' && eff.flag !== 'miracleEye') {
     L(`It doesn't affect ${t.name}...`);
     return;
@@ -833,6 +834,10 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     const copying = eff.abilityTarget === 'copy' || eff.abilityUser === 'copy';
     const bossCanReceiveAbility = ctx.worldBoss && B.side === 'enemy'
       && typeof eff.abilityTarget === 'string' && !copying;
+    if (ctx.worldBoss && B.side === 'enemy' && eff.abilityUser && !t.ability) {
+      L('Role Play failed: this World Boss has no ability to copy.');
+      return;
+    }
     if ((!t.ability && !bossCanReceiveAbility) || locked(t) || ((eff.abilityUser || eff.abilitySwap || copying) && (!m.ability || locked(m)))
         || (eff.abilityTarget === 'copy' && AB.abilitySlug(m.ability) === AB.abilitySlug(t.ability))
         || (typeof eff.abilityTarget === 'string' && eff.abilityTarget !== 'copy'

@@ -4316,6 +4316,7 @@ test('Eevee evolves with every specified stone from inventory or while held', as
   const ctx = vm.createContext({
     db, EVOLUTION_ITEMS, findEvolutionItem, BATTLE_HELD_ITEM_NAMES: new Set(),
     findBattleHeldItem: () => null, assertUserId: () => {}, calculateStat: () => 10,
+    isPokemonVariantRemoved: () => false,
     syncEvolvedCatchState: () => false, syncDuplicateCatchState: () => {},
     carryOverEvolutionMoves: () => {}, recordPokemonSeen: () => {},
     addUserItem: (id, name) => db.prepare(`
@@ -5776,6 +5777,62 @@ test('Skill Swap activates gained abilities and restores each original ability o
   assert.equal(ctx.enemy.ability, 'Pressure');
   battle.onSwitchOut(ctx, ctx.enemy, 'enemy');
   assert.equal(ctx.enemy.ability, 'Intimidate');
+});
+
+test('Role Play copies a World Boss ability assigned by Simple Beam and restores the user on switching', () => {
+  const ctx = battleContext();
+  ctx.worldBoss = true;
+  ctx.player.ability = 'Pressure';
+  ctx.enemy.ability = null;
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const logs = [];
+  const use = (name) => battle.performMove(ctx, player, enemy,
+    { name, type: 'psychic', power: 0, category: 'status', accuracy: 100 }, (text) => logs.push(text));
+  use('Role Play');
+  assert.match(logs.at(-1), /Role Play failed:.*no ability to copy/);
+  assert.equal(ctx.player.ability, 'Pressure');
+  assert.equal(battle.fx(ctx.player).originalAbility, undefined);
+  use('Simple Beam');
+  assert.equal(ctx.enemy.ability, 'Simple');
+  use('Role Play');
+  assert.match(logs.at(-1), /copied Defender's \*\*Simple\*\*/);
+  assert.equal(ctx.player.ability, 'Simple');
+  assert.equal(ctx.enemy.ability, 'Simple');
+  assert.equal(battle.fx(ctx.player).originalAbility, 'Pressure');
+  battle.onSwitchOut(ctx, ctx.player, 'player');
+  assert.equal(ctx.player.ability, 'Pressure');
+  assert.equal(ctx.enemy.ability, 'Simple');
+});
+
+test('Role Play activates copied entry abilities and does not change the target', () => {
+  const ctx = battleContext();
+  ctx.player.ability = 'Pressure';
+  ctx.enemy.ability = 'Intrepid Sword';
+  const logs = [];
+  battle.performMove(ctx, { mon: ctx.player, side: 'player' }, { mon: ctx.enemy, side: 'enemy' },
+    { name: 'Role Play', type: 'psychic', power: 0, category: 'status', accuracy: 100 },
+    (text) => logs.push(text));
+  assert.equal(ctx.player.ability, 'Intrepid Sword');
+  assert.equal(ctx.enemy.ability, 'Intrepid Sword');
+  assert.equal(battle.fx(ctx.player).stages.atk, 1);
+  assert.ok(logs.some((line) => line.includes("Attacker's Intrepid Sword")));
+});
+
+test('Role Play and Skill Swap can use a World Boss natural ability', () => {
+  for (const moveName of ['Role Play', 'Skill Swap']) {
+    const ctx = battleContext();
+    ctx.worldBoss = true;
+    ctx.player.ability = 'Pressure';
+    ctx.enemy.ability = 'Compound Eyes';
+    const logs = [];
+    battle.performMove(ctx, { mon: ctx.player, side: 'player' }, { mon: ctx.enemy, side: 'enemy' },
+      { name: moveName, type: 'psychic', power: 0, category: 'status', accuracy: 100 },
+      (text) => logs.push(text));
+    assert.equal(ctx.player.ability, 'Compound Eyes');
+    assert.equal(ctx.enemy.ability, moveName === 'Role Play' ? 'Compound Eyes' : 'Pressure');
+    assert.doesNotMatch(logs.at(-1), /doesn't affect/);
+  }
 });
 
 test('Stench gives eligible damaging hits a non-stacking flinch chance', () => {
@@ -8213,6 +8270,82 @@ test('World Boss team revival retains the boss Miracle Eye state', () => {
   assert.equal(team.sharedBoss.fx.miracleEye, true);
 });
 
+test('rejoining a World Boss after the team faints preserves boss stages and ability', async () => {
+  const teamStates = new Map([['old', { hp: 0 }]]);
+  const bossFx = battle.fx({ name: 'Boss' });
+  bossFx.stages.spdef = -4;
+  teamStates.sharedBoss = { fx: bossFx, ability: 'Compound Eyes', abilityEntered: true };
+  const byPlayer = new Map([['user', teamStates]]);
+  const players = new Map([['user', {}]]);
+  const fainted = new Set(['old']);
+  const ctx = vm.createContext({
+    boss: { id: 42 }, userId: 'user',
+    activeWorldBossFainted: new Map([[42, new Map([['user', fainted]])]]),
+    activeWorldBossTeamStates: new Map([[42, byPlayer]]),
+    activeWorldBossPlayers: new Map([[42, players]]),
+    isWorldBossTeamFainted: () => true, team: [{ id: 'old' }],
+  });
+  vm.runInContext(`async function revive() {
+    ${extract(indexSource, '        const faintedTeam = activeWorldBossFainted.get(boss.id)?.get(userId) || new Set();',
+      '\n        await startWorldBossBattle(message, boss, userId, team);')}
+    return revived;
+  }`, ctx);
+  vm.runInContext(extract(indexSource, 'function formatWorldBossStageSummary(', '\nfunction createWorldBossPanelEmbed('), ctx);
+  assert.equal(await ctx.revive(), true);
+  assert.equal(byPlayer.get('user'), teamStates);
+  assert.equal(teamStates.size, 0);
+  assert.equal(teamStates.sharedBoss.fx.stages.spdef, -4);
+  assert.equal(teamStates.sharedBoss.ability, 'Compound Eyes');
+  assert.equal(teamStates.sharedBoss.abilityEntered, true);
+  assert.equal(ctx.formatWorldBossStageSummary(battle.summarize({ fx: bossFx }), { spdef: -2 }), 'Sp. Def -6');
+  assert.equal(players.size, 0);
+  assert.equal(fainted.size, 0);
+});
+
+test('World Bosses load their Dex form ability and enter it once across team switches', async () => {
+  const lookups = [];
+  const pool = [{ id: 10198, formId: 10198, name: 'Butterfree Gmax', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }];
+  const ctx = vm.createContext({
+    battleFx: battle, WORLD_BOSS_POOL: pool, WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_DEFENSE_MULTIPLIER: 3,
+    db: { prepare: () => ({ get: () => ({ types: '["bug","flying"]' }) }) },
+    createBattleField: battle.createField, combatStats: () => ({}),
+    fetchPokemonAbilities: async (id) => {
+      lookups.push(id);
+      return [{ name: 'Compound Eyes', hidden: false }, { name: 'Tinted Lens', hidden: true }];
+    },
+    console, makeBattleCtx: (field, log, player, enemy) => ({ ...battleContext(), worldBoss: true, field, player, enemy, log }),
+  });
+  vm.runInContext(extract(indexSource, 'async function attachBattleAbilities(', '\nasync function fetchAllPokemonAbilities('), ctx);
+  vm.runInContext(extract(indexSource, 'function getWorldBossBattle(', '\nconst worldBossDefenceDrops'), ctx);
+  const teamStates = new Map();
+  const state = (id) => ({
+    pokemon: { ...mon('Raider', ['normal']), id, ability: 'Pressure' }, hp: 100, types: ['normal'], moves: [], teamStates,
+  });
+  const first = state(1);
+  const bs = ctx.getWorldBossBattle(first, { name: 'Butterfree Gmax' });
+  assert.equal(bs.boss.pokemon_id, 10198);
+  await ctx.attachBattleAbilities(bs.boss);
+  assert.deepEqual(lookups, [10198]);
+  assert.equal(bs.boss.ability, 'Compound Eyes');
+  const logs = [];
+  ctx.enterWorldBossAbility(bs, first, logs);
+  assert.equal(teamStates.sharedBoss.abilityEntered, true);
+  const next = state(2);
+  const nextBattle = ctx.getWorldBossBattle(next, { name: 'Butterfree Gmax' });
+  await ctx.attachBattleAbilities(nextBattle.boss);
+  assert.equal(nextBattle.boss.ability, 'Compound Eyes');
+  assert.deepEqual(lookups, [10198]);
+  nextBattle.boss.ability = 'Intimidate';
+  ctx.enterWorldBossAbility(nextBattle, next, logs);
+  assert.equal(battle.fx(nextBattle.mon).stages.atk, 0);
+  teamStates.sharedBoss.abilityEntered = false;
+  ctx.enterWorldBossAbility(nextBattle, next, logs);
+  assert.equal(battle.fx(nextBattle.mon).stages.atk, -1);
+  assert.equal(nextBattle.boss.ability, 'Intimidate');
+  await ctx.attachBattleAbilities(nextBattle.boss);
+  assert.deepEqual(lookups, [10198]);
+});
+
 test('Simple Beam affects world boss stat changes across switches and damaging moves', () => {
   const math = Object.create(Math);
   math.random = () => 0.5;
@@ -9171,6 +9304,8 @@ test('World Boss panel keeps Pokémon names and sprites and respects image prefe
   assert.match(shown.description, /<:raider:1> Raider Name 80 \/ 100/);
   assert.equal(shown.image.url, boss.image_url);
   assert.equal(shown.thumbnail.url, boss.image_url);
+  details.state.battle = { boss: { name: boss.name, ability: 'Compound Eyes' } };
+  assert.match(ctx.createWorldBossPanelEmbed(boss, details).toJSON().description, /Ability: Compound Eyes/);
 
   showBossImage = 0;
   const hidden = ctx.createWorldBossPanelEmbed(boss, details).toJSON();
@@ -9305,6 +9440,7 @@ test('Golden Munchlax and Happiny cannot evolve, while their regular forms can',
 test('evolution preserves a last original copy holding its item and consumes evolution items', () => {
   const db = new Database(':memory:');
   db.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, buddy_catch_id INTEGER);
     CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER);
     CREATE TABLE user_pokemon_state_snapshots (user_id TEXT, pokemon_id INTEGER, is_shiny INTEGER, is_golden INTEGER);
     CREATE TABLE catches (
@@ -9351,6 +9487,7 @@ test('evolution preserves a last original copy holding its item and consumes evo
 test('Mega Evolution preserves the original item and an existing Mega form item', () => {
   const db = new Database(':memory:');
   db.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, buddy_catch_id INTEGER);
     CREATE TABLE pokemon_forms (
       id INTEGER PRIMARY KEY, species_id INTEGER, species_name TEXT, name TEXT, slug TEXT, rarity TEXT,
       is_default INTEGER, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER
@@ -9395,6 +9532,7 @@ test('regular and Mega Evolution preserve existing target profiles, including sn
     for (const profile of ['copy', 'snapshot', 'none']) {
       const db = new Database(':memory:');
       db.exec(`
+        CREATE TABLE users (id TEXT PRIMARY KEY, buddy_catch_id INTEGER);
         CREATE TABLE pokemon_forms (
           id INTEGER PRIMARY KEY, species_id INTEGER, species_name TEXT, name TEXT, slug TEXT,
           rarity TEXT, is_default INTEGER, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER
@@ -9436,6 +9574,7 @@ test('regular and Mega Evolution preserve existing target profiles, including sn
       const ctx = vm.createContext({
         db, assertUserId: () => {}, getUser: () => ({ buddy_catch_id: 1 }),
         calculateStat: () => 10, parseSketchedMoves: (raw) => JSON.parse(raw || '[]'),
+        isPokemonVariantRemoved: () => false,
         EV_STATS: ['hp', 'atk', 'def', 'spa', 'spdef', 'spe'],
         carryOverEvolutionMoves: () => {}, recordPokemonSeen: () => {},
         getMegaStoneForForm: () => 'Venusaurite',

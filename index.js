@@ -7154,7 +7154,10 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
   const playerSummary = battleState?.mon ? battleFx.summarize(battleState.mon) : '';
   const bossBattleSummary = battleState?.boss ? battleFx.summarize(battleState.boss) : '';
   const raiderDrops = worldBossDefenceDrops.get(`${boss.id}:${user.id}`);
-  const bossSummary = formatWorldBossStageSummary(bossBattleSummary, raiderDrops);
+  const bossSummary = [
+    battleState?.boss?.ability ? `Ability: ${battleState.boss.ability}` : '',
+    formatWorldBossStageSummary(bossBattleSummary, raiderDrops),
+  ].filter(Boolean).join(' · ');
   const stageLines = (playerSummary || bossSummary)
     ? `${playerSummary ? `📈 **${state.pokemon.name}:** ${playerSummary}\n` : ''}` +
       `${bossSummary ? `📉 **${boss.name}:** ${bossSummary}\n` : ''}\n`
@@ -7577,7 +7580,8 @@ function getWorldBossBattle(playerState, boss) {
         spa_iv: pokemon.spa_iv, spdef_iv: pokemon.spdef_iv,
       },
       boss: {
-        name: boss.name, hp: WORLD_BOSS_DUMMY_HP, max_hp: WORLD_BOSS_DUMMY_HP, types: JSON.parse(form.types), moves: null,
+        name: boss.name, pokemon_id: template.formId ?? template.id,
+        hp: WORLD_BOSS_DUMMY_HP, max_hp: WORLD_BOSS_DUMMY_HP, types: JSON.parse(form.types), moves: null,
         stats,
       },
     };
@@ -7604,6 +7608,15 @@ function getWorldBossBattle(playerState, boss) {
 
 function worldBossCtx(bs, log, turn = bs.turn) {
   return makeBattleCtx(bs.field, log, bs.mon, bs.boss, turn, [bs.mon], [], false);
+}
+
+function enterWorldBossAbility(bs, playerState, log) {
+  const shared = playerState.teamStates?.sharedBoss;
+  if (!bs.boss.ability || (shared ? shared.abilityEntered : bs.bossAbilityEntered)) return;
+  if (shared) shared.abilityEntered = true;
+  else bs.bossAbilityEntered = true;
+  battleFx.activateGainedAbility(worldBossCtx(bs, log, bs.turn),
+    { mon: bs.boss, side: 'enemy' }, { mon: bs.mon, side: 'player' }, (text) => log.push(text));
 }
 
 const worldBossDefenceDrops = new Map();
@@ -8569,6 +8582,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
       }
       await attachBattleAbilities(playerState.pokemon);
       const bs = getWorldBossBattle(playerState, currentBoss);
+      await attachBattleAbilities(bs.boss);
       if (playerState.incomingBaton) {
         battleFx.giveBatonState(bs.mon, playerState.incomingBaton);
         playerState.incomingBaton = null;
@@ -8595,6 +8609,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
       let acted = true;
       const turnLog = [];
       const turnSay = (text) => turnLog.push(text);
+      enterWorldBossAbility(bs, playerState, turnLog);
       if (!bs.abilityEntered) {
         bs.abilityEntered = true;
         battleFx.activateGainedAbility(worldBossCtx(bs, turnLog, bs.turn),
@@ -20536,7 +20551,7 @@ async function handleMessageCreate(message) {
         if (revived) {
           faintedTeam.clear();
           activeWorldBossPlayers.get(boss.id)?.delete(userId);
-          activeWorldBossTeamStates.get(boss.id)?.delete(userId);
+          teamStates?.clear();
         }
         await startWorldBossBattle(message, boss, userId, team);
         recordWorldBossFight(userId, boss.id);
