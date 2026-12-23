@@ -5646,6 +5646,165 @@ test('World Bosses reject status effects but allow stat-decreasing status moves'
   } finally { Math.random = originalRandom; }
 });
 
+test('World Bosses allow Confide, Screech and Tearful Look with their protections and accuracy', () => {
+  const ctx = battleContext();
+  ctx.worldBoss = true;
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const logs = [];
+  const move = (name, accuracy) => ({ name, power: 0, category: 'status', accuracy });
+  const use = (name, accuracy = 100) => battle.performMove(ctx, player, enemy, move(name, accuracy), (line) => logs.push(line));
+  const originalRandom = Math.random;
+  try {
+    Math.random = () => 0.99;
+    battle.fx(ctx.player).stages.acc = -6;
+    battle.fx(ctx.enemy).stages.eva = 6;
+    battle.fx(ctx.enemy).protect = 'protect';
+    battle.fx(ctx.enemy).sub = 10;
+    use('Confide');
+    assert.equal(battle.fx(ctx.enemy).stages.spa, -1);
+    use('Tearful Look');
+    assert.deepEqual([battle.fx(ctx.enemy).stages.atk, battle.fx(ctx.enemy).stages.spa], [-1, -2]);
+    battle.fx(ctx.enemy).protect = 'crafty';
+    use('Confide');
+    assert.equal(battle.fx(ctx.enemy).stages.spa, -2);
+    assert.match(logs.at(-1), /protected itself/);
+    battle.fx(ctx.enemy).protect = null;
+    ctx.enemy.ability = 'Soundproof';
+    use('Screech', 85);
+    assert.equal(battle.fx(ctx.enemy).stages.def, 0);
+    assert.match(logs.at(-1), /Soundproof/);
+    ctx.enemy.ability = null;
+    battle.fx(ctx.player).stages.acc = 0;
+    battle.fx(ctx.enemy).stages.eva = 0;
+    use('Screech', 85);
+    assert.equal(battle.fx(ctx.enemy).stages.def, 0);
+    assert.match(logs.at(-1), /missed/);
+    Math.random = () => 0.1;
+    use('Screech', 85);
+    assert.equal(battle.fx(ctx.enemy).stages.def, -2);
+  } finally { Math.random = originalRandom; }
+});
+
+test('Soak and Entrainment work on World Bosses and persist across that trainer’s switches', () => {
+  const ctx = battleContext();
+  ctx.worldBoss = true;
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const use = (name) => battle.performMove(ctx, player, enemy,
+    { name, power: 0, category: 'status', accuracy: 100 }, () => {});
+  ctx.enemy.types = ['grass'];
+  ctx.enemy.ability = 'Grassy Surge';
+  ctx.player.ability = 'Pressure';
+  use('Soak');
+  assert.deepEqual(ctx.enemy.types, ['water']);
+  use('Soak');
+  assert.deepEqual(ctx.enemy.types, ['water']);
+  use('Entrainment');
+  assert.equal(ctx.enemy.ability, 'Pressure');
+  assert.equal(ctx.player.ability, 'Pressure');
+  assert.equal(battle.fx(ctx.enemy).originalAbility, 'Grassy Surge');
+  use('Entrainment');
+  assert.equal(ctx.enemy.ability, 'Pressure');
+  ctx.player.ability = 'Compound Eyes';
+  use('Skill Swap');
+  assert.equal(ctx.player.ability, 'Pressure');
+  assert.equal(ctx.enemy.ability, 'Compound Eyes');
+
+  const pool = [{ id: 1, formId: 1, name: 'Boss', baseHp: 50, baseAtk: 50, baseDef: 50, baseSpd: 50 }];
+  const vmCtx = vm.createContext({
+    battleFx: battle, WORLD_BOSS_POOL: pool, WORLD_BOSS_DUMMY_HP: 1600, WORLD_BOSS_DEFENSE_MULTIPLIER: 3,
+    db: { prepare: () => ({ get: () => ({ types: '["grass"]' }) }) },
+    createBattleField: battle.createField, combatStats: () => ({}),
+  });
+  vm.runInContext(extract(indexSource, 'function getWorldBossBattle(', '\nfunction worldBossCtx('), vmCtx);
+  const teamStates = new Map();
+  const state = (id) => ({
+    pokemon: { ...mon('Raider', ['normal']), id }, hp: 100, types: ['normal'], moves: [], teamStates,
+  });
+  const first = state(1);
+  const bs = vmCtx.getWorldBossBattle(first, { name: 'Boss' });
+  const bossCtx = { ...ctx, field: bs.field, player: bs.mon, enemy: bs.boss };
+  battle.performMove(bossCtx, { mon: bs.mon, side: 'player' }, { mon: bs.boss, side: 'enemy' },
+    { name: 'Soak', power: 0, category: 'status', accuracy: 100 }, () => {});
+  bs.boss.ability = 'Pressure';
+  assert.deepEqual(Array.from(bs.boss.types), ['water']);
+  const next = state(2);
+  const nextBattle = vmCtx.getWorldBossBattle(next, { name: 'Boss' });
+  assert.deepEqual(Array.from(nextBattle.boss.types), ['water']);
+  assert.equal(nextBattle.boss.ability, 'Pressure');
+  assert.equal(teamStates.sharedBoss.fx, battle.fx(bs.boss));
+});
+
+test('Tar Shot doubles Fire effectiveness once and works for World Boss damage', () => {
+  const ctx = battleContext();
+  ctx.worldBoss = true;
+  ctx.enemy.types = ['grass'];
+  ctx.enemy.ability = null;
+  ctx.player.ability = null;
+  const player = { mon: ctx.player, side: 'player' };
+  const enemy = { mon: ctx.enemy, side: 'enemy' };
+  const logs = [];
+  const tar = { name: 'Tar Shot', type: 'rock', power: 0, category: 'status', accuracy: 100 };
+  const fire = { name: 'Ember', type: 'fire', power: 40, category: 'special', accuracy: 100 };
+  const originalRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    const chart = { fire: { grass: 2, water: 0.5, fire: 0.5 } };
+    ctx.typeEff = (type, types) => types.reduce((mult, entry) => mult * (chart[type]?.[entry] ?? 1), 1);
+    ctx.calc = (move, _atk, _def, types) => 10 * ctx.typeEff(move.type, types);
+    battle.performMove(ctx, player, enemy, fire, () => {});
+    assert.equal(ctx.enemy.hp, 80);
+    battle.performMove(ctx, player, enemy, tar, (line) => logs.push(line));
+    assert.equal(battle.fx(ctx.enemy).stages.spe, -1);
+    assert.equal(battle.fx(ctx.enemy).tarShot, true);
+    assert.match(battle.summarize(ctx.enemy), /TAR SHOT/);
+    assert.match(logs.at(-1), /weaker to Fire/);
+    battle.performMove(ctx, player, enemy, fire, () => {});
+    assert.equal(ctx.enemy.hp, 40);
+    battle.performMove(ctx, player, enemy, tar, (line) => logs.push(line));
+    assert.equal(battle.fx(ctx.enemy).stages.spe, -2);
+    assert.equal(logs.filter((line) => line.includes('weaker to Fire')).length, 1);
+    battle.performMove(ctx, player, enemy, fire, () => {});
+    assert.equal(ctx.enemy.hp, 0);
+    assert.equal(battle.tarShotMultiplier('fire', { types: ['water'] }), 1);
+    ctx.enemy.types = ['water'];
+    ctx.enemy.hp = 100;
+    battle.performMove(ctx, player, enemy, fire, () => {});
+    assert.equal(ctx.enemy.hp, 90);
+
+    const math = Object.create(Math);
+    math.random = () => 0.99;
+    const boss = { id: 42, name: 'Boss' };
+    const raid = vm.createContext({
+      Math: math, battleFx: battle, WORLD_BOSS_POOL: [], WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1,
+      WORLD_BOSS_DEFENSE_MULTIPLIER: 3, EMOJIS: {}, worldBossDefenceDrops: new Map(),
+      getWorldBossTeamMoves: (team) => team.map((entry) => ({
+        pokemon: entry, teamIndex: 0, types: ['normal'], moves: [fire],
+      })),
+      getHeldItemMoveType: (_name, type) => type, isPlateItem: () => false,
+      getHeldItemDamageMultiplier: () => 1, typeEffectiveness: ctx.typeEff,
+      CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(),
+      applyWorldBossDamage: (_userId, _bossId, damage) => ({ damage, defeated: false, boss }),
+    });
+    vm.runInContext(extract(indexSource, 'function runWorldBossMove(', '\nfunction runWorldBossCounterattack('), raid);
+    const target = { ...mon('Boss', ['grass']), ability: null };
+    const attacker = { ...mon('Raider', ['normal']), atk_iv: 15, ability: null };
+    const damage = () => raid.runWorldBossMove('user', [attacker], boss, 0, 0, 1, attacker, target,
+      { field: battle.createField(), turn: 1 }).damage;
+    const normal = damage();
+    battle.fx(target).tarShot = true;
+    assert.equal(damage(), normal * 2);
+    target.types = ['water'];
+    const soaked = damage();
+    battle.fx(target).tarShot = false;
+    assert.ok(Math.abs(soaked - damage() * 2) <= 1);
+    battle.fx(target).tarShot = true;
+    battle.onSwitchOut(ctx, target, 'player');
+    assert.equal(battle.fx(target).tarShot, false);
+  } finally { Math.random = originalRandom; }
+});
+
 test('Focus Energy stacks critical stages, respects abilities, and passes or clears on switching', () => {
   const ctx = battleContext();
   const player = { mon: ctx.player, side: 'player' };
@@ -6895,6 +7054,109 @@ test('World Boss defense summary combines duplicated stages and clamps them to s
     context.formatWorldBossStageSummary('Sp. Def -3', { spdef: -4 }),
     'Sp. Def -6'
   );
+});
+
+test('World Boss damage uses the same capped defense stages shown on the panel', () => {
+  const math = Object.create(Math);
+  math.random = () => 0.01;
+  const move = { name: 'Stored Power', type: 'psychic', power: 20, category: 'special', accuracy: 100 };
+  const pokemon = { ...mon('Mega Mewtwo Y', ['psychic']), id: 1, team_slot: 1, level: 100, atk: 100, atk_iv: 15 };
+  const boss = { id: 42, name: 'Rillaboom Gmax' };
+  const ctx = vm.createContext({
+    Math: math, battleFx: battle, WORLD_BOSS_POOL: [], WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1,
+    WORLD_BOSS_DEFENSE_MULTIPLIER: 3, EMOJIS: {},
+    getWorldBossTeamMoves: (team) => team.map((entry) => ({
+      pokemon: entry, teamIndex: 0, types: entry.types, moves: [move],
+    })),
+    getHeldItemMoveType: (_name, type) => type, isPlateItem: () => false,
+    getHeldItemDamageMultiplier: () => 1, typeEffectiveness: () => 1,
+    CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(),
+    applyWorldBossDamage: (_userId, _bossId, damage) => ({ damage, defeated: false, boss }),
+  });
+  vm.runInContext(extract(indexSource, 'function getWorldBossBattle(', '\nconst WORLD_BOSS_PROGRESS_INTERVAL_MS'), ctx);
+  vm.runInContext(extract(indexSource, 'function formatWorldBossStageSummary(', '\nfunction createWorldBossPanelEmbed('), ctx);
+  const damageMultiplier = extract(indexSource, '        const attackFx = battleFx.fx(bs.mon);',
+    '\n        if (chosenMove) { attackFx.protectStreak');
+  const attack = (battleStage, raiderStage, focus = 0, category = 'special', bossName = boss.name) => {
+    const player = { ...pokemon };
+    const enemy = { ...mon(bossName, ['grass']) };
+    battle.fx(player).stages = { atk: 6, def: 6, spa: 6, spdef: 6, spe: 6, acc: 6, eva: 6 };
+    battle.fx(player).focus = focus;
+    const key = category === 'special' ? 'spdef' : 'def';
+    battle.fx(enemy).stages[key] = battleStage;
+    ctx.chosenMove = { ...move, category };
+    ctx.bs = { mon: player, boss: enemy, field: battle.createField() };
+    ctx.bossId = boss.id;
+    ctx.raiderStage = raiderStage;
+    ctx.key = key;
+    vm.runInContext('worldBossDefenceDrops.set(`${bossId}:user`, { def: 0, spdef: 0, [key]: raiderStage });', ctx);
+    const multiplier = vm.runInContext(`(() => { ${damageMultiplier}\n return damageMult; })()`, ctx);
+    const fight = { field: ctx.bs.field, turn: 1 };
+    const result = ctx.runWorldBossMove('user', [pokemon], { ...boss, name: bossName }, 0, 0, multiplier, player, enemy, fight);
+    assert.match(result.battleLog[0], /CRITICAL HIT/);
+    return result.damage;
+  };
+  const baseline = attack(0, 0);
+  const capped = attack(-6, 0);
+  assert.ok(Math.abs(capped - baseline * 4) <= 3);
+  assert.equal(attack(-3, -3), capped);
+  assert.equal(attack(0, -6), capped);
+  assert.equal(attack(-6, -6), capped);
+  assert.equal(attack(-6, -6, 4, 'special', 'Shiny Rillaboom Gmax'), capped);
+  assert.ok(Math.abs(attack(-3, -1) - baseline * 3) <= 3);
+  assert.equal(attack(-6, -6, 4, 'physical'), attack(-6, 0, 0, 'physical'));
+  assert.equal(ctx.formatWorldBossStageSummary('Sp. Def -6', { spdef: -6 }), 'Sp. Def -6');
+});
+
+test('Acid Spray keeps lowering a World Boss with positive Special Defense to -6', () => {
+  const math = Object.create(Math);
+  math.random = () => 0.5;
+  const acid = { name: 'Acid Spray', type: 'poison', power: 40, category: 'special', accuracy: 100 };
+  const pokemon = { ...mon('Octillery', ['water']), id: 1, team_slot: 1, level: 100, atk: 100, atk_iv: 15 };
+  const boss = { id: 42, name: 'Eternatus-Eternamax' };
+  const target = { ...mon(boss.name, ['poison', 'dragon']), ability: 'Pressure' };
+  const ctx = vm.createContext({
+    Math: math, battleFx: battle, WORLD_BOSS_POOL: [], WORLD_BOSS_PLAYER_DAMAGE_MULTIPLIER: 1,
+    WORLD_BOSS_DEFENSE_MULTIPLIER: 3, EMOJIS: {}, worldBossDefenceDrops: new Map(),
+    getWorldBossTeamMoves: (team) => team.map((entry) => ({
+      pokemon: entry, teamIndex: 0, types: entry.types, moves: [acid],
+    })),
+    getHeldItemMoveType: (_name, type) => type, isPlateItem: () => false,
+    getHeldItemDamageMultiplier: () => 1, typeEffectiveness: () => 0.5,
+    CHOICE_ATTACK_ITEMS: new Set(), CHOICE_SPECIAL_ATTACK_ITEMS: new Set(),
+    applyWorldBossDamage: (_userId, _bossId, damage) => ({ damage, defeated: false, boss }),
+  });
+  vm.runInContext(extract(indexSource, 'function runWorldBossMove(', '\nfunction runWorldBossCounterattack('), ctx);
+  vm.runInContext(extract(indexSource, 'function formatWorldBossStageSummary(', '\nfunction createWorldBossPanelEmbed('), ctx);
+  const field = battle.createField();
+  const fight = { ...battleContext(), worldBoss: true, field, player: pokemon, enemy: target };
+  for (let i = 0; i < 3; i += 1) {
+    battle.performMove(fight, { mon: target, side: 'enemy' }, { mon: pokemon, side: 'player' },
+      { name: 'Cosmic Power', power: 0, category: 'status' }, () => {});
+  }
+  assert.equal(battle.fx(target).stages.spdef, 3);
+  const attack = () => ctx.runWorldBossMove('user', [pokemon], boss, 0, 0,
+    1 / battle.stageMult(battle.fx(target).stages.spdef), pokemon, target, fight);
+  const displayed = () => ctx.formatWorldBossStageSummary(battle.summarize(target), ctx.worldBossDefenceDrops.get('42:user'));
+  for (const [stage, damageText] of [[1, /harshly fell/], [-1, /harshly fell/], [-3, /harshly fell/]]) {
+    const hit = attack();
+    assert.match(hit.battleLog[0], damageText);
+    assert.match(displayed(), new RegExp(`Sp\\. Def ${stage > 0 ? '\\+' : ''}${stage}$`));
+  }
+  assert.equal(ctx.worldBossDefenceDrops.get('42:user').spdef, -6);
+  assert.match(attack().battleLog[0], /harshly fell/);
+  assert.match(displayed(), /Sp\. Def -5$/);
+  assert.equal(ctx.worldBossDefenceDrops.get('42:user').spdef, -8);
+  assert.match(attack().battleLog[0], /Sp\. Def of the boss fell/);
+  assert.match(displayed(), /Sp\. Def -6$/);
+  assert.equal(ctx.worldBossDefenceDrops.get('42:user').spdef, -9);
+  assert.doesNotMatch(attack().battleLog[0], /fell/);
+  assert.equal(ctx.worldBossDefenceDrops.get('42:user').spdef, -9);
+  battle.performMove(fight, { mon: target, side: 'enemy' }, { mon: pokemon, side: 'player' },
+    { name: 'Cosmic Power', power: 0, category: 'status' }, () => {});
+  assert.match(displayed(), /Sp\. Def -5$/);
+  assert.match(attack().battleLog[0], /Sp\. Def of the boss fell/);
+  assert.match(displayed(), /Sp\. Def -6$/);
 });
 
 test('rare-spawn channels receive local catches and optionally subscribe globally', async () => {
@@ -10299,6 +10561,99 @@ test('hourly World Bosses queue instead of replacing a user-spawned boss', () =>
   assert.deepEqual(savedQueues, [[12]]);
   assert.equal(queueChecks, 1);
   assert.equal(ctx.handleHourlyBoss({ spawned_by: null, name: 'Hourly Boss' }, { id: 13 }), 'replace');
+});
+
+test('team give and take select the requested Smeargle variant without equipping its shiny copy', async () => {
+  const { getPokemonDexNumbers, getGoldenDexNumber, isGoldenDexNumber, isGoldenFormSupported } = require('../pokemon-dex-numbers');
+  const forms = require('../data/pokemon-catalog.json').filter((pokemon) => pokemon.slug === 'smeargle');
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY, buddy_catch_id INTEGER);
+      INSERT INTO users VALUES ('user', NULL);
+      CREATE TABLE pokemon_forms (id INTEGER, species_id INTEGER, species_name TEXT, name TEXT, slug TEXT, is_default INTEGER, rarity TEXT);
+      CREATE TABLE catches (id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, name TEXT, is_shiny INTEGER,
+        is_golden INTEGER, in_team INTEGER, team_slot INTEGER, held_item TEXT);
+      CREATE TABLE user_items (user_id TEXT, item_name TEXT, amount INTEGER);
+      INSERT INTO user_items VALUES ('user', 'Nugget', 8);
+      INSERT INTO catches VALUES (1, 'user', 235, 'Smeargle', 0, 0, 1, 1, NULL),
+        (2, 'user', 235, 'Smeargle', 1, 0, 1, 2, NULL),
+        (3, 'user', 235, 'Smeargle', 0, 1, 0, NULL, NULL);
+    `);
+    const form = forms[0];
+    db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(form.id, form.species_id, form.species_name, form.name, form.slug, form.is_default, form.rarity);
+    const dexNumbers = getPokemonDexNumbers(forms);
+    assert.deepEqual(dexNumbers.get(235), { dexNumber: 235, shinyDexNumber: 1235 });
+    const replies = [];
+    const ctx = vm.createContext({
+      db, userId: 'user', PREFIX: '.', action: 'give',
+      message: { reply: (value) => { replies.push(value); return value; } },
+      getPokemonDexNumbersForForms: () => dexNumbers, getGoldenDexNumber, isGoldenDexNumber, isGoldenFormSupported,
+      assertUserId: () => {}, sortedNameWords: (name) => String(name || '').toLowerCase().split(/\s+/).sort().join(' '),
+      findUserItemName: (query) => query.toLowerCase() === 'nugget' ? 'Nugget' : null,
+      findBox: () => null, getUserTeam: () => db.prepare('SELECT * FROM catches WHERE in_team = 1').all(),
+      getUser: () => ({}), getResearchHeldItemError: () => null,
+      teamPokemonLabel: (pokemon) => `${pokemon.is_shiny ? 'Shiny ' : pokemon.is_golden ? 'Golden ' : ''}${pokemon.name}`,
+      syncDuplicateCatchState: (userId, catchId) => {
+        const row = db.prepare('SELECT * FROM catches WHERE id = ? AND user_id = ?').get(catchId, userId);
+        db.prepare('UPDATE catches SET held_item = ? WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ?')
+          .run(row.held_item, userId, row.pokemon_id, row.is_shiny, row.is_golden);
+      },
+      takeUserItem: () => {
+        db.prepare('UPDATE user_items SET amount = amount - 1 WHERE user_id = ? AND item_name = ?').run('user', 'Nugget');
+        return true;
+      },
+      addUserItem: () => {
+        db.prepare('UPDATE user_items SET amount = amount + 1 WHERE user_id = ? AND item_name = ?').run('user', 'Nugget');
+      },
+      findEvolutionItem: () => null, findBattleHeldItem: () => null, EVOLUTION_ITEMS: {}, BATTLE_HELD_ITEM_NAMES: new Set(['Nugget']),
+      TEAM_MEDALLION_ITEM: 'Team Medallion', FACTION_NON_HOLDABLE_ITEMS: new Set(), VITAMIN_ITEMS: {},
+    });
+    vm.runInContext(extract(dbSource, 'function findOwnedPokemonRows(', '\nfunction setUserPokemonLockByQuery('), ctx);
+    vm.runInContext(extract(dbSource, 'function unholdEvolutionItem(', '\nfunction evolvePokemonWithItem('), ctx);
+    vm.runInContext(`async function run(args) {
+      ${extract(indexSource, "      if (action === 'take') {", "\n      if (action === 'add' || action === 'remove') {")}
+    }`, ctx);
+    ctx.findBattleHeldItem = (query) => query.toLowerCase() === 'nugget' ? 'Nugget' : null;
+    const run = async (action, ...args) => {
+      ctx.action = action;
+      await ctx.run([action, ...args]);
+      return replies.at(-1);
+    };
+    const held = () => db.prepare('SELECT id, held_item FROM catches ORDER BY id').all().map((row) => row.held_item);
+    const inventory = () => db.prepare('SELECT amount FROM user_items').get().amount;
+
+    for (const [query, expected] of [['235', [1]], ['1235', [2]], ['9235', [3]]]) {
+      assert.deepEqual(Array.from(ctx.findUserPokemonMatches('user', query), (row) => row.id), expected, query);
+    }
+    assert.match(await run('give', 'nugget', '235'), /Gave.*Smeargle/);
+    assert.deepEqual(held(), ['Nugget', null, null]);
+    assert.equal(inventory(), 7);
+    assert.match(await run('give', 'nugget', '235'), /already holding/);
+    assert.match(await run('give', 'nugget', 'dex', '235'), /already holding/);
+    assert.equal(inventory(), 7);
+    assert.match(await run('give', 'nugget', '1235'), /Shiny Smeargle/);
+    assert.deepEqual(held(), ['Nugget', 'Nugget', null]);
+    assert.match(await run('take', 'nugget', '235'), /Took.*Smeargle/);
+    assert.deepEqual(held(), [null, 'Nugget', null]);
+    assert.match(await run('give', 'nugget', 'Smeargle'), /Gave.*Smeargle/);
+    assert.deepEqual(held(), ['Nugget', 'Nugget', null]);
+    assert.match(await run('take', 'nugget', '1235'), /Took.*Smeargle/);
+    assert.deepEqual(held(), ['Nugget', null, null]);
+    assert.match(await run('give', 'nugget', 'shiny', 'Smeargle'), /Shiny Smeargle/);
+    assert.match(await run('give', 'nugget', 'golden', 'Smeargle'), /Golden Smeargle/);
+    assert.deepEqual(held(), ['Nugget', 'Nugget', 'Nugget']);
+    assert.match(await run('give', 'nugget', '9235'), /already holding/);
+
+    db.prepare('UPDATE catches SET held_item = NULL').run();
+    assert.match(await run('give', 'nugget', '2'), /Shiny Smeargle/);
+    assert.deepEqual(held(), [null, 'Nugget', null]);
+    db.prepare('DELETE FROM catches WHERE id = 1').run();
+    assert.match(await run('give', 'nugget', '235'), /don't own/);
+    assert.deepEqual(held(), ['Nugget', null]);
+    assert.equal(inventory(), 4);
+  } finally { db.close(); }
 });
 
 test('held-item list groups all owned Pokémon by item and pages without counting shared copies twice', async () => {

@@ -6290,14 +6290,14 @@ function findUserPokemonMatches(userId, query) {
     if (!Number.isSafeInteger(dexQuery) || dexQuery <= 0) return [];
     const dexNumbers = getPokemonDexNumbersForForms();
     return catches.filter((pokemon) => {
-      const numbers = dexNumbers.get(pokemon.pokemon_id);
-      return pokemon.form_species === dexQuery
-        || (isGoldenFormSupported(
+      if (pokemon.is_golden) {
+        return isGoldenFormSupported(
           pokemon.form_species, pokemon.form_slug, Boolean(pokemon.form_default)
-        )
-          && getGoldenDexNumber(pokemon.form_species, pokemon.form_slug) === dexQuery)
-        || numbers?.dexNumber === dexQuery
-        || numbers?.shinyDexNumber === dexQuery;
+        ) && getGoldenDexNumber(pokemon.form_species, pokemon.form_slug) === dexQuery;
+      }
+      if (isGoldenDexNumber(dexQuery)) return false;
+      const numbers = dexNumbers.get(pokemon.pokemon_id);
+      return (pokemon.is_shiny ? numbers?.shinyDexNumber : numbers?.dexNumber) === dexQuery;
     });
   }
 

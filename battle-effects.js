@@ -58,9 +58,11 @@ const EFFECTS = {
   flash: D({ acc: -1 }), kinesis: D({ acc: -1 }), 'sweet-scent': D({ eva: -2 }), 'feather-dance': D({ atk: -2 }), charm: D({ atk: -2 }),
   'baby-doll-eyes': D({ atk: -1 }), 'fake-tears': D({ spdef: -2 }), 'metal-sound': D({ spdef: -2 }, { sound: true }),
   'cotton-spore': D({ spe: -2 }, { powder: true }), 'eerie-impulse': D({ spa: -2 }), captivate: D({ spa: -2 }, { oppositeGender: true }),
-  'noble-roar': D({ atk: -1, spa: -1 }, { sound: true }), tickle: D({ atk: -1, def: -1 }), confide: D({ spa: -1 }, { sound: true }),
-  'play-nice': D({ atk: -1 }), 'tearful-look': D({ atk: -1, spa: -1 }), 'parting-shot': D({ atk: -1, spa: -1 }, { sound: true }),
-  'tar-shot': D({ spe: -1 }), 'spicy-extract': { foe: true, sure: true, stages: { atk: 2, def: -2 } },
+  'noble-roar': D({ atk: -1, spa: -1 }, { sound: true }), tickle: D({ atk: -1, def: -1 }),
+  confide: D({ spa: -1 }, { sound: true, sure: true, bypassProtect: true }),
+  'play-nice': D({ atk: -1 }), 'tearful-look': D({ atk: -1, spa: -1 }, { sure: true, bypassProtect: true }),
+  'parting-shot': D({ atk: -1, spa: -1 }, { sound: true }),
+  'tar-shot': D({ spe: -1 }, { tarShot: true }), 'spicy-extract': { foe: true, sure: true, stages: { atk: 2, def: -2 } },
   memento: D({ atk: -2, spa: -2 }, { selfFaint: true }), 'strength-sap': D({ atk: -1 }, { sapHeal: true }),
   'venom-drench': D({ atk: -1, spa: -1, spe: -1 }, { needsPoison: true }), 'toxic-thread': D({ spe: -1 }, { status: 'psn' }),
   octolock: { foe: true, onFoe: true, flag: 'octolock', text: 'is locked in an octopus grip!' },
@@ -289,11 +291,11 @@ function stageText(delta, label, name) {
   return `${name}'s ${label} ${size >= 3 ? 'severely fell' : size === 2 ? 'harshly fell' : 'fell'}!`;
 }
 
-function changeStage(ctx, mon, side, key, delta, L, fromFoe = false) {
+function changeStage(ctx, mon, side, key, delta, L, fromFoe = false, bypassSubstitute = false) {
   const f = fx(mon);
   if (fromFoe && delta < 0) {
     if (ctx.field.sides[side].mist > 0) { L(`${mon.name} is protected by Mist!`); return false; }
-    if (f.sub > 0) return false;
+    if (f.sub > 0 && !bypassSubstitute) return false;
     if (AB.blocksStatDrop(mon, key)) { L(`${mon.name}'s **${mon.ability}** prevents its ${STAGE_NAMES[key]} from being lowered!`); return false; }
   }
   delta = AB.adjustStageDelta(mon, delta);
@@ -462,6 +464,7 @@ function onSwitchOut(ctx, mon, side) {
   f.disabledMoves = {};
   f.disableAppliedTurn = null;
   f.miracleEye = false;
+  f.tarShot = false;
   f.focus = 0;
   f.confuse = 0;
   for (const key of STAGE_KEYS) f.stages[key] = 0;
@@ -500,6 +503,10 @@ function applyFlinchEffect(attacker, defender, move, hitCount, L) {
 }
 
 function typeEffOf(ctx, type, types) { return ctx.typeEff ? ctx.typeEff(type, types) : 1; }
+
+function tarShotMultiplier(type, target) {
+  return type === 'fire' && target && fx(target).tarShot ? 2 : 1;
+}
 
 function miracleEyeTypes(type, types, target) {
   return type === 'psychic' && target && fx(target).miracleEye
@@ -577,7 +584,8 @@ function applyDamageMove(ctx, A, B, move, L, depth = 0) {
   defTypes = miracleEyeTypes(type, defTypes, t);
   if (ctx.field.gravity > 0 && type === 'ground') defTypes = defTypes.filter((x) => x !== 'flying');
   const levitating = (tf.magnetRise > 0 || tf.telekinesis > 0) && ctx.field.gravity <= 0;
-  const eff = (type === 'ground' && levitating) ? 0 : typeEffOf(ctx, type, defTypes);
+  const tarShot = tarShotMultiplier(type, t);
+  const eff = (type === 'ground' && levitating) ? 0 : typeEffOf(ctx, type, defTypes) * tarShot;
   if (AB.absorb(AH, ctx, A, B, move, type, eff, L)) return;
   if (slug(move.name) === 'spectral-thief' && eff > 0) {
     const stolen = Object.entries(tf.stages)
@@ -594,6 +602,7 @@ function applyDamageMove(ctx, A, B, move, L, depth = 0) {
   let calcMove = { ...move, type };
   calcMove.power = effectivePower(move, f.stages, ctx.field, ctx.turn) * fieldMovePowerMultiplier(move, t, ctx.field);
   let dmg = eff === 0 ? 0 : ctx.calc(calcMove, atk, def, defTypes);
+  if (dmg > 0) dmg *= tarShot;
   const rolledHits = getMultiHitCount(move.name, m.held_item);
   const hitCount = ctx.worldBoss ? 1 : m.held_item === 'Loaded Dice' ? rolledHits : AB.multiHitCount(m, rolledHits);
   if (dmg > 0) dmg *= hitCount;
@@ -810,16 +819,18 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
   const lowersBossStats = Object.values(eff.drop || {}).some((delta) => delta < 0);
   if (ctx.worldBoss && B.side === 'enemy' && targetsWorldBoss && key !== 'simple-beam'
       && !eff.abilityUser && !(eff.abilitySwap && t.ability) && !lowersBossStats
-      && eff.flag !== 'octolock' && eff.flag !== 'miracleEye') {
+      && key !== 'entrainment' && key !== 'soak' && eff.flag !== 'octolock' && eff.flag !== 'miracleEye') {
     L(`It doesn't affect ${t.name}...`);
     return;
   }
   if (foeTarget) {
-    if (tf.protect && tf.protect !== 'endure' && tf.protect !== 'quick') { L(`${t.name} protected itself!`); return; }
+    if (tf.protect && tf.protect !== 'endure' && tf.protect !== 'quick'
+        && (!eff.bypassProtect || tf.protect === 'crafty')) { L(`${t.name} protected itself!`); return; }
     if (tf.sub > 0 && !SOUND_MOVES.has(key) && ((!eff.sure && !eff.flag) || key === 'octolock')) { L('But it failed!'); return; }
     if (key === 'octolock' && t.types.includes('ghost')) { L(`It doesn't affect ${t.name}...`); return; }
     if (eff.powder && t.types.includes('grass')) { L(`It doesn't affect ${t.name}...`); return; }
     if (eff.groundImmune && t.types.includes('ground')) { L(`It doesn't affect ${t.name}...`); return; }
+    if (eff.sound && AB.has(t, 'soundproof')) { L(`${t.name}'s **${t.ability}** prevents sound-based moves!`); return; }
     if (!eff.sure && !f.sureHit && !(key === 'toxic' && m.types.includes('poison'))
         && move.accuracy && move.accuracy < 101) {
       const chance = move.accuracy * moveAccuracyMultiplier(m, t, move, ctx.field);
@@ -833,7 +844,7 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     const locked = (mon) => UNCHANGEABLE_ABILITIES.has(AB.abilitySlug(mon.ability));
     const copying = eff.abilityTarget === 'copy' || eff.abilityUser === 'copy';
     const bossCanReceiveAbility = ctx.worldBoss && B.side === 'enemy'
-      && typeof eff.abilityTarget === 'string' && !copying;
+      && typeof eff.abilityTarget === 'string' && (!copying || key === 'entrainment');
     if (ctx.worldBoss && B.side === 'enemy' && eff.abilityUser && !t.ability) {
       L('Role Play failed: this World Boss has no ability to copy.');
       return;
@@ -932,10 +943,16 @@ function applyStatusMove(ctx, A, B, move, L, depth = 0) {
     } else {
       const before = t.hp;
       const attackBefore = baseStat(t, 'atk') * stageMult(tf.stages.atk);
-      for (const [k, v] of Object.entries(eff.drop)) changeStage(ctx, t, B.side, k, v, L, true);
+      for (const [k, v] of Object.entries(eff.drop)) {
+        changeStage(ctx, t, B.side, k, v, L, true, Boolean(eff.sure || eff.sound));
+      }
       if (eff.sapHeal) healMon(m, attackBefore, L);
       void before;
     }
+  }
+  if (eff.tarShot && !tf.tarShot) {
+    tf.tarShot = true;
+    L(`${t.name} became weaker to Fire-type moves!`);
   }
   if (eff.status) inflictStatus(ctx, t, B.side, eff.status, L, { sourceSide: A.side });
   if (eff.confuse) {
@@ -1511,7 +1528,7 @@ module.exports = {
   battleGender,
   EFFECTS, slug, fx, createField, runTurn, runSwitchTurn, resumeBatonTurn, runAction, endOfTurn, onSwitchIn, onSwitchOut, activateGainedAbility, isOctolocked, chooseEnemyMove, buildEnemyMoves, isUseful,
   applyStatusMove, canAct, performMove, recordMoveUse, applyMaxMoveFieldEffect, effectivePower, fieldMovePowerMultiplier, fieldMoveAccuracy, fieldDamageMultiplier,
-  stageMult, damageStats, evBonus, miracleEyeTypes, moveAccuracyMultiplier, applyFlinchEffect, healMon, STAGE_KEYS, STAGE_NAMES,
+  stageMult, damageStats, evBonus, miracleEyeTypes, tarShotMultiplier, moveAccuracyMultiplier, applyFlinchEffect, healMon, STAGE_KEYS, STAGE_NAMES,
   DAMAGE_STAT_DROPS, DAMAGE_SELF_BOOSTS, DRAIN_MOVES, RECHARGE_MOVES, takeBatonState, giveBatonState, cureStatus,
   summarize(mon) {
     const f = fx(mon);
@@ -1524,6 +1541,7 @@ module.exports = {
     if (f.leech) parts.push('SEEDED');
     if (f.sub > 0) parts.push('SUB');
     if (f.miracleEye) parts.push('IDENTIFIED');
+    if (f.tarShot) parts.push('TAR SHOT');
     if (f.focus) parts.push(`CRIT +${f.focus}`);
     const stages = STAGE_KEYS.filter((k) => f.stages[k]).map((k) => `${STAGE_NAMES[k]} ${f.stages[k] > 0 ? '+' : ''}${f.stages[k]}`);
     return [...parts, ...stages].join(' · ');

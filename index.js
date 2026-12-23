@@ -7586,6 +7586,12 @@ function getWorldBossBattle(playerState, boss) {
       },
     };
     if (shared) {
+      if (!shared.types) shared.types = playerState.battle.boss.types;
+      Object.defineProperty(playerState.battle.boss, 'types', {
+        get: () => shared.types,
+        set: (types) => { shared.types = types; },
+        enumerable: true,
+      });
       if (shared.fx) playerState.battle.boss.fx = shared.fx;
       else shared.fx = battleFx.fx(playerState.battle.boss);
       Object.defineProperty(playerState.battle.boss, 'ability', {
@@ -7660,7 +7666,7 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
   const bossFx = bossMon && battleFx.fx(bossMon);
   const effectiveness = moveType === 'ground' && abilityCtx?.field.gravity <= 0
     && (bossFx?.magnetRise > 0 || bossFx?.telekinesis > 0)
-    ? 0 : typeEffectiveness(moveType, defenderTypes);
+    ? 0 : typeEffectiveness(moveType, defenderTypes) * battleFx.tarShotMultiplier(moveType, bossMon);
   if (effectiveness === 0) {
     return { error: 'no_effect', pokemon, move };
   }
@@ -7697,17 +7703,21 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
   const dropKey = `${boss.id}:${userId}`;
   const defKey = move.category === 'special' ? 'spdef' : 'def';
   const bossStages = worldBossDefenceDrops.get(dropKey) || { def: 0, spdef: 0 };
-  const defenceMult = 1 / battleFx.stageMult(bossStages[defKey]);
+  const battleDefenceStage = bossMon ? battleFx.fx(bossMon).stages[defKey] || 0 : 0;
+  const combinedDefenceStage = Math.max(-6, Math.min(6, battleDefenceStage + (bossStages[defKey] || 0)));
+  const defenceMult = battleFx.stageMult(battleDefenceStage) / battleFx.stageMult(combinedDefenceStage);
   const statDrop = battleFx.DAMAGE_STAT_DROPS[battleFx.slug(move.name)];
   let dropText = '';
   if (statDrop && Math.random() * 100 < statDrop[0]) {
     for (const [key, delta] of Object.entries(statDrop[1])) {
       if (key === 'def' || key === 'spdef') {
         const adjusted = bossMon ? battleFx.abilities.adjustStageDelta(bossMon, delta) : delta;
-        const previous = bossStages[key];
-        bossStages[key] = Math.max(-6, Math.min(6, previous + adjusted));
-        if (bossStages[key] !== previous) {
-          dropText += ` ${key === 'def' ? 'Defense' : 'Sp. Def'} of the boss ${bossStages[key] < previous ? `${Math.abs(adjusted) >= 2 ? 'harshly ' : ''}fell` : 'rose'}!`;
+        const battleStage = bossMon ? battleFx.fx(bossMon).stages[key] || 0 : 0;
+        const previous = Math.max(-6, Math.min(6, battleStage + (bossStages[key] || 0)));
+        const next = Math.max(-6, Math.min(6, previous + adjusted));
+        if (next !== previous) {
+          bossStages[key] = next - battleStage;
+          dropText += ` ${key === 'def' ? 'Defense' : 'Sp. Def'} of the boss ${next < previous ? `${previous - next >= 2 ? 'harshly ' : ''}fell` : 'rose'}!`;
         }
       } else if (bossMon && bossMon.fx?.stages && key in bossMon.fx.stages) {
         const bossFxStages = bossMon.fx.stages;
@@ -7829,7 +7839,7 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
     const playerFx = battleFx.fx(bs.mon);
     const bossEffectiveness = bossMoveType === 'ground' && bs.field.gravity <= 0
       && (playerFx.magnetRise > 0 || playerFx.telekinesis > 0)
-      ? 0 : typeEffectiveness(bossMoveType, playerTypes);
+      ? 0 : typeEffectiveness(bossMoveType, playerTypes) * battleFx.tarShotMultiplier(bossMoveType, bs.mon);
     const bossSay = (text) => attack.battleLog.push(text);
     if (battleFx.canAct(bossCtx, { ...bossActor, move: bossMove }, { ...playerActor, move: bossMove }, bossMove, bossSay)) {
       battleFx.fx(bs.boss).lastMove = bossMove;
@@ -7874,7 +7884,8 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
           bossAtk,
           playerDef,
           playerTypes
-        ) * WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER * (screened && !critical ? 0.5 : 1) * criticalMultiplier * abilityDefence));
+        ) * battleFx.tarShotMultiplier(bossMoveType, bs.mon) * WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER
+          * (screened && !critical ? 0.5 : 1) * criticalMultiplier * abilityDefence));
         if (protectedByMove && protectedByMove !== 'endure' && protectedByMove !== 'crafty') {
           attack.battleLog.push(`**${currentBoss.name}** used **${bossMove.name}**, but **${bs.mon.name}** protected itself!`);
         } else {
@@ -17192,7 +17203,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}team add [shiny|golden] <Pokémon name|Pokédex number> <slot 1-3>\`\n` +
             `• \`${PREFIX}team remove <slot 1-3>\`\n` +
             `• \`${PREFIX}team expshare on|off\` — Toggle Exp. Share\n` +
-            `• \`${PREFIX}team give <item> <slot|name>\` — Give an item to a team Pokémon\n` +
+            `• \`${PREFIX}team give <item> <slot|name|Pokédex number>\` — Give an item to a team Pokémon\n` +
             `• \`${PREFIX}team take <item> <Pokémon name|Pokédex number>\` — Take a held item back`,
         },
         battle: {
@@ -17333,7 +17344,7 @@ async function handleMessageCreate(message) {
             `\`${PREFIX}move swap <slot> <slot>\` swaps two equipped moves\n` +
             `• \`${PREFIX}team add [shiny|golden] <Pokédex number|name> <slot 1-3>\` / \`${PREFIX}team remove <slot 1-3>\` — Manage your three team slots\n` +
             `• \`${PREFIX}team expshare on|off\` — Toggle your purchased Exp. Share for the active team\n` +
-            `• \`${PREFIX}team give <item> <slot|name>\` — Give an item to a Pokémon on your team\n` +
+            `• \`${PREFIX}team give <item> <slot|name|Pokédex number>\` — Give an item to a Pokémon on your team\n` +
             `• \`${PREFIX}team take <item> <Pokémon name|Pokédex number>\` — Return its held item to your inventory\n` +
             `  Filter with \`${PREFIX}box fav\`, \`${PREFIX}box shiny\`, \`${PREFIX}box <rarity>\`, or \`${PREFIX}box type <type>\`\n` +
             `  Favorite Pokédex numbers with \`${PREFIX}box fav <number|all>\`; use a region or \`${PREFIX}box @user\` to filter/view\n` +
@@ -25610,7 +25621,8 @@ async function handleMessageCreate(message) {
         if (slot !== null) {
           targetMon = team.find((pokemon) => pokemon.team_slot === slot);
         } else {
-          const matches = findUserPokemonMatches(userId, dexQuery);
+          const matches = findOwnedPokemonRows(userId, dexQuery)
+            .sort((first, second) => second.id - first.id);
           targetMon = matches.find((pokemon) => !pokemon.held_item) || matches[0];
         }
         if (!targetMon) {
