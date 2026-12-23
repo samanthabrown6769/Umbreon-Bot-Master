@@ -699,7 +699,7 @@ function getChanceFromFlooredOdds(chance) {
   return 1 / Math.max(1, flooredDenominator);
 }
 
-const EVENT_SPAWN_ODDS = 300;
+const EVENT_SPAWN_ODDS = 500;
 function getEventSpawnChance(
   roleChanceBoost = 0, patreonEventPct = 0, shinyBonusActive = false, incenseActive = false, incenseBoost = 1.1
 ) {

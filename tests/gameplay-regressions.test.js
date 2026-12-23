@@ -6692,14 +6692,16 @@ test('ordinary Legendary and event rolls apply their own base thresholds and boo
   assert.equal(ctx.chooseEncounterRarity('normal', true, 0), 'Legendary');
   roll = 1 / 250;
   assert.equal(ctx.chooseEncounterRarity('normal', true, 0), 'Common');
-  assert.equal(ctx.getEventSpawnChance(), 1 / 300);
-  assert.equal(ctx.getEventSpawnChance(5), 1.05 / 300);
-  assert.equal(ctx.getEventSpawnChance(0, 5), 1.05 / 300);
-  assert.equal(ctx.getEventSpawnChance(0, 30), 1.3 / 300);
-  assert.equal(ctx.getEventSpawnChance(0, 0, true), 1.25 / 300);
-  assert.equal(ctx.getEventSpawnChance(0, 0, false, true), 1.1 / 300);
-  assert.equal(ctx.getEventSpawnChance(5, 30, true, true), 1.05 * 1.3 * 1.25 * 1.1 / 300);
-  assert.equal(ctx.getEventSpawnChance(30000), 1);
+  assert.equal(ctx.getEventSpawnChance(), 1 / 500);
+  assert.equal(ctx.getEventSpawnChance(5), 1.05 / 500);
+  assert.equal(ctx.getEventSpawnChance(0, 5), 1.05 / 500);
+  assert.equal(ctx.getEventSpawnChance(0, 30), 1.3 / 500);
+  assert.equal(ctx.getEventSpawnChance(0, 0, true), 1.25 / 500);
+  assert.equal(ctx.getEventSpawnChance(0, 0, false, true), 1.1 / 500);
+  assert.equal(ctx.getEventSpawnChance(5, 30, true, true), 1.05 * 1.3 * 1.25 * 1.1 / 500);
+  assert.equal(ctx.getEventSpawnChance(30000), 301 / 500);
+  assert.equal(ctx.getEventSpawnChance(49900), 1);
+  assert.equal(ctx.getEventSpawnChance(50000), 1);
   const shinyRate = 0.001 * 1.5 * (1 / (1 - 1 / 100));
   assert.equal(ctx.getChanceFromFlooredOdds(shinyRate), 1 / 660);
 });
@@ -8284,11 +8286,11 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     rolls = [chance, 0.5, 0, 1];
     return ctx.rollSpawn(pool, 'user', pool === 'water' ? rod : null, options);
   };
-  rolls = [1 / 300 - 1e-10, 0];
+  rolls = [1 / 500 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).id, 1);
-  rolls = [1 / 300 - 1e-10, 0];
+  rolls = [1 / 500 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, true);
-  rolls = [1 / 300, 0.5, 1];
+  rolls = [1 / 500, 0.5, 1];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, undefined);
   rolls = [ctx.getEventSpawnChance(5) - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 1);
@@ -8297,8 +8299,8 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   assert.equal(fishEvent(0.52).id, 2);
   assert.deepEqual(selectedWeights, [1 / 0.95, 1]);
   bonusActive = true;
-  assert.equal(eventAt(1.25 / 300 - 1e-12).isEventSpawn, true);
-  assert.equal(eventAt(1.25 / 300 + 1e-12).isEventSpawn, undefined);
+  assert.equal(eventAt(1.25 / 500 - 1e-12).isEventSpawn, true);
+  assert.equal(eventAt(1.25 / 500 + 1e-12).isEventSpawn, undefined);
   const boundary = 1.25 / (1.25 + 0.95);
   assert.equal(fishEvent(boundary - 1e-8).id, 1);
   assert.equal(fishEvent(boundary + 1e-8).id, 2);
@@ -8369,13 +8371,13 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   assert.ok(Math.abs(selectedWeights[0] - baseline * 1.05) < 1e-12);
   incense = true;
   for (const pool of ['land', 'water']) {
-    assert.equal(eventAt(1.1 / 300 - 1e-12, pool).isEventSpawn, true);
-    assert.equal(eventAt(1.1 / 300 + 1e-12, pool).isEventSpawn, undefined);
+    assert.equal(eventAt(1.1 / 500 - 1e-12, pool).isEventSpawn, true);
+    assert.equal(eventAt(1.1 / 500 + 1e-12, pool).isEventSpawn, undefined);
   }
   ctx.INCENSE_BOOST = 1.2;
-  assert.equal(eventAt(1.15 / 300).isEventSpawn, true);
+  assert.equal(eventAt(1.15 / 500).isEventSpawn, true);
   ctx.INCENSE_BOOST = 1.1;
-  assert.equal(eventAt(1.1 / 300 - 1e-12, 'water', { catchbot: true }).isEventSpawn, undefined);
+  assert.equal(eventAt(1.1 / 500 - 1e-12, 'water', { catchbot: true }).isEventSpawn, undefined);
   fishEvent(0);
   assert.ok(Math.abs(selectedWeights[0] - baseline * 1.1) < 1e-12);
   incense = false;
@@ -8408,7 +8410,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   bonusActive = false;
 
   // A non-event encounter above the base event threshold stays non-shiny.
-  rolls = [1 / 300 + 1e-10, 0.5, 0.001];
+  rolls = [1 / 500 + 1e-10, 0.5, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false);
   ticket = false;
   bonusActive = true;
