@@ -638,7 +638,7 @@ test('Explore catalog pools use matching types and exclude special and event-onl
   db.close();
 });
 
-test('Explore Legendary pools use matching default forms from Generations 1–4 and selected later grass types', () => {
+test('Explore Legendary pools keep the original pools and add matching later-generation sector Legendaries', () => {
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE pokemon_forms (
     id INTEGER, species_id INTEGER, species_name TEXT, name TEXT, rarity TEXT, types TEXT,
@@ -651,6 +651,7 @@ test('Explore Legendary pools use matching default forms from Generations 1–4 
   }
   const context = vm.createContext({
     db, Date, getExplorePoolType: data.getExplorePoolType, SPECIAL_SPAWN_RESERVED_SPECIES: [],
+    EXPLORE_LEGENDARIES: data.EXPLORE_LEGENDARIES,
     isEventOpen: () => false, halloweenEvent: {}, getEventPokemonKey: () => null,
   });
   vm.runInContext(extract('const exploreCatalogCache =', '\nconst EXPLORE_GOLDEN_CHANCE'), context);
@@ -666,10 +667,53 @@ test('Explore Legendary pools use matching default forms from Generations 1–4 
         && JSON.parse(row.types).includes(map));
     }
   }
+  for (const [map, ids] of Object.entries(data.EXPLORE_LEGENDARIES)) {
+    for (const id of ids) {
+      const row = entries(map).find((entry) => entry.species_id === id);
+      assert.ok(row, `${map}: ${id}`);
+      assert.equal(row.is_default, 1);
+      assert.equal(row.is_mythical, 0);
+      assert.ok(JSON.parse(row.types).includes(map), `${map}: ${id}`);
+    }
+  }
+  assert.deepEqual(entries('bug'), []);
+  assert.ok(entries('electric').some((row) => row.species_id === 894));
+  assert.ok(entries('normal').some((row) => row.species_id === 773));
+  assert.ok(entries('fairy').some((row) => row.species_id === 888));
+  assert.ok(!entries('electric').some((row) => row.species_id === 896));
   assert.throws(() => context.getExploreLegendaryEntries('invalid'), /Unknown Explore map/);
   context.SPECIAL_SPAWN_RESERVED_SPECIES.push('Kyogre');
   assert.ok(!entries('water').some((row) => row.species_name === 'Kyogre'));
+  context.SPECIAL_SPAWN_RESERVED_SPECIES.push('Regieleki');
+  assert.ok(!entries('electric').some((row) => row.species_name === 'Regieleki'));
   db.close();
+});
+
+test('all new Explore types feature matching Shinies and do not reserve them from other sources', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const { SPECIAL_SPAWN_RESERVED_SPECIES } = require('../db');
+  const reserved = new Set(SPECIAL_SPAWN_RESERVED_SPECIES);
+  const shinySources = vm.runInNewContext(`${extract('const EGG_HATCH_POOLS =', '\n// Paldea Legendaries')}
+    ; [...EGG_ONLY_SHINY_SPECIES, ...SWAP_ONLY_SHINY_SPECIES, ...FISH_ONLY_SHINY_SPECIES,
+      ...BOX_ONLY_SHINY_SPECIES.map((entry) => entry.name)]`);
+  const shinyReserved = new Set(shinySources);
+  const featured = new Set();
+  for (const sector of data.EXPLORE_SECTORS.filter(({ type }) => !data.EXPLORE_EXCLUSIVES[type])) {
+    const ids = data.EXPLORE_TYPE_SHINIES[sector.type];
+    assert.equal(ids.length, 3, sector.type);
+    for (const id of ids) {
+      const form = catalog.find((entry) => entry.is_default && entry.species_id === id);
+      assert.ok(JSON.parse(form.types).includes(sector.type), `${sector.type}: ${id}`);
+      assert.ok(!reserved.has(form.species_name), form.species_name);
+      assert.ok(!shinyReserved.has(form.species_name), form.species_name);
+      assert.ok(!data.EXPLORE_EXCLUSIVE_SHINY_IDS.has(id), form.species_name);
+      featured.add(id);
+    }
+  }
+  assert.ok(featured.size >= 30);
+  for (const ids of Object.values(data.EXPLORE_LEGENDARIES)) {
+    for (const id of ids) assert.ok(!reserved.has(catalog.find((form) => form.is_default && form.species_id === id).species_name));
+  }
 });
 
 test('Explore Legendary roll has a 1/333 boundary and allows eligible Shinies', () => {
@@ -680,6 +724,7 @@ test('Explore Legendary roll has a 1/333 boundary and allows eligible Shinies', 
     rarity: 'Legendary', types: '["fire","flying"]', is_default: 1, is_legendary: 1 };
   const ctx = vm.createContext({
     Math: math, isPaldeaEventOnlyEncounter, getExplorePoolType: data.getExplorePoolType, EXPLORE_EXCLUSIVES: { fire: [[4, 'Uncommon', false]] },
+    EXPLORE_TYPE_SHINIES: data.EXPLORE_TYPE_SHINIES,
     isPokemonVariantRemoved: () => false,
     getExploreLegendaryEntries: () => [legendary], getExploreCatalogEntries: () => [],
     EXPLORE_GOLDENS: {},
@@ -794,6 +839,7 @@ test('Explore merges configured map Pokémon with typed catalog entries without 
   math.random = () => roll;
   const context = vm.createContext({
     Math: math, isPaldeaEventOnlyEncounter, getExplorePoolType: data.getExplorePoolType, EXPLORE_EXCLUSIVES: { grass: [[1, 'Uncommon', false]] },
+    EXPLORE_TYPE_SHINIES: data.EXPLORE_TYPE_SHINIES,
     getExploreCatalogEntries: () => [
       { species_id: 1, rarity: 'Uncommon' }, { species_id: 2, rarity: 'Common' },
     ],
@@ -809,6 +855,32 @@ test('Explore merges configured map Pokémon with typed catalog entries without 
   const ordinary = context.rollExploreExclusive('grass');
   assert.equal(ordinary.dex, 2);
   assert.equal(ordinary.canShiny, true);
+});
+
+test('featured Shinies get triple selection weight without changing ordinary rarity or exclusivity', () => {
+  const math = Object.create(Math);
+  let roll = 0;
+  math.random = () => roll;
+  const context = vm.createContext({
+    Math: math, isPaldeaEventOnlyEncounter, getExplorePoolType: data.getExplorePoolType,
+    EXPLORE_EXCLUSIVES: {}, EXPLORE_TYPE_SHINIES: { electric: [179] },
+    getExploreCatalogEntries: () => [
+      { species_id: 100, rarity: 'Common' }, { species_id: 179, rarity: 'Common' },
+    ],
+    db: { prepare: () => ({ get: (id) => ({
+      id, species_id: id, slug: `pokemon-${id}`, name: `Pokemon ${id}`, species_name: `Pokemon ${id}`,
+      rarity: 'Common', types: '["electric"]', is_default: 1,
+    }) }) },
+  });
+  vm.runInContext(extract('const EXPLORE_GOLDEN_CHANCE', '\nfunction rollExploreEncounter('), context);
+  roll = 0.2;
+  assert.equal(context.rollExploreExclusive('electric').dex, 100);
+  roll = 0.3;
+  const featured = context.rollExploreExclusive('electric');
+  assert.equal(featured.dex, 179);
+  assert.equal(featured.canShiny, true);
+  assert.equal(featured.pokemon.rarity, 'Common');
+  assert.equal(data.EXPLORE_EXCLUSIVE_SHINY_IDS.has(179), false);
 });
 
 test('provided Pokémon emojis map to the correct normal and Golden variants', () => {
@@ -1058,6 +1130,7 @@ test('Explore overworld abilities apply their own rates and repel only Common en
   math.random = () => { assert.ok(rolls.length); return rolls.shift(); };
   const context = vm.createContext({
     Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: { grass: [[1, 'Common', false], [2, 'Uncommon', false]] },
+    EXPLORE_TYPE_SHINIES: data.EXPLORE_TYPE_SHINIES,
     isPokemonVariantRemoved: () => false,
     getExplorePoolType: data.getExplorePoolType, getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
     EXPLORE_GOLDENS: {}, db: { prepare: () => ({ get: (id) => ({
@@ -1760,6 +1833,7 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
   let perks = { shinyRatePct: 0, goldenBoost: 0 };
   const ctx = vm.createContext({
     Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES, EXPLORE_GOLDENS: data.EXPLORE_GOLDENS,
+    EXPLORE_TYPE_SHINIES: data.EXPLORE_TYPE_SHINIES,
     isPokemonVariantRemoved: () => false,
     getExplorePoolType: data.getExplorePoolType, getExploreCatalogEntries: () => [], getExploreLegendaryEntries: () => [],
     db: { prepare: () => ({ get: (id) => ({
@@ -2326,9 +2400,11 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
   const db = new Database(':memory:');
   db.exec('CREATE TABLE pokemon_forms (species_id INTEGER, name TEXT, is_default INTEGER, id INTEGER)');
   const insert = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, 1, ?)');
-  for (const id of data.EXPLORE_EXCLUSIVE_SPECIES_IDS) insert.run(id, `Pokemon ${id}`, id);
+  for (const id of new Set([...data.EXPLORE_EXCLUSIVE_SPECIES_IDS, ...Object.values(data.EXPLORE_TYPE_SHINIES).flat(),
+    ...Object.values(data.EXPLORE_LEGENDARIES).flat()])) insert.run(id, `Pokemon ${id}`, id);
   const ctx = vm.createContext({
     db, EmbedBuilder, EXPLORE_SECTORS: data.EXPLORE_SECTORS, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES,
+    EXPLORE_TYPE_SHINIES: data.EXPLORE_TYPE_SHINIES, EXPLORE_LEGENDARIES: data.EXPLORE_LEGENDARIES,
     EXPLORE_GOLDENS: data.EXPLORE_GOLDENS, command: 'excl', args: ['explore'], PREFIX: '.',
     findPokemonForms: () => [],
     getPokemonSpriteEmoji: (pokemon, channel, options) => {
@@ -2341,7 +2417,8 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
   vm.runInContext(`async function run() { ${extract("    if (command === 'excl') {", "\n    if (command === 'vote') {")} }`, ctx);
   const embed = (await ctx.run()).embeds[0].toJSON();
   assert.match(embed.description, /active Patreon tier/);
-  assert.equal(embed.fields.length, 3);
+  assert.match(embed.description, /not exclusive/);
+  assert.equal(embed.fields.length, 18);
   for (const [index, [map, entries]] of Object.entries(Object.entries(data.EXPLORE_EXCLUSIVES))) {
     const value = embed.fields[index].value;
     for (const [id, , shiny] of entries) {
@@ -2353,6 +2430,16 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
     assert.match(value, new RegExp(`\\*\\*Golden:\\*\\* Golden Pokemon ${data.EXPLORE_GOLDENS[map]}`));
     assert.doesNotMatch(value, /•|,/);
   }
+  for (const [map, ids] of Object.entries(data.EXPLORE_TYPE_SHINIES)) {
+    const sector = data.EXPLORE_SECTORS.find((entry) => entry.type === map);
+    const field = embed.fields.find((entry) => entry.name === `${sector.emoji} ${sector.name}`);
+    assert.match(field.value, /\*\*Featured Shiny:\*\*/);
+    for (const id of ids) assert.ok(field.value.includes(`Shiny Pokemon ${id}`), `${map}: ${id}`);
+    for (const id of data.EXPLORE_LEGENDARIES[map] || []) assert.ok(field.value.includes(`Pokemon ${id}`), `${map}: ${id}`);
+    if (map === 'bug') assert.match(field.value, /No official Bug-type Legendary/);
+  }
+  ctx.args = ['exp'];
+  assert.deepEqual((await ctx.run()).embeds[0].toJSON(), embed);
   db.close();
 });
 

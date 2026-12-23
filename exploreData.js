@@ -158,6 +158,42 @@ const EXPLORE_EXCLUSIVES = {
   ],
 };
 
+const EXPLORE_TYPE_SHINIES = {
+  electric: [179, 403, 871],
+  ice: [220, 613, 875],
+  rock: [299, 524, 874],
+  ground: [27, 328, 111],
+  flying: [333, 627, 845],
+  bug: [127, 193, 872],
+  poison: [23, 109, 451],
+  ghost: [355, 353, 781],
+  psychic: [63, 325, 856],
+  normal: [133, 216, 263],
+  fighting: [66, 619, 852],
+  steel: [81, 878, 884],
+  dragon: [147, 371, 704],
+  dark: [215, 198, 228],
+  fairy: [209, 669, 742],
+};
+
+// Later-generation Legendaries added to matching sectors; the original generation 1–4 pool is unchanged.
+const EXPLORE_LEGENDARIES = {
+  electric: [642, 785, 894],
+  ice: [896],
+  rock: [639],
+  ground: [645, 718],
+  flying: [641, 642, 645, 717, 905],
+  poison: [890],
+  ghost: [897],
+  psychic: [786, 789, 790, 800, 898],
+  normal: [773],
+  fighting: [638, 639, 640, 889, 891, 892],
+  steel: [638],
+  dragon: [718, 890, 895],
+  dark: [717, 892],
+  fairy: [716, 785, 786, 787, 788, 888, 905],
+};
+
 // Dex numbers that can also spawn as Golden on each map type.
 const EXPLORE_GOLDENS = { grass: 252, fire: 725, water: 393 };
 
@@ -217,6 +253,8 @@ module.exports = {
   getExplorePoolType,
   EXPLORE_MAPS,
   EXPLORE_EXCLUSIVES,
+  EXPLORE_TYPE_SHINIES,
+  EXPLORE_LEGENDARIES,
   EXPLORE_GOLDENS,
   EXPLORE_EXCLUSIVE_SPECIES_IDS,
   EXPLORE_EXCLUSIVE_SHINY_IDS,

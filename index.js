@@ -541,6 +541,8 @@ const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findBox, findVoteBox } = require('./bo
 const {
   EXPLORE_SECTORS,
   EXPLORE_EXCLUSIVES,
+  EXPLORE_TYPE_SHINIES,
+  EXPLORE_LEGENDARIES,
   EXPLORE_GOLDENS,
   EXPLORE_EXCLUSIVE_SHINY_IDS,
   getExploreSector,
@@ -5066,35 +5068,60 @@ const DAILY_HUNT_CONFIG = Object.freeze({
   Legendary: { chance: 1, required: 1, rewards: { masterballs: 2 } },
 });
 
+function getDailyHuntExcludedSpecies() {
+  return new Set([
+    ...SPECIAL_SPAWN_RESERVED_SPECIES, ...RESEARCH_SHARD_BY_SPECIES.keys(),
+    ...Object.values(EGG_HATCH_POOLS).flat(), ...EGG_RARE_HATCHES.map((entry) => entry.name),
+    ...SWAP_EXCLUSIVE_SHINIES.map((entry) => entry.name), SWAP_GOLDEN_EXCLUSIVE,
+  ]
+    .map((name) => name.toLowerCase()));
+}
+
+function getDailyHuntExcludedIds() {
+  // These lists use National Dex IDs, which are also the default form IDs.
+  return new Set([
+    ...EXPLORE_EXCLUSIVE_SHINY_IDS, ...Object.values(EXPLORE_GOLDENS),
+    ...Object.values(EXPLORE_TYPE_SHINIES).flat(), ...Object.values(EXPLORE_LEGENDARIES).flat(),
+  ]);
+}
+
+function isDailyHuntTargetEligible(form) {
+  if (!form || form.is_default === 0 || form.is_mythical
+      || getDailyHuntExcludedSpecies().has(form.species_name.toLowerCase())
+      || getDailyHuntExcludedIds().has(form.id)) return false;
+  return form.rarity !== 'Legendary'
+    || ['generation-i', 'generation-ii', 'generation-iii', 'generation-iv'].includes(form.generation);
+}
+
 function chooseDailyHuntTarget(excludedId = null) {
   const rarities = Object.keys(DAILY_HUNT_CONFIG);
-  const shardLockedSpecies = [...RESEARCH_SHARD_BY_SPECIES.keys()];
-  const shardLockedFilter = shardLockedSpecies.length
-    ? `AND lower(species_name) NOT IN (${shardLockedSpecies.map(() => '?').join(', ')})`
+  const excludedSpecies = [...getDailyHuntExcludedSpecies()];
+  const excludedIds = [...getDailyHuntExcludedIds()];
+  const excludedFilter = excludedSpecies.length
+    ? `AND lower(species_name) NOT IN (${excludedSpecies.map(() => '?').join(', ')})`
+    : '';
+  const excludedIdsFilter = excludedIds.length
+    ? `AND id NOT IN (${excludedIds.map(() => '?').join(', ')})`
     : '';
   const target = db.prepare(`
     SELECT id, species_name AS name, rarity
     FROM pokemon_forms
-    WHERE is_default = 1 AND rarity IN (${rarities.map(() => '?').join(', ')}) AND id != ?
+    WHERE is_default = 1 AND is_mythical = 0 AND rarity IN (${rarities.map(() => '?').join(', ')}) AND id != ?
       AND (rarity != 'Legendary' OR generation IN ('generation-i', 'generation-ii', 'generation-iii', 'generation-iv'))
-      ${shardLockedFilter}
+      ${excludedFilter} ${excludedIdsFilter}
     ORDER BY RANDOM()
     LIMIT 1
-  `).get(...rarities, excludedId ?? 0, ...shardLockedSpecies);
+  `).get(...rarities, excludedId ?? 0, ...excludedSpecies, ...excludedIds);
   if (!target) throw new Error('No Pokémon are available for the Daily Hunt.');
   return target;
 }
 
 function replaceIneligibleDailyHunt(userId, user, now = Date.now()) {
-  if (user.hunt_target_rarity !== 'Legendary' || user.hunt_completed
-      || user.hunt_target_id <= 0 || user.hunt_expires_at <= now) return user;
-  const form = db.prepare('SELECT generation, species_name FROM pokemon_forms WHERE id = ?').get(user.hunt_target_id);
-  const isAllowedLegendaryGeneration = form
-    && ['generation-i', 'generation-ii', 'generation-iii', 'generation-iv'].includes(form.generation);
-  const isShardLocked = form && RESEARCH_SHARD_BY_SPECIES.has(form.species_name.toLowerCase());
-  if (!form || (isAllowedLegendaryGeneration && !isShardLocked)) {
-    return user;
-  }
+  if (user.hunt_completed || user.hunt_target_id <= 0 || user.hunt_expires_at <= now) return user;
+  const form = db.prepare(
+    'SELECT id, generation, species_name, rarity, is_default, is_mythical FROM pokemon_forms WHERE id = ?'
+  ).get(user.hunt_target_id);
+  if (!form || isDailyHuntTargetEligible(form)) return user;
   const target = chooseDailyHuntTarget(user.hunt_target_id);
   updateUser(userId, {
     hunt_target_id: target.id,
@@ -5471,8 +5498,10 @@ function getActiveHuntTarget(userId) {
   if (!config || user.hunt_completed || user.hunt_target_id <= 0 || user.hunt_expires_at <= Date.now()) {
     return null;
   }
-  const form = db.prepare('SELECT id, species_name FROM pokemon_forms WHERE id = ?').get(user.hunt_target_id);
-  if (!form || SPECIAL_SPAWN_RESERVED_SPECIES.includes(form.species_name)) return null;
+  const form = db.prepare(
+    'SELECT id, species_name, rarity, generation, is_default, is_mythical FROM pokemon_forms WHERE id = ?'
+  ).get(user.hunt_target_id);
+  if (!isDailyHuntTargetEligible(form)) return null;
   return form;
 }
 
@@ -5791,10 +5820,11 @@ function getExploreLegendaryEntries(mapKey) {
     rows = db.prepare(`
       SELECT * FROM pokemon_forms
       WHERE is_default = 1 AND is_legendary = 1 AND is_mythical = 0
-        AND (species_id <= 493 OR (? = 'grass' AND species_id IN (640, 787)))
+        AND (species_id <= 493 OR (? = 'grass' AND species_id IN (640, 787))
+          OR species_id IN (SELECT value FROM json_each(?)))
         AND EXISTS (SELECT 1 FROM json_each(pokemon_forms.types) WHERE lower(value) = ?)
       ORDER BY species_id, id
-    `).all(mapKey, mapKey);
+    `).all(mapKey, JSON.stringify(EXPLORE_LEGENDARIES[mapKey] || []), mapKey);
     exploreLegendaryCache.set(mapKey, rows);
   }
   return rows.filter((row) =>
@@ -5827,6 +5857,7 @@ function getExploreCatalogEntries(mapKey) {
 
 const EXPLORE_GOLDEN_CHANCE = 1 / 5000;
 const EXPLORE_EXCLUSIVE_WEIGHTS = { Common: 80, Uncommon: 60, Rare: 30, 'Super Rare': 10 };
+const EXPLORE_TYPE_SHINY_WEIGHT = 3;
 
 function formToSpawn(form) {
   return {
@@ -5853,17 +5884,20 @@ function rollExploreExclusive(mapKey) {
   mapKey = getExplorePoolType(mapKey);
   const configured = EXPLORE_EXCLUSIVES[mapKey] || [];
   const configuredIds = new Set(configured.map(([id]) => id));
+  const featured = new Set(EXPLORE_TYPE_SHINIES[mapKey] || []);
   const entries = [
     ...configured,
     ...getExploreCatalogEntries(mapKey).filter((row) => !configuredIds.has(row.species_id))
       .map((row) => [row.species_id, row.rarity, true]),
   ].filter(([speciesId, rarity]) => !isPaldeaEventOnlyEncounter({ speciesId, rarity }));
   if (!entries?.length) throw new Error(`No Pokémon configured for Explore map "${mapKey}".`);
-  const totalWeight = entries.reduce((sum, [, rarity]) => sum + EXPLORE_EXCLUSIVE_WEIGHTS[rarity], 0);
+  const weight = ([speciesId, rarity, canShiny]) => EXPLORE_EXCLUSIVE_WEIGHTS[rarity]
+    * (canShiny && featured.has(speciesId) ? EXPLORE_TYPE_SHINY_WEIGHT : 1);
+  const totalWeight = entries.reduce((sum, entry) => sum + weight(entry), 0);
   let roll = Math.random() * totalWeight;
   let chosen = entries[entries.length - 1];
   for (const entry of entries) {
-    roll -= EXPLORE_EXCLUSIVE_WEIGHTS[entry[1]];
+    roll -= weight(entry);
     if (roll < 0) { chosen = entry; break; }
   }
   const form = db.prepare('SELECT * FROM pokemon_forms WHERE species_id = ? AND is_default = 1 ORDER BY id LIMIT 1')
@@ -16564,8 +16598,8 @@ async function handleMessageCreate(message) {
 
     if (command === 'excl') {
       const exclusiveType = args[0]?.toLowerCase();
-      if (!['swap', 'egg', 'fish', 'catchbot', 'explore', 'patreon', 'vote'].includes(exclusiveType) || args.length > 1) {
-        return message.reply(`Usage: \`${PREFIX}excl <swap|egg|fish|catchbot|explore|vote|patreon>\`.`);
+      if (!['swap', 'egg', 'fish', 'catchbot', 'explore', 'exp', 'patreon', 'vote'].includes(exclusiveType) || args.length > 1) {
+        return message.reply(`Usage: \`${PREFIX}excl <swap|egg|fish|catchbot|explore|exp|vote|patreon>\`.`);
       }
       const patreonLogo = '<:patreonlogo:1573357109058470039>';
       const exclusiveForms = new Map();
@@ -16584,7 +16618,7 @@ async function handleMessageCreate(message) {
       };
       const formatExclusivePool = (entries) => entries.map(formatExclusivePokemon).join(' ') || 'None configured.';
       let embed;
-      if (exclusiveType === 'explore') {
+      if (exclusiveType === 'explore' || exclusiveType === 'exp') {
         const findForm = db.prepare('SELECT name FROM pokemon_forms WHERE species_id = ? AND is_default = 1 ORDER BY id LIMIT 1');
         const nameFor = (id) => {
           const form = findForm.get(id);
@@ -16594,7 +16628,7 @@ async function handleMessageCreate(message) {
         embed = new EmbedBuilder()
           .setColor(0x78c850)
           .setTitle('🗺️ Explore Exclusives')
-          .setDescription(`${patreonLogo} Explore is available to trainers with an active Patreon tier.`)
+          .setDescription(`${patreonLogo} Explore is available to trainers with an active Patreon tier.\nFeatured Shinies are more common in Explore, but are not exclusive to it.`)
           .addFields(...Object.entries(EXPLORE_EXCLUSIVES).map(([key, entries]) => {
             const sector = EXPLORE_SECTORS.find((entry) => entry.type === key);
             return {
@@ -16602,6 +16636,16 @@ async function handleMessageCreate(message) {
               value: `**Shiny:** ${formatExclusivePool(entries.filter(([, , shiny]) => shiny)
                 .map(([id]) => ({ name: nameFor(id), isShiny: true })))}\n` +
                 `**Golden:** ${formatExclusivePokemon({ name: nameFor(EXPLORE_GOLDENS[key]), isGolden: true })}`,
+            };
+          }), ...Object.entries(EXPLORE_TYPE_SHINIES).map(([key, ids]) => {
+            const sector = EXPLORE_SECTORS.find((entry) => entry.type === key);
+            const legendaries = EXPLORE_LEGENDARIES[key] || [];
+            return {
+              name: `${sector.emoji} ${sector.name}`,
+              value: `**Featured Shiny:** ${formatExclusivePool(ids.map((id) => ({ name: nameFor(id), isShiny: true })))}\n` +
+                `**Legendary:** ${legendaries.length
+                  ? formatExclusivePool(legendaries.map((id) => ({ name: nameFor(id) })))
+                  : 'No official Bug-type Legendary.'}`,
             };
           }));
       } else if (exclusiveType === 'vote') {

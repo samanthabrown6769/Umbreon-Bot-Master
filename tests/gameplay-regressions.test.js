@@ -10443,19 +10443,23 @@ test('move and ability info display both Nidoran names without corrupted text or
   assert.doesNotMatch(payload[1].description, /â/);
 });
 
-test('Daily Hunt excludes later legendary generations and replaces unfinished ineligible hunts', () => {
+test('Daily Hunt excludes exclusive species, Mythicals and later Legendaries and replaces unfinished ineligible hunts', () => {
   const db = new Database(':memory:');
   try {
     db.exec(`
-      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, species_name TEXT, rarity TEXT, generation TEXT, is_default INTEGER);
-      INSERT INTO pokemon_forms VALUES (1, 'Allowed', 'Legendary', 'generation-iv', 1);
-      INSERT INTO pokemon_forms VALUES (2, 'Shard Locked', 'Legendary', 'generation-iv', 1);
+      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, species_name TEXT, rarity TEXT, generation TEXT, is_default INTEGER, is_mythical INTEGER);
+      INSERT INTO pokemon_forms VALUES (1, 'Allowed', 'Legendary', 'generation-iv', 1, 0);
+      INSERT INTO pokemon_forms VALUES (2, 'Shard Locked', 'Legendary', 'generation-iv', 1, 0);
+      INSERT INTO pokemon_forms VALUES (11, 'Egg Exclusive', 'Common', 'generation-iv', 1, 0);
+      INSERT INTO pokemon_forms VALUES (12, 'Special Exclusive', 'Rare', 'generation-iv', 1, 0);
+      INSERT INTO pokemon_forms VALUES (13, 'Mythical', 'Legendary', 'generation-i', 1, 1);
+      INSERT INTO pokemon_forms VALUES (14, 'Alternate', 'Rare', 'generation-iv', 0, 0);
       CREATE TABLE users (id TEXT PRIMARY KEY, hunt_target_id INTEGER, hunt_target_name TEXT,
         hunt_target_rarity TEXT, hunt_progress INTEGER, hunt_required INTEGER, hunt_completed INTEGER,
         hunt_expires_at INTEGER, hunt_rerolls_left INTEGER);
       INSERT INTO users VALUES ('u', 5, 'Old', 'Legendary', 1, 1, 0, 10000, 0);
     `);
-    const insert = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, 1)');
+    const insert = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, 1, 0)');
     for (const [id, generation] of [[5, 'generation-v'], [6, 'generation-vi'], [7, 'generation-vii'],
       [8, 'generation-viii'], [9, 'generation-ix']]) insert.run(id, `Gen ${id}`, 'Legendary', generation);
     const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
@@ -10464,8 +10468,10 @@ test('Daily Hunt excludes later legendary generations and replaces unfinished in
       updateUser: (id, updates) => db.prepare(
         `UPDATE users SET ${Object.keys(updates).map((key) => `${key} = ?`).join(', ')} WHERE id = ?`
       ).run(...Object.values(updates), id),
-      SPECIAL_SPAWN_RESERVED_SPECIES: [],
+      SPECIAL_SPAWN_RESERVED_SPECIES: ['Egg Exclusive', 'Special Exclusive'],
       RESEARCH_SHARD_BY_SPECIES: new Map([['shard locked', {}]]),
+      EGG_HATCH_POOLS: {}, EGG_RARE_HATCHES: [], SWAP_EXCLUSIVE_SHINIES: [], SWAP_GOLDEN_EXCLUSIVE: '',
+      EXPLORE_EXCLUSIVE_SHINY_IDS: new Set(), EXPLORE_GOLDENS: {}, EXPLORE_TYPE_SHINIES: {}, EXPLORE_LEGENDARIES: {},
     });
     vm.runInContext(extract(indexSource, 'const DAILY_HUNT_CONFIG =', '\nfunction formatPercent('), ctx);
     for (let i = 0; i < 20; i++) assert.equal(ctx.chooseDailyHuntTarget().id, 1);
@@ -10474,6 +10480,15 @@ test('Daily Hunt excludes later legendary generations and replaces unfinished in
       db.prepare("UPDATE users SET hunt_target_id = ?, hunt_progress = 1 WHERE id = 'u'").run(id);
       const replaced = ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100);
       assert.equal(replaced.hunt_target_id, 1);
+      assert.equal(replaced.hunt_progress, 0);
+      assert.equal(replaced.hunt_rerolls_left, 0);
+      assert.equal(replaced.hunt_expires_at, 10000);
+    }
+    for (const [id, rarity] of [[11, 'Common'], [12, 'Rare'], [13, 'Legendary'], [14, 'Rare']]) {
+      db.prepare("UPDATE users SET hunt_target_id = ?, hunt_target_rarity = ?, hunt_progress = 1 WHERE id = 'u'")
+        .run(id, rarity);
+      const replaced = ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100);
+      assert.equal(replaced.hunt_target_id, 1, `ineligible target ${id}`);
       assert.equal(replaced.hunt_progress, 0);
       assert.equal(replaced.hunt_rerolls_left, 0);
       assert.equal(replaced.hunt_expires_at, 10000);
@@ -10489,6 +10504,10 @@ test('Daily Hunt excludes later legendary generations and replaces unfinished in
     db.prepare("UPDATE users SET hunt_completed = 0, hunt_expires_at = 99 WHERE id = 'u'").run();
     assert.equal(ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100).hunt_target_id, 9);
     db.prepare("UPDATE users SET hunt_expires_at = ? WHERE id = 'u'").run(Date.now() + 100000);
+    vm.runInContext(extract(indexSource, 'function getActiveHuntTarget(', '\nfunction rollSpawn('), ctx);
+    db.prepare("UPDATE users SET hunt_target_id = 11, hunt_target_rarity = 'Common' WHERE id = 'u'").run();
+    assert.equal(ctx.getActiveHuntTarget('u').id, 1);
+    db.prepare("UPDATE users SET hunt_target_id = 9, hunt_target_rarity = 'Legendary' WHERE id = 'u'").run();
     let rewards = 0;
     ctx.incrementUser = () => { rewards++; };
     vm.runInContext(extract(indexSource, 'function recordDailyHuntCatch(', '\nfunction consumeEncounterModifier('), ctx);
@@ -10498,6 +10517,74 @@ test('Daily Hunt excludes later legendary generations and replaces unfinished in
     db.prepare('DELETE FROM pokemon_forms WHERE id = 1').run();
     insert.run(10, 'Common Gen IX', 'Common', 'generation-ix');
     assert.equal(ctx.chooseDailyHuntTarget().id, 10);
+    insert.run(15, 'Ordinary', 'Common', 'generation-iv');
+    assert.equal(ctx.chooseDailyHuntTarget(10).id, 15);
+    assert.equal(ctx.chooseDailyHuntTarget(15).id, 10);
+  } finally {
+    db.close();
+  }
+});
+
+test('Daily Hunt excludes every listed Egg, Swap and Explore Pokémon, including variant-only exclusives', () => {
+  const explore = require('../exploreData');
+  const catalog = require('../data/pokemon-catalog.json');
+  const config = vm.runInNewContext(`
+    ${extract(indexSource, 'const EGG_HATCH_POOLS =', '\n// Paldea Legendaries')}
+    ${extract(indexSource, 'const SWAP_EXCLUSIVE_SHINIES =', '\nconst FISH_EXCLUSIVE_SHINIES')}
+    ${extract(indexSource, 'const SWAP_GOLDEN_EXCLUSIVE =', '\nconst FISH_EXCLUSIVE_GOLDENS')}
+    ; ({ EGG_HATCH_POOLS, EGG_RARE_HATCHES, SWAP_EXCLUSIVE_SHINIES, SWAP_GOLDEN_EXCLUSIVE })
+  `);
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, species_name TEXT, rarity TEXT, generation TEXT, is_default INTEGER, is_mythical INTEGER);
+      CREATE TABLE users (id TEXT PRIMARY KEY, hunt_target_id INTEGER, hunt_target_name TEXT,
+        hunt_target_rarity TEXT, hunt_progress INTEGER, hunt_required INTEGER, hunt_completed INTEGER,
+        hunt_expires_at INTEGER, hunt_rerolls_left INTEGER);
+    `);
+    const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    const ctx = vm.createContext({
+      db, getUser, ...config, SPECIAL_SPAWN_RESERVED_SPECIES: [], RESEARCH_SHARD_BY_SPECIES: new Map(),
+      EXPLORE_EXCLUSIVE_SHINY_IDS: explore.EXPLORE_EXCLUSIVE_SHINY_IDS, EXPLORE_GOLDENS: explore.EXPLORE_GOLDENS,
+      EXPLORE_TYPE_SHINIES: explore.EXPLORE_TYPE_SHINIES, EXPLORE_LEGENDARIES: explore.EXPLORE_LEGENDARIES,
+      updateUser: (id, updates) => db.prepare(
+        `UPDATE users SET ${Object.keys(updates).map((key) => `${key} = ?`).join(', ')} WHERE id = ?`
+      ).run(...Object.values(updates), id),
+    });
+    vm.runInContext(extract(indexSource, 'const DAILY_HUNT_CONFIG =', '\nfunction formatPercent('), ctx);
+    const insert = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, ?, ?)');
+    for (const form of catalog.filter((entry) => entry.is_default)) {
+      insert.run(form.id, form.species_name, form.rarity, form.generation, form.is_default, form.is_mythical);
+    }
+    const names = new Set([
+      ...Object.values(config.EGG_HATCH_POOLS).flat(), ...config.EGG_RARE_HATCHES.map((entry) => entry.name),
+      ...config.SWAP_EXCLUSIVE_SHINIES.map((entry) => entry.name), config.SWAP_GOLDEN_EXCLUSIVE,
+    ]);
+    const ids = new Set([...explore.EXPLORE_EXCLUSIVE_SHINY_IDS, ...Object.values(explore.EXPLORE_GOLDENS),
+      ...Object.values(explore.EXPLORE_TYPE_SHINIES).flat(), ...Object.values(explore.EXPLORE_LEGENDARIES).flat()]);
+    const excluded = catalog.filter((form) => form.is_default && (names.has(form.species_name) || ids.has(form.id)));
+    assert.ok(excluded.length > 75);
+    for (const form of excluded) assert.equal(ctx.isDailyHuntTargetEligible(form), false, form.species_name);
+    for (const name of ['Gible', 'Chansey', 'Oddish', 'Goomy', 'Bulbasaur', 'Mareep', 'Regieleki']) {
+      assert.ok(excluded.some((form) => form.species_name === name), name);
+    }
+    for (const name of ['Caterpie', 'Pikachu', 'Ivysaur']) {
+      const form = catalog.find((entry) => entry.is_default && entry.species_name === name);
+      assert.equal(ctx.isDailyHuntTargetEligible(form), true, name);
+    }
+    const allowed = new Set([10]);
+    db.prepare('DELETE FROM pokemon_forms WHERE id != 10').run();
+    for (const form of excluded) insert.run(form.id, form.species_name, form.rarity, form.generation, form.is_default, form.is_mythical);
+    for (let i = 0; i < 15; i++) assert.ok(allowed.has(ctx.chooseDailyHuntTarget().id));
+    for (const id of [443, 43, 704, 1, 179]) {
+      const form = excluded.find((entry) => entry.id === id);
+      db.prepare('INSERT OR REPLACE INTO users VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run('u', id, form.species_name, form.rarity, 1, 1, 0, 10000, 0);
+      const replaced = ctx.replaceIneligibleDailyHunt('u', getUser('u'), 100);
+      assert.equal(replaced.hunt_target_id, 10, form.species_name);
+      assert.equal(replaced.hunt_progress, 0);
+      assert.equal(replaced.hunt_rerolls_left, 0);
+    }
   } finally {
     db.close();
   }
