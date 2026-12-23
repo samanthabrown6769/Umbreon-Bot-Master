@@ -19,14 +19,14 @@ const EXPLORE_SECTORS = [
   { type: 'fairy', name: 'Fairy', emoji: '🧚', ground: '#c28eaa', path: '#eed0c3', tree: '#8c739c' },
 ];
 const EXPLORE_WORLD = {
-  tileSize: 32, sectorTiles: 50, columns: 6, rows: 3, sectorWidth: 1600, sectorHeight: 1600,
-  width: 9600, height: 4800, obstacleCellSize: 160,
+  tileSize: 32, sectorTiles: 20, columns: 6, rows: 3, sectorWidth: 640, sectorHeight: 480,
+  width: 3840, height: 1440, obstacleCellSize: 160,
 };
 
 function getExploreSector(mapType, variant, x, y) {
   if (mapType !== 'world' || variant !== 0) return null;
-  const column = Math.max(0, Math.min(EXPLORE_WORLD.columns - 1, Math.floor((x + 16) / EXPLORE_WORLD.sectorWidth)));
-  const row = Math.max(0, Math.min(EXPLORE_WORLD.rows - 1, Math.floor((y + 16) / EXPLORE_WORLD.sectorHeight)));
+  const column = Math.max(0, Math.min(EXPLORE_WORLD.columns - 1, Math.floor((x + EXPLORE_WORLD.tileSize / 2) / EXPLORE_WORLD.sectorWidth)));
+  const row = Math.max(0, Math.min(EXPLORE_WORLD.rows - 1, Math.floor((y + EXPLORE_WORLD.tileSize / 2) / EXPLORE_WORLD.sectorHeight)));
   return EXPLORE_SECTORS[row * EXPLORE_WORLD.columns + column];
 }
 
@@ -36,6 +36,24 @@ function getExploreSectorStart(type) {
   return {
     x: (index % EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorWidth + EXPLORE_WORLD.sectorWidth / 2,
     y: Math.floor(index / EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorHeight + EXPLORE_WORLD.sectorHeight / 2,
+  };
+}
+
+function getNextExploreSector(previousType, random = Math.random) {
+  const available = EXPLORE_SECTORS.filter((sector) => sector.type !== previousType);
+  return available[Math.min(available.length - 1, Math.max(0, Math.floor(random() * available.length)))];
+}
+
+function getExploreSectorNeighbors(type) {
+  const index = EXPLORE_SECTORS.findIndex((sector) => sector.type === type);
+  if (index === -1) return { up: null, down: null, left: null, right: null };
+  const column = index % EXPLORE_WORLD.columns;
+  const row = Math.floor(index / EXPLORE_WORLD.columns);
+  return {
+    up: row > 0 ? EXPLORE_SECTORS[index - EXPLORE_WORLD.columns] : null,
+    down: row < EXPLORE_WORLD.rows - 1 ? EXPLORE_SECTORS[index + EXPLORE_WORLD.columns] : null,
+    left: column > 0 ? EXPLORE_SECTORS[index - 1] : null,
+    right: column < EXPLORE_WORLD.columns - 1 ? EXPLORE_SECTORS[index + 1] : null,
   };
 }
 
@@ -49,30 +67,45 @@ function getExploreWorldObstacles() {
   const obstacles = [];
   const layouts = [
     [[32, 64, 64, 64, 'water'], [224, 64, 32, 32, 'rock'], [256, 96, 32, 32, 'tree'],
-      [32, 288, 32, 32, 'tree'], [64, 320, 32, 32, 'rock'], [224, 256, 64, 64, 'water']],
+      [32, 160, 32, 32, 'tree'], [64, 160, 32, 32, 'rock'], [224, 128, 64, 64, 'water']],
     [[32, 64, 32, 32, 'tree'], [64, 96, 32, 32, 'rock'], [224, 64, 64, 64, 'water'],
-      [32, 256, 64, 64, 'water'], [224, 288, 32, 32, 'tree'], [256, 320, 32, 32, 'rock']],
+      [32, 128, 64, 64, 'water'], [224, 160, 32, 32, 'tree'], [256, 160, 32, 32, 'rock']],
     [[32, 64, 64, 64, 'water'], [224, 64, 32, 32, 'tree'], [256, 96, 32, 32, 'rock'],
-      [32, 288, 32, 32, 'rock'], [64, 320, 32, 32, 'tree'], [224, 256, 64, 64, 'water']],
+      [32, 160, 32, 32, 'rock'], [64, 160, 32, 32, 'tree'], [224, 128, 64, 64, 'water']],
   ];
-  const clusterOffsets = [0, 384, 896, 1216];
+  const extraOffsets = [[96, 32], [128, 64], [160, 32], [192, 96], [96, 128], [128, 160],
+    [160, 128], [192, 160], [128, 96], [160, 160], [96, 96], [192, 128]];
+  const quadrantWidth = EXPLORE_WORLD.sectorWidth / 2;
+  const quadrantHeight = EXPLORE_WORLD.sectorHeight / 2;
   for (const [index, sector] of EXPLORE_SECTORS.entries()) {
     const originX = (index % EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorWidth;
     const originY = Math.floor(index / EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorHeight;
-    for (const [clusterY, offsetY] of clusterOffsets.entries()) {
-      for (const [clusterX, offsetX] of clusterOffsets.entries()) {
-        if ((clusterX || clusterY) && (clusterX + clusterY + index) % 3 === 0) continue;
+    const addObstacle = (x, y, width, height, kind) => {
+      if (obstacles.some((obstacle) => obstacle.sector === sector.type
+          && obstacle.x < x + width && obstacle.x + obstacle.width > x
+          && obstacle.y < y + height && obstacle.y + obstacle.height > y)) return;
+      obstacles.push({ x, y, width, height, kind, sector: sector.type });
+    };
+    for (let clusterY = 0; clusterY < 2; clusterY += 1) {
+      for (let clusterX = 0; clusterX < 2; clusterX += 1) {
         const layout = layouts[(index + clusterX + clusterY) % layouts.length];
-        for (const [x, y, width, height, kind] of layout) {
-          obstacles.push({ x: originX + offsetX + x, y: originY + offsetY + y, width, height, kind, sector: sector.type });
+        const extraStart = (index + clusterX + clusterY) % extraOffsets.length;
+        const extras = Array.from({ length: 8 }, (_, offset) => {
+          const [x, y] = extraOffsets[(extraStart + offset) % extraOffsets.length];
+          return [x, y, 32, 32, offset % 2 ? 'rock' : 'tree'];
+        });
+        for (const [localX, localY, width, height, kind] of [...layout, ...extras]) {
+          const x = clusterX ? quadrantWidth - localX - width : localX;
+          const y = clusterY ? quadrantHeight - localY - height : localY;
+          addObstacle(originX + clusterX * quadrantWidth + x, originY + clusterY * quadrantHeight + y, width, height, kind);
         }
       }
     }
     if (sector.type === 'water' || sector.type === 'ice') {
-      obstacles.push({ x: originX + 32, y: originY + 160, width: 32, height: 64, kind: 'water', sector: sector.type });
+      addObstacle(originX + 32, originY + 128, 32, 64, 'water');
     }
     if (sector.type === 'rock' || sector.type === 'ground' || sector.type === 'steel') {
-      obstacles.push({ x: originX + 256, y: originY + 160, width: 32, height: 64, kind: 'rock', sector: sector.type });
+      addObstacle(originX + 256, originY + 128, 32, 64, 'rock');
     }
   }
   return obstacles;
@@ -83,7 +116,7 @@ const EXPLORE_WORLD_OBSTACLES = getExploreWorldObstacles();
 const EXPLORE_MAPS = {
   world: {
     name: 'World Map', emoji: '🗺️', sectors: EXPLORE_SECTORS,
-    images: [{ width: EXPLORE_WORLD.width, height: EXPLORE_WORLD.height, startSector: 'grass', trainerSpriteSize: 24 }],
+    images: [{ width: EXPLORE_WORLD.width, height: EXPLORE_WORLD.height, trainerSpriteSize: 24 }],
   },
 };
 
@@ -179,6 +212,8 @@ module.exports = {
   EXPLORE_WORLD_OBSTACLES,
   getExploreSector,
   getExploreSectorStart,
+  getNextExploreSector,
+  getExploreSectorNeighbors,
   getExplorePoolType,
   EXPLORE_MAPS,
   EXPLORE_EXCLUSIVES,

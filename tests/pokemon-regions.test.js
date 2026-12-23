@@ -54,6 +54,6 @@ test('Paldea encounter restrictions include regional forms but not their ordinar
 
 test('regional .d commands enter the paginated regional Pokédex and filter by species range', () => {
   assert.match(indexSource, /getPokedexRegion\(args\[0\]\)/);
-  assert.match(indexSource, /\(command === 'dex' \|\| command === 'd'\) && \(args\.length === 0 \|\| requestedDexRegion\)/);
+  assert.match(indexSource, /\(command === 'dex' \|\| command === 'd'\) && \(\s*args\.length === 0 \|\| requestedDexRegion/);
   assert.match(indexSource, /!dexRegion \|\| isPokemonInPokedexRegion\(pokemon\.species_id, dexRegion\)/);
 });

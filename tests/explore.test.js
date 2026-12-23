@@ -443,11 +443,48 @@ test('Explore map selectors choose the exact map and reject invalid choices', ()
   for (const args of [['gm', '1'], ['grass'], ['world', 'missing'], ['world', 'fire', 'extra'], ['__proto__', '1']]) {
     assert.equal(data.selectExploreMap(args), null);
   }
-  assert.deepEqual(renderer.getExploreMapSize('world', 0), { width: 9600, height: 4800 });
-  assert.equal(data.getExploreSector('world', 0, 800, 800).type, 'grass');
-  assert.equal(data.getExploreSector('world', 0, 2400, 800).type, 'fire');
-  assert.equal(data.getExploreSector('world', 0, 9599, 4799).type, 'fairy');
-  assert.deepEqual(data.getExploreSectorStart('fire'), { x: 2400, y: 800 });
+  assert.deepEqual(renderer.getExploreMapSize('world', 0), { width: 3840, height: 1440 });
+  assert.equal(data.getExploreSector('world', 0, 320, 240).type, 'grass');
+  assert.equal(data.getExploreSector('world', 0, 960, 240).type, 'fire');
+  assert.equal(data.getExploreSector('world', 0, 3839, 1439).type, 'fairy');
+  assert.deepEqual(data.getExploreSectorStart('fire'), { x: 960, y: 240 });
+});
+
+test('Explore chooses a new starting sector and exposes a different type in each available direction', () => {
+  for (const previous of data.EXPLORE_SECTORS) {
+    for (const roll of [0, 0.3, 0.75, 0.999999]) {
+      const next = data.getNextExploreSector(previous.type, () => roll);
+      assert.ok(data.EXPLORE_SECTORS.includes(next));
+      assert.notEqual(next.type, previous.type);
+    }
+  }
+  assert.equal(data.getNextExploreSector(null, () => 0).type, 'grass');
+  assert.equal(data.getNextExploreSector('grass', () => 0).type, 'fire');
+  assert.equal(data.getNextExploreSector('invalid', () => 0.999999).type, 'fairy');
+  assert.deepEqual(Object.fromEntries(Object.entries(data.getExploreSectorNeighbors('rock')).map(([key, sector]) => [key, sector?.type ?? null])), {
+    up: null, down: 'psychic', left: 'ice', right: null,
+  });
+  assert.deepEqual(Object.fromEntries(Object.entries(data.getExploreSectorNeighbors('fairy')).map(([key, sector]) => [key, sector?.type ?? null])), {
+    up: 'psychic', down: null, left: 'dark', right: null,
+  });
+  for (const sector of data.EXPLORE_SECTORS) {
+    const start = data.getExploreSectorStart(sector.type);
+    for (const [direction, neighbor] of Object.entries(data.getExploreSectorNeighbors(sector.type))) {
+      if (!neighbor) continue;
+      const [dx, dy] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[direction];
+      let x = start.x;
+      let y = start.y;
+      for (let step = 0; step < 11; step += 1) {
+        const nextX = x + dx * 32;
+        const nextY = y + dy * 32;
+        assert.equal(renderer.isExploreMoveBlocked('world', 0, x, y, nextX, nextY), false, `${sector.type} ${direction}`);
+        x = nextX;
+        y = nextY;
+        if (data.getExploreSector('world', 0, x, y).type === neighbor.type) break;
+      }
+      assert.equal(data.getExploreSector('world', 0, x, y).type, neighbor.type, `${sector.type} ${direction}`);
+    }
+  }
 });
 
 test('Explore renders the world without an asset and follows trainers across sectors', async () => {
@@ -473,21 +510,23 @@ test('Explore renders the world without an asset and follows trainers across sec
       ctx.drawImage(image, 0, 0);
       return ctx;
     };
-    const grass = await render(800, 800);
-    const fire = await render(2400, 800);
-    const fairy = await render(9568, 4768);
+    const grass = await render(320, 240);
+    const fire = await render(960, 240);
+    const fairy = await render(3808, 1408);
     assert.deepEqual([...grass.getImageData(320, 240, 1, 1).data], [255, 0, 255, 255]);
     assert.deepEqual([...fire.getImageData(320, 240, 1, 1).data], [255, 0, 255, 255]);
     assert.deepEqual([...fairy.getImageData(608, 448, 1, 1).data], [255, 0, 255, 255]);
     assert.notDeepEqual([...grass.getImageData(20, 20, 1, 1).data], [...fire.getImageData(20, 20, 1, 1).data]);
     assert.deepEqual(renderer.getExploreViewport('world', 0, 0), { x: 0, y: 0, width: 320, height: 240 });
-    assert.deepEqual(renderer.getExploreViewport('world', 9568, 4768), { x: 9280, y: 4560, width: 320, height: 240 });
+    assert.deepEqual(renderer.getExploreViewport('world', 3808, 1408), { x: 3520, y: 1200, width: 320, height: 240 });
     assert.equal(requests.length, 1);
-    const withChest = await loadImage(await renderer.renderExploreMap('world', 800, 800, 'https://example.test/world.png', 0, { x: 832, y: 800 }));
+    const withChest = await loadImage(await renderer.renderExploreMap('world', 320, 240, 'https://example.test/world.png', 0, { x: 352, y: 240 }));
     const chestCanvas = createCanvas(640, 480);
     const chestCtx = chestCanvas.getContext('2d');
     chestCtx.drawImage(withChest, 0, 0);
     assert.deepEqual([...chestCtx.getImageData(380, 270, 1, 1).data], [0, 255, 0, 255]);
+    assert.deepEqual([...chestCtx.getImageData(360, 240, 1, 1).data], [0, 255, 0, 255]);
+    assert.match(chests.CHEST_IMAGE_URL, /size=256/);
     await assert.rejects(renderer.renderExploreMap('world', 0, 0, null), /No trainer icon/);
   } finally {
     global.fetch = originalFetch;
@@ -521,7 +560,7 @@ test('Explore terrain is stable and trainer sprites use smooth, clean edges', as
     for (const color of ['255,240,168', '248,167,183', '238,230,255', '101,158,89', '52,109,65', '236,237,224', '143,184,116']) {
       assert.ok(colors.get(color) > 10, `Missing terrain detail ${color}`);
     }
-    const { ctx } = await render(800, 800);
+    const { ctx } = await render(320, 240);
     const center = [...ctx.getImageData(320, 248, 1, 1).data];
     assert.ok(center[0] > 220 && center[1] < 100 && center[2] > 180);
     const edge = [...ctx.getImageData(312, 232, 1, 1).data];
@@ -532,7 +571,14 @@ test('Explore terrain is stable and trainer sprites use smooth, clean edges', as
 });
 
 test('Explore world obstacles block movement and chest positions across sectors', () => {
+  let rocks = 0;
+  let trees = 0;
   for (const sector of data.EXPLORE_SECTORS) {
+    const sectorObstacles = data.EXPLORE_WORLD_OBSTACLES.filter((entry) => entry.sector === sector.type);
+    assert.ok(sectorObstacles.filter((entry) => entry.kind === 'rock').length >= 20);
+    assert.ok(sectorObstacles.filter((entry) => entry.kind === 'tree').length >= 20);
+    rocks += sectorObstacles.filter((entry) => entry.kind === 'rock').length;
+    trees += sectorObstacles.filter((entry) => entry.kind === 'tree').length;
     const obstacle = data.EXPLORE_WORLD_OBSTACLES.find((entry) => entry.sector === sector.type);
     const x = obstacle.x - 32;
     const y = obstacle.y;
@@ -542,11 +588,12 @@ test('Explore world obstacles block movement and chest positions across sectors'
     const start = data.getExploreSectorStart(sector.type);
     assert.equal(renderer.getExploreMoveBlockReason('world', 0, start.x, start.y, start.x, start.y), null);
   }
+  assert.ok(rocks >= 360 && trees >= 360);
   const canMove = (x, y, nextX, nextY) => !renderer.isExploreMoveBlocked('world', 0, x, y, nextX, nextY);
   for (const sector of ['grass', 'fire', 'water', 'fairy']) {
     const start = data.getExploreSectorStart(sector);
     const viewport = renderer.getExploreViewport('world', start.x, start.y);
-    const chest = chests.spawnExploreChest(start.x, start.y, 9568, 4768, 32, () => 0.5, canMove, viewport);
+    const chest = chests.spawnExploreChest(start.x, start.y, 3808, 1408, 32, () => 0.5, canMove, viewport);
     assert.ok(chest.x >= viewport.x && chest.y >= viewport.y);
     assert.ok(chest.x + 32 <= viewport.x + viewport.width && chest.y + 32 <= viewport.y + viewport.height);
     assert.equal(canMove(chest.x, chest.y, chest.x, chest.y), true);
@@ -987,7 +1034,7 @@ test('Explore step counter resets on the daily boundary even before 24 hours ela
       Object.assign(user, fields);
     },
   });
-  const readSteps = extract('      const readSteps = () => {', '\n      const start =');
+  const readSteps = extract('      const readSteps = () => {', '\n      const startSector =');
   const readStepsFunction = vm.runInContext(`(() => { ${readSteps}; return readSteps; })()`, context);
   readStepsFunction();
   assert.equal(user.explore_steps_today, 600);
@@ -1845,6 +1892,7 @@ test('Explore session selects world sectors, enforces Patreon access and preserv
     command: 'explore', args: [], message: msg, userId: 'trainer', PREFIX: '.',
     selectExploreMap: data.selectExploreMap, getExploreStepStatus: data.getExploreStepStatus,
     getExploreSector: data.getExploreSector, getExploreSectorStart: data.getExploreSectorStart,
+    getNextExploreSector: data.getNextExploreSector, getExploreSectorNeighbors: data.getExploreSectorNeighbors,
     getDailyResetDay, getNextDailyReset,
     CHEST_EMOJI: chests.CHEST_EMOJI, CHEST_SPAWN_CHANCE: 0, EXPLORE_ITEMS: chests.EXPLORE_ITEMS,
     spawnExploreChest: (x, y) => ({ x, y: y - 32, stepsRemaining: chestLifetime }),
@@ -1916,9 +1964,14 @@ test('Explore session selects world sectors, enforces Patreon access and preserv
   assert.doesNotMatch(payloads[0].content, /Session:.*seconds/);
   assert.deepEqual(rendered.at(-1), { map: 'world', variant: 0 });
   assert.equal(ctx.activeExploreSessions.has('trainer'), true);
+  assert.equal(user.last_explore_sector, 'grass');
+  assert.equal(payloads.at(-1).components[0].components[2].data.label, undefined);
+  assert.equal(payloads.at(-1).components[1].components[2].data.label, 'Fire');
+  assert.equal(payloads.at(-1).components[2].components[1].data.label, 'Ground');
   ctx.command = 'explore';
   await ctx.run();
   assert.match(payloads.at(-1), /already have an active Explore session/);
+  assert.equal(user.last_explore_sector, 'grass');
   const click = async (id, actor = 'trainer', deferUpdate = async () => {}) => {
     const replies = [];
     await events.listeners('collect')[0]({
@@ -2240,6 +2293,25 @@ test('Explore session selects world sectors, enforces Patreon access and preserv
     await endPromise;
   }
   user.explore_steps_today = 0;
+  ctx.args = ['world', 'fairy'];
+  await ctx.run();
+  assert.equal(user.last_explore_sector, 'fairy');
+  await click('exp_run');
+  await endPromise;
+  ctx.args = ['world'];
+  await ctx.run();
+  assert.match(payloads.at(-1).content, /World Map.*Grass/);
+  assert.equal(user.last_explore_sector, 'grass');
+  await click('exp_run');
+  await endPromise;
+  await ctx.run();
+  assert.match(payloads.at(-1).content, /World Map.*Fire/);
+  assert.equal(user.last_explore_sector, 'fire');
+  assert.equal(payloads.at(-1).components[1].components[0].data.label, 'Grass');
+  assert.equal(payloads.at(-1).components[1].components[2].data.label, 'Water');
+  assert.equal(payloads.at(-1).components[2].components[1].data.label, 'Flying');
+  await click('exp_run');
+  await endPromise;
   await ctx.run();
   user.has_patreon = 0;
   assert.match((await click('exp_search'))[0].content, /requires an active Patreon tier/);

@@ -1,5 +1,5 @@
 const CHEST_EMOJI = '<:treasurebox:1569732869364912259>';
-const CHEST_IMAGE_URL = 'https://cdn.discordapp.com/emojis/1569732869364912259.png';
+const CHEST_IMAGE_URL = 'https://cdn.discordapp.com/emojis/1569732869364912259.png?size=256';
 const CHEST_SPAWN_CHANCE = 0.1;
 const CHEST_SPECIAL_CHANCE = 1 / 3000;
 const EXPLORE_ITEMS = {

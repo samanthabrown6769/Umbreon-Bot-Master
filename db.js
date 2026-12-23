@@ -860,6 +860,7 @@ const userDefinitions = {
   buddy_catch_id: 'INTEGER',
   explore_steps_today: 'INTEGER NOT NULL DEFAULT 0',
   last_explore_reset: 'INTEGER NOT NULL DEFAULT 0',
+  last_explore_sector: "TEXT NOT NULL DEFAULT ''",
   explore_shiny_charm: 'INTEGER NOT NULL DEFAULT 0',
   explore_amulet_coin: 'INTEGER NOT NULL DEFAULT 0',
   explore_scanner: 'INTEGER NOT NULL DEFAULT 0',

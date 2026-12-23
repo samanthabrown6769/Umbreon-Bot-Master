@@ -545,6 +545,8 @@ const {
   EXPLORE_EXCLUSIVE_SHINY_IDS,
   getExploreSector,
   getExploreSectorStart,
+  getNextExploreSector,
+  getExploreSectorNeighbors,
   getExplorePoolType,
   selectExploreMap,
   getExploreStepStatus,
@@ -17468,7 +17470,7 @@ async function handleMessageCreate(message) {
         .setDescription(
           `• \`${PREFIX}gym [region]\` / \`${PREFIX}elitefour [region]\` (\`${PREFIX}e4\`) / \`${PREFIX}champion [region]\` — League hubs per region\n` +
           `• \`${PREFIX}challenges\` / \`${PREFIX}ch [name|id]\` — View challenger trainers and their progress\n` +
-          `• \`${PREFIX}explore <gm 1-2|fm 1-2|wm 1-2>\` / \`${PREFIX}exp\` — Explore maps for exclusive Shinies and Goldens (active Patreon required)\n` +
+          `• \`${PREFIX}explore [world|map|all] [sector]\` / \`${PREFIX}exp\` — Explore different type maps for exclusive Shinies and Goldens (active Patreon required)\n` +
           `• \`${PREFIX}bonus\` / \`${PREFIX}bo a <bonus>\` — Activate event voucher bonuses\n` +
           `• \`${PREFIX}ability\` / \`${PREFIX}ab [Pokémon]\` — Browse Pokémon abilities\n` +
           `• \`${PREFIX}cooldown [quantity]\` — Add Cooldown Machine charges\n` +
@@ -25078,9 +25080,12 @@ async function handleMessageCreate(message) {
         }
         return current.explore_steps_today || 0;
       };
-      const start = background.startSector
-        ? getExploreSectorStart(selectedMap.sectorType || background.startSector)
+      const startSector = selectedMap.sectorType
+        || (mapKey === 'world' ? getNextExploreSector(getUser(userId).last_explore_sector, Math.random).type : background.startSector);
+      const start = startSector
+        ? getExploreSectorStart(startSector)
         : { x: Math.floor((mapWidth - TRAINER_WIDTH) * background.startX), y: Math.floor((mapHeight - TRAINER_HEIGHT) * background.startY) };
+      if (startSector) updateUser(userId, { last_explore_sector: startSector });
       let x = start.x;
       let y = start.y;
       const getSector = () => getExploreSector(mapKey, backgroundIndex, x, y);
@@ -25106,8 +25111,12 @@ async function handleMessageCreate(message) {
         if (entry) entry.quantity += quantity;
         else entries.set(key, { label, quantity });
       };
-      const moveButton = (id, emoji, disabled) =>
-        new ButtonBuilder().setCustomId(id).setEmoji(emoji).setStyle(ButtonStyle.Primary).setDisabled(disabled);
+      const moveButton = (id, emoji, disabled) => {
+        const button = new ButtonBuilder().setCustomId(id).setEmoji(emoji).setStyle(ButtonStyle.Primary).setDisabled(disabled);
+        const direction = { exp_up: 'up', exp_down: 'down', exp_left: 'left', exp_right: 'right' }[id];
+        const neighbor = direction && getExploreSectorNeighbors(getSector()?.type)[direction];
+        return neighbor ? button.setLabel(neighbor.name) : button;
+      };
       const ballButton = (key, user) => {
         const count = user[BALL_CONFIG[key].column];
         const button = new ButtonBuilder().setCustomId(`exp_ball:${key}`).setEmoji(BALL_CONFIG[key].buttonEmoji)

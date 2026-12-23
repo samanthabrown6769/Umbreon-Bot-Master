@@ -1,5 +1,10 @@
 const { isGoldenFormSupported, isMega, isGmax } = require('./pokemon-dex-numbers');
-const { isPaldeaEventOnlyEncounter } = require('./pokemon-regions');
+const { getPokedexRegion, isPokemonInPokedexRegion, isPaldeaEventOnlyEncounter } = require('./pokemon-regions');
+
+const paldeaEvolutionSpecies = new Set(require('./data/pokemon-catalog.json')
+  .filter((form) => form.is_default && form.evolution_stage > 0
+    && isPokemonInPokedexRegion(form.species_id, getPokedexRegion('paldea')))
+  .map((form) => form.species_id));
 
 function normalizeDexName(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -186,7 +191,7 @@ function getDexReleaseAllowlist({
 
 function isPaldeaDexVariantReleased(form, shiny, releases) {
   if (!shiny && /^(silver|shadow|gem)$/i.test(form.rarity || '')) return true;
-  if (shiny && form.species_id === 918 && (form.slug || form.form_slug) === 'spidops') return true;
+  if (form.is_default !== 0 && form.is_default !== false && paldeaEvolutionSpecies.has(form.species_id)) return true;
   return !isPaldeaEventOnlyEncounter(form, shiny)
     || (shiny ? releases.shinyChecklistFormIds : releases.normalChecklistFormIds).has(form.id);
 }

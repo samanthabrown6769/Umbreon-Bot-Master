@@ -384,11 +384,11 @@ test('past, current and all future event entries and rewards release only their 
   assert.equal(releases.shinyEventFormIds.has(bySlug('pikachu-cosplay').id), false);
 });
 
-test('Paldea Dex listings honor checklist variants and the Shiny Spidops exception', async () => {
+test('Paldea Dex listings always include evolved species and honor checklist variants for standalone species', async () => {
   const catalog = require('../data/pokemon-catalog.json');
   const bySlug = (slug) => catalog.find((form) => form.slug === slug);
   const selected = ['wooper', 'wooper-paldea', 'sprigatito', 'meowscarada', 'tarountula', 'spidops',
-    'koraidon', 'miraidon', 'walking-wake']
+    'koraidon', 'miraidon', 'walking-wake', 'girafarig', 'farigiraf', 'bisharp', 'kingambit']
     .map(bySlug);
   const numbers = getPokemonDexNumbers(catalog);
   const events = [
@@ -444,10 +444,12 @@ test('Paldea Dex listings honor checklist variants and the Shiny Spidops excepti
   await vm.runInContext(`(async () => { ${source.slice(listStart, listEnd)} })()`, context);
   const description = initial.embeds[0].data.description;
   for (const name of ['Wooper', 'Shiny Wooper', 'Sprigatito', 'Shiny Sprigatito',
-    'Meowscarada', 'Shiny Tarountula', 'Shiny Spidops', 'Shiny Koraidon', 'Shiny Paldean Wooper', 'Golden Miraidon']) {
+    'Meowscarada', 'Shiny Meowscarada', 'Shiny Tarountula', 'Shiny Spidops', 'Shiny Koraidon',
+    'Shiny Paldean Wooper']) {
     assert.ok(description.includes(`**${name}**`), name);
   }
-  for (const name of ['Paldean Wooper', 'Shiny Meowscarada', 'Koraidon', 'Miraidon',
+  assert.ok(releases.goldenSpeciesIds.has(1008));
+  for (const name of ['Paldean Wooper', 'Koraidon', 'Miraidon',
     'Shiny Miraidon', 'Walking Wake', 'Shiny Walking Wake']) {
     assert.ok(!description.includes(`**${name}**`), name);
   }
@@ -458,7 +460,8 @@ test('Paldea Dex listings honor checklist variants and the Shiny Spidops excepti
     return { selectedPokemon, shinyEntry, goldenEntry, relatedForms }; } }`, context);
   context.command = 'dex';
   for (const [slug, shiny] of [
-    ['sprigatito', false], ['sprigatito', true], ['meowscarada', false],
+    ['sprigatito', false], ['sprigatito', true], ['meowscarada', false], ['meowscarada', true],
+    ['farigiraf', false], ['farigiraf', true], ['kingambit', true],
     ['koraidon', true], ['wooper-paldea', true], ['wooper', true], ['spidops', true],
   ]) {
     const form = bySlug(slug);
@@ -473,7 +476,7 @@ test('Paldea Dex listings honor checklist variants and the Shiny Spidops excepti
     }
   }
   for (const [slug, shiny] of [
-    ['meowscarada', true], ['koraidon', false], ['miraidon', false], ['miraidon', true],
+    ['koraidon', false], ['miraidon', false], ['miraidon', true],
     ['walking-wake', false], ['wooper-paldea', false],
   ]) {
     const form = bySlug(slug);
@@ -491,6 +494,38 @@ test('Paldea Dex listings honor checklist variants and the Shiny Spidops excepti
   const tarountula = await context.search();
   assert.ok(tarountula.relatedForms.some((form) => form.slug === 'spidops'));
   assert.equal(numbers.get(bySlug('spidops').id).shinyDexNumber, 1918);
+  for (const [slug, evolution] of [['girafarig', 'farigiraf'], ['bisharp', 'kingambit']]) {
+    context.args = ['shiny', slug];
+    const result = await context.search();
+    assert.ok(result.relatedForms.some((form) => form.slug === evolution), evolution);
+  }
+});
+
+test('all evolved Paldea default species are available in the Dex without releasing standalone species or alternate forms', () => {
+  const catalog = require('../data/pokemon-catalog.json');
+  const releases = getDexReleaseAllowlist({ forms: catalog });
+  const evolved = catalog.filter((form) => form.is_default && form.species_id >= 906
+    && form.species_id <= 1025 && form.evolution_stage > 0);
+  assert.ok(evolved.length > 30);
+  for (const form of evolved) {
+    assert.equal(isPaldeaDexVariantReleased(form, false, releases), true, form.name);
+    assert.equal(isPaldeaDexVariantReleased(form, true, releases), true, `Shiny ${form.name}`);
+  }
+  for (const slug of ['annihilape', 'clodsire', 'farigiraf', 'dudunsparce-two-segment', 'kingambit',
+    'dipplin', 'archaludon', 'hydrapple', 'spidops']) {
+    const form = catalog.find((entry) => entry.slug === slug);
+    assert.equal(isPaldeaDexVariantReleased(form, true, releases), true, slug);
+  }
+  for (const slug of ['sprigatito', 'fuecoco', 'quaxly', 'charcadet', 'frigibax', 'koraidon', 'walking-wake',
+    'palafin-hero', 'maushold-family-of-three']) {
+    const form = catalog.find((entry) => entry.slug === slug);
+    assert.equal(isPaldeaDexVariantReleased(form, true, releases), false, slug);
+  }
+  for (const slug of ['koraidon', 'walking-wake']) {
+    const form = catalog.find((entry) => entry.slug === slug);
+    assert.equal(isPaldeaDexVariantReleased(form, false, releases), false, slug);
+  }
+  assert.equal(isPaldeaDexVariantReleased(catalog.find((form) => form.slug === 'sprigatito'), false, releases), true);
 });
 
 test('only the next upcoming checklist releases forms, which remain listed afterward', () => {

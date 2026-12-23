@@ -233,7 +233,8 @@ function drawTerrain(ctx, x, y, sector, occupied) {
   if (occupied) return;
   const grassSectors = !['fire', 'rock', 'ground', 'steel', 'ice'].includes(sector.type);
   if (noise % 11 === 0 && grassSectors) {
-    drawFlower(ctx, x + 10 + (noise >>> 4) % 8, y + 8 + (noise >>> 8) % 8, sector, noise >>> 12);
+    drawFlower(ctx, x + 10 + (noise >>> 4) % 8, y + 8 + (noise >>> 8) % 8, sector,
+      x / EXPLORE_WORLD.tileSize + y / EXPLORE_WORLD.tileSize);
   } else if (noise % 4 === 0 && grassSectors) {
     drawGrass(ctx, x + 7 + (noise >>> 4) % 8, y + 8 + (noise >>> 8) % 9, sector, noise % 3);
   } else if (noise % 9 === 0) {
@@ -423,7 +424,7 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
   ctx.imageSmoothingQuality = 'high';
   const spriteSize = map.trainerSpriteSize ?? TRAINER_SPRITE_SIZE;
   if (chestIcon) {
-    const chestSize = spriteSize * 0.9;
+    const chestSize = spriteSize + 4;
     const chestScale = Math.min(chestSize / chestIcon.width, chestSize / chestIcon.height);
     const chestWidth = chestIcon.width * chestScale;
     const chestHeight = chestIcon.height * chestScale;
