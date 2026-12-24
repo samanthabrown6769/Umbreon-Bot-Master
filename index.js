@@ -151,6 +151,8 @@ const {
   getUser,
   getAmuletCoinBoost,
   getPatreonPerks,
+  getPatreonTierOverrides,
+  setPatreonGrantedTier,
   grantPatreonMonthly,
   savePatreonMonthlySnapshot,
   getPatreonMonthlySnapshot,
@@ -14544,15 +14546,14 @@ function buildPatreonWelcomeEmbed(tier, perks, rewardsAvailableAt) {
 }
 
 function syncPatreonTier(userId, roles) {
-  const override = PATREON_TIER_OVERRIDES[userId];
+  const user = getUser(userId);
+  const override = user.patreon_granted_tier || PATREON_TIER_OVERRIDES[userId];
   if (override) {
-    getUser(userId);
     patreonTierSyncedAt.set(userId, Date.now());
     return PATREON_TIER_ROLES.find(({ key }) => key === override);
   }
   const tier = PATREON_TIER_ROLES.find(({ roleId }) => roles.has(roleId));
   const key = tier?.key ?? null;
-  const user = getUser(userId);
   const changed = (user.patreon_tier ?? null) !== key;
   if (changed || user.has_patreon !== Number(Boolean(key))) {
     const updates = { patreon_tier: key, has_patreon: Number(Boolean(key)) };
@@ -14575,7 +14576,7 @@ function syncPatreonTier(userId, roles) {
 }
 
 async function getPatreonTier(userId, user = getUser(userId)) {
-  const override = PATREON_TIER_OVERRIDES[userId];
+  const override = user.patreon_granted_tier || PATREON_TIER_OVERRIDES[userId];
   if (override) {
     const tier = syncPatreonTier(userId, new Set());
     return { key: tier.key, name: `${EMOJIS[tier.key]} ${tier.name} Patron` };
@@ -14672,23 +14673,24 @@ async function runPatreonMonthlyPayout() {
   const monthKey = `${pacific.year}-${String(pacific.month).padStart(2, '0')}`;
   let grantedCount = 0;
   try {
+    const overrides = getPatreonTierOverrides();
     let recipients = getPatreonMonthlySnapshot(monthKey);
     ensurePatreonMonthlyOverrides(monthKey);
     if (recipients === null) {
       const guild = client.guilds.cache.get(ENCOUNTER_BOOST_GUILD_ID);
       if (!guild) {
-        if (!Object.keys(PATREON_TIER_OVERRIDES).length) {
+        if (!Object.keys(overrides).length) {
           throw new Error('Cannot snapshot Patreon recipients: support server is unavailable.');
         }
-        recipients = Object.entries(PATREON_TIER_OVERRIDES).map(([userId, tier]) => ({ userId, tier }));
+        recipients = Object.entries(overrides).map(([userId, tier]) => ({ userId, tier }));
       } else {
         const members = await guild.members.fetch();
         const snapshot = [];
         for (const member of members.values()) {
           const tier = PATREON_TIER_ROLES.find(({ roleId }) => member.roles.cache.has(roleId));
-          if (tier && !PATREON_TIER_OVERRIDES[member.id]) snapshot.push({ userId: member.id, tier: tier.key });
+          if (tier && !overrides[member.id]) snapshot.push({ userId: member.id, tier: tier.key });
         }
-        for (const [userId, tier] of Object.entries(PATREON_TIER_OVERRIDES)) snapshot.push({ userId, tier });
+        for (const [userId, tier] of Object.entries(overrides)) snapshot.push({ userId, tier });
         savePatreonMonthlySnapshot(monthKey, snapshot);
         recipients = getPatreonMonthlySnapshot(monthKey);
         if (recipients === null) throw new Error('Patreon monthly snapshot was not saved.');
@@ -18669,7 +18671,7 @@ async function handleMessageCreate(message) {
           && ((action === 'search' && args[2]?.toLowerCase() === 'message')
             || (args[2]?.toLowerCase() === 'messages' && /^(?:<@!?\d{15,25}>|\d{15,25})$/.test(action || ''))))
         || (args.length >= 3 && ['learn', 'remove'].includes(args.at(-1)?.toLowerCase())
-          && subtype !== 'remove' && action !== 'remove')
+          && subtype !== 'remove' && action !== 'remove' && !(subtype === 'grant' && action === 'role'))
       ) {
         return message.reply(`Invalid sub-command. Use \`${PREFIX}admin help\`.`);
       }
@@ -19049,6 +19051,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin item <@user|user ID> <item or currency> <amount>\` — Give or remove items (including Research items) and balances\n` +
             `• \`${PREFIX}admin give <@user|user ID> <item|currency> [amount]\` — Grant items or currency; a lone amount grants PokéCoins\n` +
             `• \`${PREFIX}admin give pokemon <@user|user ID> <Pokémon> [amount] [shiny|golden]\` — Grant Pokémon\n` +
+            `• \`${PREFIX}admin grant role <@user|user ID> <Patreon tier|none>\` — Grant Patreon perks without a server role, or remove a manual grant\n` +
             `• \`${PREFIX}admin incense [amount]\` — Add 1,000 shared Incense charges per amount to this server or DM\n` +
             `• \`${PREFIX}admin pokemon @User|user ID <Pokémon|form|number> [amount] [shiny|golden]\` — Give Pokémon\n` +
             `• \`${PREFIX}admin pokemon multi @User|user ID <Pokémon, Pokémon...>\` — Give up to 100 Pokémon; prefix entries with \`shiny\` or \`golden\`\n` +
@@ -19404,6 +19407,46 @@ async function handleMessageCreate(message) {
             .setAuthor({ name: `${targetUser.username}'s Patreon Perks`, iconURL: targetUser.displayAvatarURL() })
             .setDescription(description)],
         });
+      }
+
+      if (command === 'admin' && subtype === 'grant' && action === 'role') {
+        const target = args[2]?.match(/^(?:<@!?(\d{15,25})>|(\d{15,25}))$/);
+        const tierQuery = args.slice(3).join(' ').toLowerCase().replace(/[\s_-]/g, '');
+        const tier = PATREON_TIER_ROLES.find((entry) => entry.key.toLowerCase() === tierQuery);
+        const removing = ['none', 'remove'].includes(tierQuery);
+        if (!target || (!tier && !removing)) {
+          return message.reply(
+            `Usage: \`${PREFIX}admin grant role <@user|user ID> <Patreon tier|none>\`. ` +
+            `Tiers: ${PATREON_TIER_ORDER.map((key) => PATREON_TIER_ROLES.find((entry) => entry.key === key).name).join(', ')}.`
+          );
+        }
+        const targetId = target[1] || target[2];
+        const previous = getUser(targetId);
+        if (tier && previous.patreon_granted_tier === tier.key) {
+          return message.reply(`ℹ️ <@${targetId}> already has a manual **${tier.name}** Patreon grant.`);
+        }
+        if (removing && !previous.patreon_granted_tier) {
+          return message.reply(`ℹ️ <@${targetId}> has no manual Patreon grant to remove.`);
+        }
+        setPatreonGrantedTier(targetId, tier?.key || null);
+        if (tier) {
+          patreonTierSyncedAt.delete(targetId);
+          return message.reply(`✅ Granted <@${targetId}> the **${tier.name}** Patreon tier and its perks without requiring the official server role.`);
+        }
+        patreonTierSyncedAt.delete(targetId);
+        const guild = client.guilds.cache.get(ENCOUNTER_BOOST_GUILD_ID);
+        if (guild) {
+          try {
+            const member = await guild.members.fetch({ user: targetId, force: true });
+            const officialTier = syncPatreonTier(targetId, member.roles.cache);
+            if (officialTier) {
+              return message.reply(`✅ Removed the manual Patreon grant from <@${targetId}>. Their official **${officialTier.name}** role still applies.`);
+            }
+          } catch (error) {
+            if (error.code !== 10007 && error.code !== 10013) throw error;
+          }
+        }
+        return message.reply(`✅ Removed the manual Patreon grant from <@${targetId}>. Any official server role will still apply when verified.`);
       }
 
       if (command === 'admin' && subtype === 'multiban') {

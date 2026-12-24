@@ -900,6 +900,7 @@ const userDefinitions = {
   has_patreon: 'INTEGER NOT NULL DEFAULT 0',
   patreon_tokens: 'INTEGER NOT NULL DEFAULT 0',
   patreon_tier: 'TEXT',
+  patreon_granted_tier: 'TEXT',
   patreon_rewards_available_at: 'INTEGER NOT NULL DEFAULT 0',
   cl_catches: 'INTEGER NOT NULL DEFAULT 0',
   cl_fishes: 'INTEGER NOT NULL DEFAULT 0',
@@ -2474,7 +2475,7 @@ function getUser(userId) {
     db.prepare('UPDATE users SET joined_at = ? WHERE id = ?').run(now, userId);
   }
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  const tierOverride = PATREON_TIER_OVERRIDES[userId];
+  const tierOverride = user.patreon_granted_tier || PATREON_TIER_OVERRIDES[userId];
   if (tierOverride && (user.patreon_tier !== tierOverride || user.has_patreon !== 1
       || user.patreon_rewards_available_at !== 0)) {
     db.prepare('UPDATE users SET patreon_tier = ?, has_patreon = 1, patreon_rewards_available_at = 0 WHERE id = ?')
@@ -2916,6 +2917,28 @@ function getPatreonPerks(userId) {
   return PATREON_TIER_PERKS[getUser(userId).patreon_tier] || NO_PATREON_PERKS;
 }
 
+function getPatreonTierOverrides() {
+  const grants = db.prepare('SELECT id, patreon_granted_tier FROM users WHERE patreon_granted_tier IS NOT NULL').all();
+  return { ...PATREON_TIER_OVERRIDES, ...Object.fromEntries(grants.map((row) => [row.id, row.patreon_granted_tier])) };
+}
+
+function setPatreonGrantedTier(userId, tier) {
+  assertUserId(userId);
+  if (tier !== null && !Object.hasOwn(PATREON_TIER_PERKS, tier)) throw new RangeError(`Invalid Patreon tier: ${tier}`);
+  const user = getUser(userId);
+  const updates = { patreon_granted_tier: tier };
+  if (tier) {
+    updates.patreon_tier = tier;
+    updates.has_patreon = 1;
+    updates.patreon_rewards_available_at = 0;
+  } else if (user.patreon_granted_tier) {
+    updates.patreon_tier = null;
+    updates.has_patreon = 0;
+    updates.patreon_rewards_available_at = 0;
+  }
+  return updateUser(userId, updates);
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS patreon_monthly_sent (
     user_id TEXT NOT NULL,
@@ -2985,7 +3008,7 @@ function ensurePatreonMonthlyOverrides(monthKey) {
     INSERT INTO patreon_monthly_recipients (month_key, user_id, tier) VALUES (?, ?, ?)
     ON CONFLICT(month_key, user_id) DO UPDATE SET tier = excluded.tier
   `);
-  for (const [userId, tier] of Object.entries(PATREON_TIER_OVERRIDES)) {
+  for (const [userId, tier] of Object.entries(getPatreonTierOverrides())) {
     insert.run(monthKey, userId, tier);
   }
 }
@@ -2996,9 +3019,9 @@ function grantPatreonMonthly(userId, monthKey) {
     let recipient = db.prepare(
       'SELECT tier FROM patreon_monthly_recipients WHERE month_key = ? AND user_id = ?'
     ).get(monthKey, userId);
-    if (!recipient && PATREON_TIER_OVERRIDES[userId]
-        && !db.prepare('SELECT 1 FROM patreon_monthly_snapshots WHERE month_key = ?').get(monthKey)) {
-      recipient = { tier: PATREON_TIER_OVERRIDES[userId] };
+    if (!recipient && !db.prepare('SELECT 1 FROM patreon_monthly_snapshots WHERE month_key = ?').get(monthKey)) {
+      const override = getUser(userId).patreon_granted_tier || PATREON_TIER_OVERRIDES[userId];
+      if (override) recipient = { tier: override };
     }
     if (!recipient) return { error: 'not_in_snapshot' };
     const perks = PATREON_TIER_PERKS[recipient.tier];
@@ -3026,7 +3049,7 @@ function grantPatreonMonthly(userId, monthKey) {
 function getPatreonUserIds() {
   return [...new Set([
     ...db.prepare('SELECT id FROM users WHERE patreon_tier IS NOT NULL').all().map((row) => row.id),
-    ...Object.keys(PATREON_TIER_OVERRIDES),
+    ...Object.keys(getPatreonTierOverrides()),
   ])];
 }
 function getAmuletCoinBoost(userId) {
@@ -12438,6 +12461,8 @@ module.exports = {
   openVoteBox,
   getAmuletCoinBoost,
   getPatreonPerks,
+  getPatreonTierOverrides,
+  setPatreonGrantedTier,
   consumePokeradarCharge,
   BASE_POKERADAR_CHARGES,
   BASE_DOUBLE_XP_CHARGES,

@@ -9216,7 +9216,7 @@ test('monthly distribution retries the original role snapshot after a role trans
     Date: class extends Date { static now() { return Date.parse('2026-12-01T03:00:00Z'); } },
     getPatreonMonthlySnapshot: () => snapshot,
     savePatreonMonthlySnapshot: (month, recipients) => { snapshot = recipients; },
-    ensurePatreonMonthlyOverrides: () => {}, PATREON_TIER_OVERRIDES: {},
+    ensurePatreonMonthlyOverrides: () => {}, getPatreonTierOverrides: () => ({}),
     ENCOUNTER_BOOST_GUILD_ID: 'support',
     PATREON_TIER_ROLES: [{ key: 'common', name: 'Common', roleId: 'role' }],
     client: {

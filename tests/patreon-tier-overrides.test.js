@@ -108,7 +108,7 @@ test('monthly rewards include the granted tier without membership and repair an 
       INSERT INTO patreon_monthly_recipients VALUES ('2026-12', 'override-user', 'common');
       INSERT INTO patreon_monthly_recipients VALUES ('2026-12', 'other', 'rare');
     `);
-    const ctx = vm.createContext({ db, PATREON_TIER_OVERRIDES: { [overrideUserId]: 'golden' } });
+    const ctx = vm.createContext({ db, getPatreonTierOverrides: () => ({ [overrideUserId]: 'golden' }) });
     vm.runInContext(extract(dbSource, 'function ensurePatreonMonthlyOverrides(', '\nfunction grantPatreonMonthly('), ctx);
     ctx.ensurePatreonMonthlyOverrides('2026-11');
     ctx.ensurePatreonMonthlyOverrides('2026-12');
@@ -123,7 +123,7 @@ test('monthly payout snapshots the override even when the user is absent from th
   const grants = [];
   const ctx = vm.createContext({
     Date: class extends Date { static now() { return Date.parse('2026-12-01T03:00:00Z'); } },
-    PATREON_TIER_OVERRIDES: { [overrideUserId]: 'golden' },
+    getPatreonTierOverrides: () => ({ [overrideUserId]: 'golden' }),
     PATREON_TIER_ROLES: [{ key: 'common', name: 'Common', roleId: 'role' }],
     ENCOUNTER_BOOST_GUILD_ID: 'support',
     getPatreonMonthlySnapshot: () => snapshot,
@@ -132,6 +132,7 @@ test('monthly payout snapshots the override even when the user is absent from th
     client: {
       guilds: { cache: new Map([['support', { members: { fetch: async () => new Map([
         ['other', { id: 'other', roles: { cache: new Set(['role']) } }],
+        [overrideUserId, { id: overrideUserId, roles: { cache: new Set(['role']) } }],
       ]) } }]]) },
       users: { fetch: async () => ({ send: async () => {} }) },
       channels: { fetch: async () => ({ send: async () => {} }) },
@@ -152,7 +153,7 @@ test('monthly payout can grant the override without creating an incomplete role 
   const grants = [];
   const ctx = vm.createContext({
     Date: class extends Date { static now() { return Date.parse('2026-12-01T03:00:00Z'); } },
-    PATREON_TIER_OVERRIDES: { [overrideUserId]: 'golden' },
+    getPatreonTierOverrides: () => ({ [overrideUserId]: 'golden' }),
     PATREON_TIER_ROLES: [{ key: 'golden', name: 'Golden', roleId: 'role' }],
     ENCOUNTER_BOOST_GUILD_ID: 'support',
     getPatreonMonthlySnapshot: () => null,
@@ -195,4 +196,129 @@ test('the override can receive monthly rewards without a role snapshot, but ordi
     assert.deepEqual(grants, [overrideUserId]);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM patreon_monthly_snapshots').get().count, 0);
   } finally { db.close(); }
+});
+
+test('manual Patreon grants persist, override official roles, and can be removed', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE users (id TEXT PRIMARY KEY, joined_at INTEGER DEFAULT 0, transfer_account_created_at INTEGER DEFAULT 0,
+        patreon_tier TEXT, patreon_granted_tier TEXT, has_patreon INTEGER DEFAULT 0, patreon_rewards_available_at INTEGER DEFAULT 0);
+      CREATE TABLE patreon_monthly_snapshots (month_key TEXT PRIMARY KEY);
+      CREATE TABLE patreon_monthly_recipients (month_key TEXT, user_id TEXT, tier TEXT, PRIMARY KEY(month_key, user_id));
+      CREATE TABLE patreon_monthly_sent (user_id TEXT, month_key TEXT, PRIMARY KEY(user_id, month_key));
+      INSERT INTO users (id, patreon_tier, has_patreon, patreon_rewards_available_at) VALUES ('manual', 'common', 1, 123);
+      INSERT INTO patreon_monthly_snapshots VALUES ('2026-12');
+      INSERT INTO patreon_monthly_recipients VALUES ('2026-12', 'manual', 'common'), ('2026-12', 'other', 'rare');
+    `);
+    const ctx = vm.createContext({
+      db, legacyUserIdColumn: false, Date, assertUserId: (id) => assert.ok(id),
+      PATREON_TIER_OVERRIDES: {}, PATREON_TIER_PERKS: constants(), NO_PATREON_PERKS: { monthly: null },
+      updatableUserFields: new Set(['patreon_granted_tier', 'patreon_tier', 'has_patreon', 'patreon_rewards_available_at']),
+      incrementUser: () => {}, addUserItem: () => {},
+    });
+    vm.runInContext(extract(dbSource, 'const PATREON_TIER_OVERRIDES =', '\n// One-time fix:'), ctx);
+    vm.runInContext(extract(dbSource, 'function updateUser(', '\nfunction incrementUser('), ctx);
+    vm.runInContext(extract(dbSource, 'function getPatreonPerks(', '\ndb.exec('), ctx);
+    vm.runInContext(extract(dbSource, 'function ensurePatreonMonthlyOverrides(', '\nfunction getPatreonUserIds('), ctx);
+    assert.equal(ctx.getUser('manual').patreon_rewards_available_at, 123);
+    assert.throws(() => ctx.setPatreonGrantedTier('manual', 'invalid'), /Invalid Patreon tier/);
+    assert.equal(ctx.getUser('manual').patreon_tier, 'common');
+    ctx.setPatreonGrantedTier('manual', 'superRare');
+    assert.equal(ctx.getUser('manual').patreon_tier, 'superRare');
+    assert.equal(ctx.getUser('manual').patreon_granted_tier, 'superRare');
+    assert.equal(ctx.getUser('manual').has_patreon, 1);
+    assert.equal(ctx.getUser('manual').patreon_rewards_available_at, 0);
+    assert.equal(ctx.getPatreonPerks('manual').dailyTokens, 38);
+    assert.deepEqual(Object.entries(ctx.getPatreonTierOverrides()), [['manual', 'superRare']]);
+    ctx.setPatreonGrantedTier('manual', 'golden');
+    assert.equal(ctx.getPatreonPerks('manual').goldenBoost, 0.25);
+    ctx.ensurePatreonMonthlyOverrides('2026-12');
+    assert.deepEqual(db.prepare('SELECT user_id, tier FROM patreon_monthly_recipients ORDER BY user_id').all(),
+      [{ user_id: 'manual', tier: 'golden' }, { user_id: 'other', tier: 'rare' }]);
+    ctx.setPatreonGrantedTier('new', 'rare');
+    assert.equal(ctx.grantPatreonMonthly('new', '2026-11').reward.coins, 5000000);
+    assert.equal(ctx.getUser('new').patreon_granted_tier, 'rare');
+    ctx.setPatreonGrantedTier('manual', null);
+    assert.equal(ctx.getUser('manual').patreon_tier, null);
+    assert.equal(ctx.getUser('manual').patreon_granted_tier, null);
+    assert.equal(ctx.getUser('manual').has_patreon, 0);
+    assert.equal(ctx.getPatreonPerks('manual').dailyTokens, undefined);
+    assert.deepEqual(Object.entries(ctx.getPatreonTierOverrides()), [['new', 'rare']]);
+    assert.equal(db.prepare("SELECT tier FROM patreon_monthly_recipients WHERE month_key = '2026-12' AND user_id = 'manual'").get().tier, 'golden');
+    assert.match(dbSource, /patreon_granted_tier: 'TEXT'/);
+  } finally { db.close(); }
+});
+
+test('manual grants are protected from role removal and do not fetch the support server', async () => {
+  const user = { patreon_granted_tier: 'shiny', patreon_tier: 'shiny', has_patreon: 1 };
+  const updates = [];
+  const ctx = vm.createContext({
+    PATREON_TIER_OVERRIDES: {}, PATREON_TIER_ROLES: [{ key: 'shiny', name: 'Shiny', roleId: 'role' }],
+    getUser: () => user, updateUser: (_id, values) => updates.push(values), patreonTierSyncedAt: new Map(),
+    EMOJIS: { shiny: 'sparkles' }, client: { guilds: { cache: new Map() } },
+  });
+  vm.runInContext(extract(index, 'function syncPatreonTier(', "\nclient.on('guildMemberUpdate'"), ctx);
+  assert.equal(ctx.syncPatreonTier('manual', new Set()).key, 'shiny');
+  assert.equal(ctx.syncPatreonTier('manual', new Set(['different-role'])).key, 'shiny');
+  assert.equal((await ctx.getPatreonTier('manual')).name, 'sparkles Shiny Patron');
+  assert.deepEqual(updates, []);
+});
+
+test('admin grant role validates targets and tiers and supports manual removal', async () => {
+  const rows = new Map([['123456789012345', { patreon_granted_tier: null }]]);
+  const replies = [];
+  const syncs = [];
+  let officialRole = null;
+  const guild = { members: { fetch: async () => ({ roles: { cache: new Set(officialRole ? [officialRole] : []) } }) } };
+  const ctx = vm.createContext({
+    command: 'admin', args: [], PREFIX: '.', message: { reply: async (value) => replies.push(value) },
+    PATREON_TIER_ORDER: ['common', 'superRare', 'golden'],
+    PATREON_TIER_ROLES: [{ key: 'common', name: 'Common' }, { key: 'superRare', name: 'Super Rare' }, { key: 'golden', name: 'Golden' }],
+    getUser: (id) => rows.get(id) || { patreon_granted_tier: null },
+    setPatreonGrantedTier: (id, tier) => { rows.set(id, { patreon_granted_tier: tier }); },
+    patreonTierSyncedAt: new Map(), client: { guilds: { cache: new Map([['support', guild]]) } },
+    ENCOUNTER_BOOST_GUILD_ID: 'support',
+    syncPatreonTier: (id, roles) => { syncs.push([id, [...roles]]); return roles.has('official') ? { name: 'Common' } : null; },
+    isBotAdmin: () => false,
+  });
+  const gate = extract(index, '    adminCommands: if (command', '\n      if (args[0]');
+  const command = extract(index, "      if (command === 'admin' && subtype === 'grant' && action === 'role')", "\n      if (command === 'admin' && subtype === 'multiban')");
+  vm.runInContext(`async function run() { ${gate}\n const subtype = args[0]?.toLowerCase(); const action = args[1]?.toLowerCase(); ${command} } }`, ctx);
+  ctx.args = ['grant', 'role', '123456789012345', 'golden'];
+  await ctx.run();
+  assert.match(replies.at(-1), /do not have permission/);
+  ctx.isBotAdmin = () => true;
+  for (const args of [
+    ['grant', 'role'], ['grant', 'role', 'invalid', 'golden'],
+    ['grant', 'role', '123456789012345', 'invalid'],
+  ]) {
+    ctx.args = args;
+    await ctx.run();
+    assert.match(replies.at(-1), /Usage:.*Common, Super Rare, Golden/);
+  }
+  ctx.args = ['grant', 'role', '<@!123456789012345>', 'Super', 'Rare'];
+  await ctx.run();
+  assert.match(replies.at(-1), /Granted.*Super Rare.*without requiring/);
+  assert.equal(rows.get('123456789012345').patreon_granted_tier, 'superRare');
+  await ctx.run();
+  assert.match(replies.at(-1), /already has a manual.*Super Rare/);
+  ctx.args = ['grant', 'role', '123456789012345', 'GOLDEN'];
+  await ctx.run();
+  assert.match(replies.at(-1), /Granted.*Golden/);
+  assert.equal(rows.get('123456789012345').patreon_granted_tier, 'golden');
+  ctx.args = ['grant', 'role', '123456789012345', 'none'];
+  await ctx.run();
+  assert.match(replies.at(-1), /Removed the manual Patreon grant/);
+  assert.deepEqual(syncs, [['123456789012345', []]]);
+  assert.equal(rows.get('123456789012345').patreon_granted_tier, null);
+  await ctx.run();
+  assert.match(replies.at(-1), /has no manual Patreon grant/);
+  ctx.args = ['grant', 'role', '123456789012345', 'golden'];
+  await ctx.run();
+  officialRole = 'official';
+  ctx.args = ['grant', 'role', '123456789012345', 'remove'];
+  await ctx.run();
+  assert.match(replies.at(-1), /official.*Common.*still applies/);
+  assert.deepEqual(syncs.at(-1), ['123456789012345', ['official']]);
 });
