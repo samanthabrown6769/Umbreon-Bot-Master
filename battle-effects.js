@@ -367,13 +367,13 @@ function cureStatus(mon) {
 }
 
 // Build an enemy move list: up to 3 damaging moves plus one random supported status move when available.
-function buildEnemyMoves(learnset, limit = 4) {
+function buildEnemyMoves(learnset, limit = 4, random = Math.random) {
   const damaging = learnset.filter((m) => m.power > 0);
   const status = learnset.filter((m) => !m.power && EFFECTS[slug(m.name)] && !EFFECTS[slug(m.name)].nothing && !EFFECTS[slug(m.name)].baton);
   const pool = damaging.length ? damaging : learnset;
   if (!status.length || pool.length === 0) return pool.slice(0, limit);
   const picks = pool.slice(0, limit - 1);
-  picks.push(status[Math.floor(Math.random() * status.length)]);
+  picks.push(status[Math.floor(random() * status.length)]);
   return picks;
 }
 

@@ -536,6 +536,7 @@ const {
   isPlateItem,
 } = require('./held-item-effects');
 const { getGoldenSpriteUrl } = require('./golden-pokemon');
+const { getExclusiveEvolutionSpecies } = require('./exclusive-evolutions');
 const { CHEST_EMOJI, CHEST_SPAWN_CHANCE, EXPLORE_ITEMS, spawnExploreChest, chooseExploreChestReward } = require('./exploreChests');
 const { getCurrentPromo, getActivePromos, getActiveEggHatchPromos, getDexPromos, getPastPromos, findPromoByItemName, isPromoActive, rollPromoItemDrop } = require('./promo');
 const { EVOLUTION_ITEMS, findEvolutionItem } = require('./evolution-items');
@@ -618,7 +619,7 @@ const EGG_ONLY_SHINY_SPECIES = Object.freeze([
 ]);
 // Species whose shiny version is swap-exclusive (the regular version can still spawn).
 const SWAP_ONLY_SHINY_SPECIES = Object.freeze([
-  'Oddish', 'Gastly', 'Tyrogue', 'Ralts', 'Beldum', 'Bronzor', 'Snorunt', 'Larvitar', 'Scraggy', 'Shelmet',
+  'Oddish', 'Gastly', 'Tyrogue', 'Ralts', 'Beldum', 'Bronzor', 'Snorunt', 'Larvitar', 'Scraggy', 'Shelmet', 'Pancham',
 ]);
 // Species whose shiny version only comes from fishing (the regular version can still spawn).
 const FISH_ONLY_SHINY_SPECIES = Object.freeze([
@@ -647,12 +648,28 @@ const exploreShinyIds = [...EXPLORE_EXCLUSIVE_SHINY_IDS];
 const EXPLORE_EXCLUSIVE_SHINY_SPECIES = Object.freeze(db.prepare(
   `SELECT species_name FROM pokemon_forms WHERE is_default = 1 AND species_id IN (${exploreShinyIds.map(() => '?').join(', ')})`
 ).all(...exploreShinyIds).map((row) => row.species_name));
-const SPECIAL_SPAWN_RESERVED_SPECIES = Object.freeze([
+const SPECIAL_SPAWN_RESERVED_BASE_SPECIES = Object.freeze([
   ...BASE_SPAWN_RESERVED_SPECIES,
   ...EGG_ONLY_SPECIES,
   ...PALDEA_LEGENDARY_SPECIES,
   ...RESEARCH_SHARD_BY_SPECIES.keys(),
 ]);
+const EXCLUSIVE_EVOLUTION_SPAWN = getExclusiveEvolutionSpecies({
+  regularNames: [
+    ...Object.values(EGG_HATCH_POOLS).flat(),
+    ...EGG_RARE_HATCHES.filter((entry) => !entry.isShiny && !entry.isGolden
+      && !entry.eventOnly && !entry.promoHatch && !entry.startsAt && !entry.endsAt).map((entry) => entry.name),
+  ],
+  shinyNames: [
+    ...EGG_ONLY_SHINY_SPECIES, ...SWAP_ONLY_SHINY_SPECIES, ...FISH_ONLY_SHINY_SPECIES,
+    ...BOX_ONLY_SHINY_SPECIES.map((entry) => entry.name),
+  ],
+  shinyIds: EXPLORE_EXCLUSIVE_SHINY_IDS,
+});
+const SPECIAL_SPAWN_RESERVED_SPECIES = Object.freeze([
+  ...new Set([...SPECIAL_SPAWN_RESERVED_BASE_SPECIES, ...EXCLUSIVE_EVOLUTION_SPAWN.regular]),
+]);
+for (const name of EXCLUSIVE_EVOLUTION_SPAWN.shiny) EGG_ONLY_SHINY_SPECIES_KEYS.add(name.toLowerCase());
 const { createTopggWebhookServer } = require('./vote-webhook');
 
 const SWAP_COOLDOWN_MS = 3000;
@@ -677,7 +694,7 @@ function getSwapExcludedSpecies() {
        WHERE (rarity = 'Legendary' OR is_legendary = 1 OR is_mythical = 1) AND species_id > 386`
     ).all().map((row) => row.species_name);
     swapExcludedSpecies = [...new Set([
-      ...SPECIAL_SPAWN_RESERVED_SPECIES,
+      ...SPECIAL_SPAWN_RESERVED_BASE_SPECIES,
       ...RESEARCH_SHARD_BY_SPECIES.keys(),
       ...laterLegendaries,
     ])];
@@ -7612,7 +7629,7 @@ function getWorldBossBattle(playerState, boss) {
       },
       boss: {
         name: boss.name, pokemon_id: template.formId ?? template.id,
-        hp: WORLD_BOSS_DUMMY_HP, max_hp: WORLD_BOSS_DUMMY_HP, types: JSON.parse(form.types), moves: null,
+        hp: WORLD_BOSS_DUMMY_HP, max_hp: WORLD_BOSS_DUMMY_HP, types: JSON.parse(form.types), moves: shared?.moves || null,
         stats,
       },
     };
@@ -7842,6 +7859,14 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
   };
 }
 
+function getWorldBossMoveRoll(boss) {
+  let hash = 2166136261;
+  for (const char of `${boss.id}:${boss.name}`) {
+    hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  }
+  return (hash >>> 0) / 4294967296;
+}
+
 function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerId, boss) {
   if (!attack.defeated && playerState.hp > 0 && !playerState.batonPass) {
     if (!bs.boss.moves) {
@@ -7864,7 +7889,8 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
           })
           .map((move) => (move.name === 'Max Ooze' && hyperBeam ? hyperBeam : move))
           .map((move) => [move.name, move])
-      ).values()]);
+      ).values()], 4, () => getWorldBossMoveRoll(currentBoss));
+      if (playerState.teamStates?.sharedBoss) playerState.teamStates.sharedBoss.moves = bs.boss.moves;
     }
     if (!bs.boss.moves.length) throw new Error(`${currentBoss.name} has no moves available for its counterattack.`);
     bs.mon.hp = playerState.hp;
@@ -14237,7 +14263,7 @@ const ADDITIONAL_SLASH_COMMANDS = [
   { name: 'autospawn', description: 'View or configure server autospawns.', channel: true },
   { name: 'rarespawn', description: 'Configure the rare-spawn channel.', channel: true },
   { name: 'giveaway', description: 'Manage server giveaways.', channel: true, role: true },
-  { name: 'pokedex', description: 'Browse the full Pokédex.', user: true },
+  { name: 'pokedex', description: 'Browse the full Pokédex or show undexed Pokémon.', user: true },
   { name: 'superrepel', description: 'Use Super Repels.' },
   { name: 'maxrepel', description: 'Use Max Repels.' },
   { name: 'patreon', description: 'View the Patreon shop.' },
@@ -17429,7 +17455,7 @@ async function handleMessageCreate(message) {
             `  Filter with \`${PREFIX}box fav\`, \`${PREFIX}box shiny\`, \`${PREFIX}box <rarity>\`, or \`${PREFIX}box type <type>\`\n` +
             `  Favorite Pokédex numbers with \`${PREFIX}box fav <number|all>\`; use a region or \`${PREFIX}box @user\` to filter/view\n` +
             `• \`${PREFIX}dex\` / \`${PREFIX}d\` — Search the Pokédex by name or number; prefix with \`shiny\` for shiny entries\n` +
-            `• \`${PREFIX}pokedex [page]\` — Browse the full Pokédex and caught status\n` +
+            `• \`${PREFIX}pokedex [page|undexed]\` — Browse the full Pokédex and caught status; use \`undexed\` to see what you have not caught\n` +
             `• \`${PREFIX}perks\` — View server booster perks and your role status\n` +
             `• \`${PREFIX}vote\` — View your Top.gg vote balance, streak, and rewards\n` +
             `• \`${PREFIX}balance\` / \`${PREFIX}bal\` — View your currency balances\n` +
@@ -22438,8 +22464,9 @@ async function handleMessageCreate(message) {
       });
     }
 
-    const requestedDexRegion = command === 'dex' || command === 'd'
-      ? getPokedexRegion(args[0])
+    const requestedDexRegion = (command === 'dex' || command === 'd') && args.length
+      ? getPokedexRegion(args[0]) || (args.some((argument) => /^(undexed|uncaught)$/i.test(argument))
+        ? args.map((argument) => getPokedexRegion(argument)).find(Boolean) : null)
       : null;
     if (
       command === 'pokedex'
@@ -22447,9 +22474,14 @@ async function handleMessageCreate(message) {
       || ((command === 'dex' || command === 'd') && (
         args.length === 0 || requestedDexRegion
         || (args.length === 1 && /^<@!?\d+>$/.test(args[0]) && message.mentions.users.first())
+        || (args.some((argument) => /^(undexed|uncaught)$/i.test(argument)) && args.every((argument) =>
+          /^(undexed|uncaught)$|^\d+$|^<@!?\d+>$/i.test(argument) && (
+            !/^<@!?\d+>$/.test(argument) || message.mentions.users.first()
+          )))
       ))
     ) {
       const dexRegion = requestedDexRegion;
+      const dexFilterRequested = args.some((argument) => /^(undexed|uncaught)$/i.test(argument));
       const targetUser = message.mentions.users.first() || message.author;
       const dexForms = db.prepare(`
         SELECT id, species_id, name, slug, rarity, is_default, evolution_chain_id
@@ -22513,6 +22545,7 @@ async function handleMessageCreate(message) {
         ['silver', 'Silver'], ['shadow', 'Shadow'],
       ];
       let dexRarity = 'all';
+      let dexUndexedOnly = dexFilterRequested;
       const dexMatchesRarity = (pokemon) => {
         if (dexRarity === 'all') return !pokemon.is_form || !pokemon.is_golden || Boolean(pokemon.is_custom);
         if (dexRarity === 'golden') return Boolean(pokemon.is_golden);
@@ -22522,17 +22555,6 @@ async function handleMessageCreate(message) {
           ? displayed.includes(dexRarity)
           : displayed === dexRarity;
       };
-      const visibleDexEntries = () => dexEntries.filter((pokemon) =>
-        (!dexRegion || isPokemonInPokedexRegion(pokemon.species_id, dexRegion))
-        && dexMatchesRarity(pokemon)
-      );
-      const getDexTotalPages = () => Math.max(1, Math.ceil(visibleDexEntries().length / pageSize));
-      let totalPages = getDexTotalPages();
-      const requestedPage = Number(args.find((argument) => /^\d+$/.test(argument)));
-      let currentPage = Number.isSafeInteger(requestedPage) && requestedPage > 0
-        ? Math.min(requestedPage, totalPages)
-        : 1;
-      let sortAscending = true;
       const caughtRows = db.prepare(`
         SELECT pokemon.species_id, catches.is_shiny, catches.is_golden
         FROM catches
@@ -22541,7 +22563,7 @@ async function handleMessageCreate(message) {
         GROUP BY pokemon.species_id, catches.is_shiny, catches.is_golden
       `).all(targetUser.id);
       const caughtByEntry = new Map(
-        caughtRows.map((row) => [`${row.species_id}:${row.is_golden ? 'g' : row.is_shiny}`, true])
+        caughtRows.map((row) => [`${row.species_id}:${row.is_golden ? 'g' : row.is_shiny ? 1 : 0}`, true])
       );
       const seenRows = db.prepare(`
         SELECT pokemon_id, is_shiny, is_golden
@@ -22556,6 +22578,21 @@ async function handleMessageCreate(message) {
       `).all(targetUser.id).map((row) =>
         `${row.pokemon_id}:${row.is_golden ? 'g' : row.is_shiny ? 1 : 0}`
       ));
+      const isDexEntryCaught = (pokemon) => pokemon.is_form
+        ? caughtForms.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny ? 1 : 0}`)
+        : caughtByEntry.has(`${pokemon.species_id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny ? 1 : 0}`);
+      const visibleDexEntries = () => dexEntries.filter((pokemon) =>
+        (!dexRegion || isPokemonInPokedexRegion(pokemon.species_id, dexRegion))
+        && dexMatchesRarity(pokemon)
+        && (!dexUndexedOnly || !isDexEntryCaught(pokemon))
+      );
+      const getDexTotalPages = () => Math.max(1, Math.ceil(visibleDexEntries().length / pageSize));
+      let totalPages = getDexTotalPages();
+      const requestedPage = Number(args.find((argument) => /^\d+$/.test(argument)));
+      let currentPage = Number.isSafeInteger(requestedPage) && requestedPage > 0
+        ? Math.min(requestedPage, totalPages)
+        : 1;
+      let sortAscending = true;
       const pageEmbed = () => {
         const entries = visibleDexEntries()
           .sort((left, right) =>
@@ -22563,10 +22600,7 @@ async function handleMessageCreate(message) {
           )
           .slice((currentPage - 1) * pageSize, currentPage * pageSize);
         const description = entries.map((pokemon) => {
-          const variantKey = `${pokemon.species_id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`;
-          const marker = (pokemon.is_form
-            ? caughtForms.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
-            : caughtByEntry.has(variantKey))
+          const marker = isDexEntryCaught(pokemon)
             ? '<:caught:1581300188536905848>'
             : seenEntries.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
               ? '<:uncaught:1581300252214829056>'
@@ -22574,15 +22608,12 @@ async function handleMessageCreate(message) {
           const entryEmojis = getPokedexEntryEmojis(pokemon, message.channel);
           const displayName = pokemon.is_golden ? `Golden ${pokemon.name}` : pokemon.is_shiny ? `Shiny ${pokemon.name}` : pokemon.name;
           return `\`${String(pokemon.dex_number).padStart(4, '0')}\` ${marker} ${entryEmojis} **${displayName}**`;
-        }).join('\n') || 'No entries.';
+        }).join('\n') || (dexUndexedOnly ? 'No undexed entries.' : 'No entries.');
         const completionEntries = dexEntries.filter((pokemon) =>
           (!pokemon.is_form || !pokemon.is_golden || pokemon.is_custom)
           && (!dexRegion || isPokemonInPokedexRegion(pokemon.species_id, dexRegion))
         );
-        const uniqueCount = completionEntries.filter((pokemon) => pokemon.is_form
-          ? caughtForms.has(`${pokemon.id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
-          : caughtByEntry.has(`${pokemon.species_id}:${pokemon.is_golden ? 'g' : pokemon.is_shiny}`)
-        ).length;
+        const uniqueCount = completionEntries.filter(isDexEntryCaught).length;
         const regionTotal = completionEntries.length;
         return new EmbedBuilder()
           .setColor(0x0099ff)
@@ -22594,7 +22625,8 @@ async function handleMessageCreate(message) {
           .setDescription(description)
           .setFooter({
             text: `${dexRegion ? `Region: ${dexRegion.name} • ` : ''}Total: ${regionTotal} • Unique: ${uniqueCount}/${regionTotal} • Shiny entries have their own numbers • Page: ${currentPage}/${totalPages}` +
-              (dexRarity === 'all' ? '' : ` • Showing: ${dexRarityOptions.find(([key]) => key === dexRarity)[1]}`),
+              (dexRarity === 'all' ? '' : ` • Showing: ${dexRarityOptions.find(([key]) => key === dexRarity)[1]}`) +
+              (dexUndexedOnly ? ' • Undexed only' : ''),
           });
       };
       const pageButtons = () => [new ActionRowBuilder().addComponents(
@@ -22604,8 +22636,8 @@ async function handleMessageCreate(message) {
         new ButtonBuilder().setCustomId('pokedex:last').setEmoji('⏩').setStyle(ButtonStyle.Secondary).setDisabled(currentPage === totalPages),
         new ButtonBuilder().setCustomId('pokedex:sort').setLabel('Sort').setEmoji('🔄').setStyle(ButtonStyle.Primary)
       ),
-        ...[dexRarityOptions.slice(0, 5), dexRarityOptions.slice(5, 10), dexRarityOptions.slice(10)].map((group) =>
-          new ActionRowBuilder().addComponents(group.map(([key, label]) => {
+        ...[dexRarityOptions.slice(0, 5), dexRarityOptions.slice(5, 10), dexRarityOptions.slice(10)].map((group, index) =>
+          new ActionRowBuilder().addComponents([...group.map(([key, label]) => {
             const button = new ButtonBuilder()
               .setCustomId(`pokedex:rarity:${key}`)
               .setStyle(dexRarity === key ? ButtonStyle.Success : ButtonStyle.Secondary);
@@ -22613,7 +22645,10 @@ async function handleMessageCreate(message) {
             if (emoji) button.setEmoji(emoji);
             else button.setLabel(label);
             return button;
-          })))
+          }), ...(index === 2 ? [
+            new ButtonBuilder().setCustomId('pokedex:undexed').setLabel('Undexed')
+              .setStyle(dexUndexedOnly ? ButtonStyle.Success : ButtonStyle.Secondary),
+          ] : [])]))
       ];
       const pokedexMessage = await message.reply({
         embeds: [pageEmbed()],
@@ -22641,6 +22676,10 @@ async function handleMessageCreate(message) {
           currentPage = 1;
         } else if (interaction.customId.startsWith('pokedex:rarity:')) {
           dexRarity = interaction.customId.slice('pokedex:rarity:'.length);
+          totalPages = getDexTotalPages();
+          currentPage = 1;
+        } else if (interaction.customId === 'pokedex:undexed') {
+          dexUndexedOnly = !dexUndexedOnly;
           totalPages = getDexTotalPages();
           currentPage = 1;
         }

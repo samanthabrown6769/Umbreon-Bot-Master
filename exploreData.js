@@ -33,9 +33,11 @@ function getExploreSector(mapType, variant, x, y) {
 function getExploreSectorStart(type) {
   const index = EXPLORE_SECTORS.findIndex((sector) => sector.type === type);
   if (index === -1) throw new TypeError(`Unknown Explore sector: ${type}`);
+  // Keep movement aligned with obstacle tiles so adjacent tiles stay walkable.
+  const tile = EXPLORE_WORLD.tileSize;
   return {
-    x: (index % EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorWidth + EXPLORE_WORLD.sectorWidth / 2,
-    y: Math.floor(index / EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorHeight + EXPLORE_WORLD.sectorHeight / 2,
+    x: (index % EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorWidth + Math.floor(EXPLORE_WORLD.sectorWidth / 2 / tile) * tile,
+    y: Math.floor(index / EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorHeight + Math.floor(EXPLORE_WORLD.sectorHeight / 2 / tile) * tile,
   };
 }
 

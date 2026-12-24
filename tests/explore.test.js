@@ -7,6 +7,7 @@ const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder } = require('discord.js');
 const Database = require('better-sqlite3');
 const data = require('../exploreData');
+const { getExclusiveEvolutionSpecies } = require('../exclusive-evolutions');
 const renderer = require('../exploreRenderer');
 const chests = require('../exploreChests');
 const { isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
@@ -447,7 +448,7 @@ test('Explore map selectors choose the exact map and reject invalid choices', ()
   assert.equal(data.getExploreSector('world', 0, 320, 240).type, 'grass');
   assert.equal(data.getExploreSector('world', 0, 960, 240).type, 'fire');
   assert.equal(data.getExploreSector('world', 0, 3839, 1439).type, 'fairy');
-  assert.deepEqual(data.getExploreSectorStart('fire'), { x: 960, y: 240 });
+  assert.deepEqual(data.getExploreSectorStart('fire'), { x: 960, y: 224 });
 });
 
 test('Explore chooses a new starting sector and exposes a different type in each available direction', () => {
@@ -628,6 +629,42 @@ test('Explore world obstacles block movement and chest positions across sectors'
     assert.ok(chest.x >= viewport.x && chest.y >= viewport.y);
     assert.ok(chest.x + 32 <= viewport.x + viewport.width && chest.y + 32 <= viewport.y + viewport.height);
     assert.equal(canMove(chest.x, chest.y, chest.x, chest.y), true);
+  }
+});
+
+test('Explore starts on the movement grid so trainers can go around rocks and trees without entering their tiles', () => {
+  const tile = data.EXPLORE_WORLD.tileSize;
+  for (const sector of data.EXPLORE_SECTORS) {
+    const start = data.getExploreSectorStart(sector.type);
+    assert.equal(start.x % tile, 0, sector.type);
+    assert.equal(start.y % tile, 0, sector.type);
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, start.x, start.y, start.x, start.y), null);
+  }
+  const blocked = (x, y, nextX, nextY) => renderer.getExploreMoveBlockReason('world', 0, x, y, nextX, nextY);
+  const obstacles = data.EXPLORE_WORLD_OBSTACLES.filter((entry) =>
+    entry.sector === 'grass' && ['rock', 'tree'].includes(entry.kind));
+  for (const kind of ['rock', 'tree']) {
+    const obstacle = obstacles.find((entry) => entry.kind === kind);
+    const start = { x: obstacle.x - tile, y: obstacle.y };
+    const end = { x: obstacle.x + tile, y: obstacle.y };
+    assert.equal(blocked(start.x, start.y, end.x, end.y), kind);
+    assert.equal(blocked(start.x, start.y, start.x, start.y), null);
+    assert.equal(blocked(end.x, end.y, end.x, end.y), null);
+    const key = (point) => `${point.x},${point.y}`;
+    const visited = new Set([key(start)]);
+    const queue = [start];
+    for (let index = 0; index < queue.length; index += 1) {
+      const point = queue[index];
+      if (key(point) === key(end)) break;
+      for (const [dx, dy] of [[0, -tile], [tile, 0], [0, tile], [-tile, 0]]) {
+        const next = { x: point.x + dx, y: point.y + dy };
+        if (Math.abs(next.x - obstacle.x) > tile * 2 || Math.abs(next.y - obstacle.y) > tile * 2
+            || visited.has(key(next)) || blocked(point.x, point.y, next.x, next.y)) continue;
+        visited.add(key(next));
+        queue.push(next);
+      }
+    }
+    assert.ok(visited.has(key(end)), `can walk around the ${kind}`);
   }
 });
 
@@ -1282,6 +1319,9 @@ test('ordinary encounter and swap pools allow regular Explore species but protec
     EGG_ONLY_SPECIES: ['Egg exclusive'],
     PALDEA_LEGENDARY_SPECIES: ['Legendary exclusive'],
     RESEARCH_SHARD_BY_SPECIES: new Map([['research exclusive', {}]]),
+    getExclusiveEvolutionSpecies, EGG_HATCH_POOLS: {}, EGG_RARE_HATCHES: [], EGG_ONLY_SHINY_SPECIES: [],
+    SWAP_ONLY_SHINY_SPECIES: [], FISH_ONLY_SHINY_SPECIES: [], BOX_ONLY_SHINY_SPECIES: [],
+    EGG_ONLY_SHINY_SPECIES_KEYS: new Set(),
   });
   vm.runInContext(extract('const exploreShinyIds =', '\nconst { createTopggWebhookServer'), context);
   const excluded = vm.runInContext('SPECIAL_SPAWN_RESERVED_SPECIES', context);
@@ -1349,6 +1389,7 @@ test('wild starter encounters retain Explore shiny exclusivity', () => {
   const selections = [];
   const math = Object.create(Math);
   math.random = () => 0;
+  const exclusiveEvolutions = getExclusiveEvolutionSpecies({ shinyIds: data.EXPLORE_EXCLUSIVE_SHINY_IDS });
   const ctx = vm.createContext({
     Math: math, isPaldeaEventOnlyEncounter,
     isPokemonVariantRemoved: () => false,
@@ -1371,13 +1412,14 @@ test('wild starter encounters retain Explore shiny exclusivity', () => {
     getRandomPokemon: (_rarity, water, _gmax, _mega, _forms, excluded, ids) => {
       selections.push({ water, excluded });
       const id = ids ? ids[0] : speciesId;
-      return { id, speciesId: id, name: `Pokemon ${id}`, speciesName: `Pokemon ${id}`, rarity: 'Common' };
+      const name = id === 2 ? 'Ivysaur' : `Pokemon ${id}`;
+      return { id, speciesId: id, name, speciesName: name, rarity: 'Common' };
     },
     pickWeighted: (entries) => entries[0],
     SPECIAL_SPAWN_RESERVED_SPECIES: ['Other exclusive'],
     EXPLORE_EXCLUSIVE_SHINY_IDS: data.EXPLORE_EXCLUSIVE_SHINY_IDS,
     EVENT_NON_FISH_SPECIES: [], EVENT_FISH_SPAWN_FORM_IDS: [], eventSpawnFormIds: [],
-    EGG_ONLY_SHINY_SPECIES_KEYS: new Set(), FISH_ONLY_SHINY_KEYS: new Set(),
+    EGG_ONLY_SHINY_SPECIES_KEYS: new Set(exclusiveEvolutions.shiny.map((name) => name.toLowerCase())), FISH_ONLY_SHINY_KEYS: new Set(),
     FISH_PATREON_ONLY_SHINY_KEYS: new Set(),
     HARD_RARITY_USER_IDS: new Set(), HARD_RARITY_RATE_MULTIPLIER: 1,
     isPlayerBonusActive: () => false, getEventSpawnChance: () => 1,
@@ -1403,6 +1445,8 @@ test('wild starter encounters retain Explore shiny exclusivity', () => {
   assert.equal(shinyPityAdvances, 0);
   assert.equal(shinyPityResets, 0);
   speciesId = 2;
+  assert.equal(ctx.rollSpawn('land', 'user').isShiny, false);
+  speciesId = 10;
   assert.equal(ctx.rollSpawn('land', 'user').isShiny, true);
   assert.equal(shinyPityAdvances, 0);
   assert.equal(shinyPityResets, 0);

@@ -216,3 +216,132 @@ test('World Boss counterattacks damage and break the player Substitute without h
   assert.match(run().at(-1), /counterattacked.*\*\*10\*\* damage/);
   assert.equal(state.hp, 90);
 });
+
+test('World Boss moves stay fixed across switches, trainers, and forfeits, and only their actual effects change Special Defense', () => {
+  const moves = require('../data/pokemon-moves.json').moves;
+  const pool = [
+    { id: 1, name: 'Butterfree Gmax', baseHp: 100, baseAtk: 50, baseDef: 50, baseSpd: 50 },
+    { id: 2, name: 'Grimmsnarl Gmax', baseHp: 100, baseAtk: 50, baseDef: 50, baseSpd: 50 },
+  ];
+  const learnsets = {
+    1: require('../data/pokemon-moves.json').learnsets['12'],
+    2: require('../data/pokemon-moves.json').learnsets['861'],
+  };
+  const math = Object.create(Math);
+  math.random = () => 0.1;
+  const ctx = vm.createContext({
+    Math: math, battleFx: battle, WORLD_BOSS_POOL: pool, WORLD_BOSS_DUMMY_HP: 1600,
+    WORLD_BOSS_DEFENSE_MULTIPLIER: 3, WORLD_BOSS_COUNTER_DAMAGE_MULTIPLIER: 1,
+    db: { prepare: (sql) => ({ get: (id) => sql.includes('SELECT types')
+      ? { types: '["normal"]' } : { species_id: id } }) },
+    createBattleField: battle.createField, combatStats: () => ({ atk: 100, def: 50, spd: 50 }),
+    getSpeciesLearnset: (id) => learnsets[id], getPokemonMove: (name) => moves[name], buildEnemyMoves: battle.buildEnemyMoves,
+    worldBossCtx: (bs, log) => ({ ...fieldContext(bs.mon, bs.boss), field: bs.field, log, turn: bs.turn, worldBoss: true }),
+    chooseEnemyMove: (boss) => boss.moves.find((entry) => entry.name === ctx.selectedMove) || boss.moves[0],
+    typeEffectiveness: () => 1, calculateMoveDamage: () => 10, getActiveWorldBoss: () => null,
+  });
+  vm.runInContext(extract('function getWorldBossBattle(', '\nfunction worldBossCtx('), ctx);
+  vm.runInContext(extract('function getWorldBossMoveRoll(', '\nconst WORLD_BOSS_PROGRESS_INTERVAL_MS'), ctx);
+  const findRaid = (name, status) => {
+    const id = pool.find((entry) => entry.name === name).id;
+    const statusMoves = learnsets[id].map((entry) => moves[entry]).filter((move) => move && !move.power
+      && battle.EFFECTS[battle.slug(move.name)] && !battle.EFFECTS[battle.slug(move.name)].nothing
+      && !battle.EFFECTS[battle.slug(move.name)].baton);
+    const index = statusMoves.findIndex((entry) => entry.name === status);
+    assert.notEqual(index, -1, status);
+    for (let id = 1; id < 1000; id += 1) {
+      const boss = { id, name };
+      if (Math.floor(ctx.getWorldBossMoveRoll(boss) * statusMoves.length) === index) return boss;
+    }
+    assert.fail(`No raid for ${status}`);
+  };
+  const state = (teamStates, pokemonId = 1) => ({
+    pokemon: { ...mon('Raider'), id: pokemonId }, hp: 100, types: ['normal'], moves: [], teamStates,
+  });
+  const counter = (bs, playerState, boss, selectedMove) => {
+    ctx.selectedMove = selectedMove;
+    const attack = { defeated: false, battleLog: [] };
+    ctx.runWorldBossCounterattack(bs, playerState, boss, attack, 'trainer', boss);
+    return attack.battleLog;
+  };
+
+  const grimmsnarl = findRaid('Grimmsnarl Gmax', 'Taunt');
+  const grimmsnarlTeam = new Map();
+  const grimmsnarlState = state(grimmsnarlTeam);
+  const grimmsnarlBattle = ctx.getWorldBossBattle(grimmsnarlState, grimmsnarl);
+  counter(grimmsnarlBattle, grimmsnarlState, grimmsnarl, 'Play Rough');
+  assert.deepEqual(Array.from(grimmsnarlBattle.boss.moves, (entry) => entry.name),
+    ['Hammer Arm', 'Foul Play', 'Play Rough', 'Taunt']);
+  for (const name of ['Play Rough', 'Foul Play', 'Hammer Arm', 'Taunt']) {
+    counter(grimmsnarlBattle, grimmsnarlState, grimmsnarl, name);
+    assert.equal(battle.fx(grimmsnarlBattle.boss).stages.spdef, 0, name);
+  }
+  assert.equal(battle.fx(grimmsnarlBattle.boss).stages.spe, -1);
+  const switched = ctx.getWorldBossBattle(state(grimmsnarlTeam, 2), grimmsnarl);
+  assert.equal(switched.boss.moves, grimmsnarlBattle.boss.moves);
+  assert.equal(battle.fx(switched.boss).stages.spdef, 0);
+
+  const otherTrainer = new Map();
+  const otherState = state(otherTrainer);
+  const otherBattle = ctx.getWorldBossBattle(otherState, grimmsnarl);
+  counter(otherBattle, otherState, grimmsnarl, 'Taunt');
+  assert.deepEqual(Array.from(otherBattle.boss.moves, (entry) => entry.name),
+    Array.from(grimmsnarlBattle.boss.moves, (entry) => entry.name));
+  const differentRaid = findRaid('Grimmsnarl Gmax', 'Nasty Plot');
+  const differentState = state(new Map());
+  const differentBattle = ctx.getWorldBossBattle(differentState, differentRaid);
+  counter(differentBattle, differentState, differentRaid, 'Nasty Plot');
+  assert.equal(battle.fx(differentBattle.boss).stages.spa, 2);
+  assert.equal(battle.fx(differentBattle.boss).stages.spdef, 0);
+
+  const butterfree = findRaid('Butterfree Gmax', 'Quiver Dance');
+  const butterfreeTeam = new Map();
+  const butterfreeState = state(butterfreeTeam);
+  const butterfreeBattle = ctx.getWorldBossBattle(butterfreeState, butterfree);
+  counter(butterfreeBattle, butterfreeState, butterfree, 'Bug Buzz');
+  assert.equal(battle.fx(butterfreeBattle.boss).stages.spdef, 0);
+  assert.ok(counter(butterfreeBattle, butterfreeState, butterfree, 'Quiver Dance')
+    .some((line) => line.includes("Sp. Def rose")));
+  assert.equal(battle.fx(butterfreeBattle.boss).stages.spdef, 1);
+  assert.equal(battle.fx(butterfreeBattle.boss).stages.spa, 1);
+  const butterfreeSwitch = ctx.getWorldBossBattle(state(butterfreeTeam, 2), butterfree);
+  assert.equal(butterfreeSwitch.boss.moves, butterfreeBattle.boss.moves);
+  assert.equal(battle.fx(butterfreeSwitch.boss).stages.spdef, 1);
+
+  const byPlayer = new Map([['trainer', butterfreeTeam]]);
+  const fainted = new Set([1]);
+  const players = new Map([['trainer', butterfreeState]]);
+  const faintedPlayers = new Map([['trainer', fainted]]);
+  const drops = new Map([['42:trainer', { def: 0, spdef: -2 }]]);
+  const raidHandlers = new Map();
+  const battles = new Map();
+  const handler = () => {};
+  const bossMessage = { id: 'panel' };
+  const collector = { stop: () => {} };
+  const updated = [];
+  Object.assign(ctx, {
+    action: 'forfeit-confirm', players, faintedPlayers, teamStatesByPlayer: byPlayer,
+    worldBossDefenceDrops: drops, activeWorldBossBattles: battles, activeWorldBossRaidHandlers: raidHandlers,
+    playerId: 'trainer', boss: { id: 42 }, currentBoss: butterfree, bossMessage, handler, collector, PREFIX: '.',
+    interaction: { update: async (payload) => updated.push(payload) }, makeEmbed: (_title, description) => ({ description }),
+  });
+  raidHandlers.set('42:trainer', handler);
+  battles.set('panel', handler);
+  vm.runInContext(`async function forfeit() {
+    ${extract("      if (action === 'forfeit-confirm') {", "\n      if (getUnclaimedWorldBossReward")}
+  }`, ctx);
+  return ctx.forfeit().then(() => {
+    assert.equal(updated.length, 1);
+    assert.equal(byPlayer.size, 0);
+    assert.equal(players.size, 0);
+    assert.equal(faintedPlayers.size, 0);
+    assert.equal(drops.size, 0);
+    const rejoinedState = state(new Map());
+    const rejoined = ctx.getWorldBossBattle(rejoinedState, butterfree);
+    counter(rejoined, rejoinedState, butterfree, 'Quiver Dance');
+    assert.deepEqual(Array.from(rejoined.boss.moves, (entry) => entry.name),
+      Array.from(butterfreeBattle.boss.moves, (entry) => entry.name));
+    assert.equal(battle.fx(rejoined.boss).stages.spdef, 1);
+    assert.equal(battle.fx(butterfreeBattle.boss).stages.spdef, 1);
+  });
+});

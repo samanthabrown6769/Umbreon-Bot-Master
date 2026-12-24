@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { getDexReleaseAllowlist, isPaldeaDexVariantReleased } = require('../dex-availability');
+const { getPokedexRegion, isPokemonInPokedexRegion } = require('../pokemon-regions');
 const {
   getPokemonDexNumbers, getGoldenDexNumber, getGoldenSpeciesId, isGoldenDexNumber, isGoldenFormSupported, isMega,
 } = require('../pokemon-dex-numbers');
@@ -279,6 +280,155 @@ test('Pokédex restores released Mega and Gmax variants and keeps other forms ev
   context.isPokemonVariantRemoved = (id, shiny) => id === gmax.id && shiny;
   await vm.runInContext(`(async () => { ${source.slice(start, end)} })()`, context);
   assert.doesNotMatch(initial.embeds[0].data.description, /Shiny Charizard Gmax/);
+});
+
+test('Pokédex Undexed filters caught variants, combines with rarity and resets pagination', async () => {
+  const bases = Array.from({ length: 19 }, (_, index) => ({
+    id: index + 1, species_id: index + 1, name: `Testmon ${index + 1}`, slug: `testmon-${index + 1}`,
+    rarity: 'Common', is_default: 1,
+  }));
+  const alternates = [101, 102, 103].map((id) => ({
+    id, species_id: 1, name: `Testmon 1 ${id === 101 ? 'Mega' : id === 102 ? 'Gmax' : 'Gmax Extra'}`,
+    slug: `testmon-1-${id === 101 ? 'mega' : id === 102 ? 'gmax' : 'gmax-extra'}`,
+    rarity: id === 101 ? 'Mega' : 'Gmax', is_default: 0,
+  }));
+  const forms = [...bases, ...alternates];
+  const caught = [
+    { pokemon_id: 1, species_id: 1, is_shiny: 0, is_golden: 0 },
+    { pokemon_id: 3, species_id: 3, is_shiny: 0, is_golden: 0 },
+    { pokemon_id: 3, species_id: 3, is_shiny: 1, is_golden: 0 },
+    { pokemon_id: 3, species_id: 3, is_shiny: 0, is_golden: 1 },
+    { pokemon_id: 102, species_id: 1, is_shiny: 0, is_golden: 0 },
+    { pokemon_id: 103, species_id: 1, is_shiny: 0, is_golden: 0 },
+  ];
+  const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf("    const requestedDexRegion =");
+  const end = source.indexOf("\n    if (command === 'balldex'", start);
+  assert.ok(start >= 0 && end > start);
+  const user = { id: 'trainer', username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const target = { id: 'target', username: 'Target', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const createHarness = (command, args, mentioned = null, userCaught = caught) => {
+    const handlers = {};
+    const edits = [];
+    let initial;
+    const context = vm.createContext({
+      command, args, PREFIX: '.', getPokedexRegion, isPokemonInPokedexRegion,
+      message: {
+        author: user, channel: {}, mentions: { users: { first: () => mentioned } },
+        reply: async (payload) => {
+          initial = payload;
+          return {
+            edit: async (payload) => edits.push(payload),
+            createMessageComponentCollector: () => ({ on: (event, callback) => { handlers[event] = callback; } }),
+          };
+        },
+      },
+      db: { prepare: (sql) => ({ all: (userId) => {
+        if (sql.includes('pokemon_user_seen_counts')) return userId === 'trainer'
+          ? [{ pokemon_id: 2, is_shiny: 0, is_golden: 0 }, { pokemon_id: 101, is_shiny: 1, is_golden: 0 }]
+          : [];
+        if (sql.includes('FROM catches')) return userId === 'trainer' ? userCaught : [];
+        if (sql.includes('WHERE is_default = 1')) return bases.map((form) => ({ ...form, form_slug: form.slug }));
+        if (sql.includes('WHERE is_default = 0')) return alternates.map((form) => ({ ...form, form_slug: form.slug }));
+        return forms;
+      } }) },
+      getCurrentDexReleases: () => ({
+        goldenSpeciesIds: new Set([1, 3]), goldenFormIds: new Set(),
+        battleFormIds: new Set([101, 102, 103]), normalEventFormIds: new Set(), shinyEventFormIds: new Set(),
+      }),
+      isPaldeaDexVariantReleased: () => true, isPokemonVariantRemoved: () => false,
+      getPokemonDexNumbers: () => new Map(forms.map((form) => [form.id, { dexNumber: form.id, shinyDexNumber: form.id + 1000 }])),
+      getGoldenDexNumber, isGoldenFormSupported,
+      getDisplayRarity: (rarity, _name, shiny) => shiny ? 'Shiny' : rarity,
+      getPokedexEntryEmojis: () => '',
+      ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, RARITY_EMOJIS: {}, console,
+    });
+    return {
+      render: () => vm.runInContext(`(async () => { ${source.slice(start, end)} })()`, context),
+      initial: () => initial,
+      edits,
+      click: async (customId) => {
+        await handlers.collect({ user, customId, deferUpdate: async () => {} });
+        return edits.at(-1);
+      },
+    };
+  };
+  const footer = (payload) => payload.embeds[0].data.footer.text;
+  const description = (payload) => payload.embeds[0].data.description;
+  const undexedButton = (payload) => payload.components.flatMap((row) => row.toJSON().components)
+    .find((button) => button.custom_id === 'pokedex:undexed');
+
+  const browser = createHarness('pokedex', []);
+  await browser.render();
+  assert.match(footer(browser.initial()), /Total: 46 • Unique: 6\/46/);
+  assert.match(footer(browser.initial()), /Page: 1\/3/);
+  assert.match(description(browser.initial()), /<:caught:1581300188536905848>  \*\*Testmon 1\*\*/);
+  assert.equal(undexedButton(browser.initial()).style, ButtonStyle.Secondary);
+  assert.equal(undexedButton(browser.initial()).label, 'Undexed');
+  assert.match(footer(await browser.click('pokedex:next')), /Page: 2\/3/);
+
+  const filtered = await browser.click('pokedex:undexed');
+  assert.equal(undexedButton(filtered).style, ButtonStyle.Success);
+  assert.match(footer(filtered), /Total: 46 • Unique: 6\/46/);
+  assert.match(footer(filtered), /Page: 1\/2 • Undexed only/);
+  assert.doesNotMatch(description(filtered), /<:caught:| \*\*Testmon 1\*\*| \*\*Testmon 3\*\*| \*\*Golden Testmon 3\*\*/);
+  assert.match(description(filtered), /<:uncaught:1581300252214829056>  \*\*Testmon 2\*\*/);
+  assert.match(description(filtered), /<:empty:1581300194723631164>  \*\*Testmon 4\*\*/);
+  assert.match(description(filtered), /<:empty:1581300194723631164>  \*\*Testmon 1 Mega\*\*/);
+  assert.doesNotMatch(description(filtered), /Testmon 1 Gmax/);
+  assert.match(footer(await browser.click('pokedex:next')), /Page: 2\/2/);
+  assert.match(description(browser.edits.at(-1)), /<:uncaught:1581300252214829056>  \*\*Shiny Testmon 1 Mega\*\*/);
+  assert.match(description(browser.edits.at(-1)), /\*\*Shiny Testmon 1 Gmax\*\*/);
+  assert.match(description(browser.edits.at(-1)), /\*\*Golden Testmon 1\*\*/);
+
+  const mega = await browser.click('pokedex:rarity:mega');
+  assert.match(footer(mega), /Page: 1\/1 • Showing: Mega • Undexed only/);
+  assert.match(description(mega), /Testmon 1 Mega/);
+  const shiny = await browser.click('pokedex:rarity:shiny');
+  assert.match(footer(shiny), /Page: 1\/2 • Showing: Shiny • Undexed only/);
+  assert.match(description(shiny), /Shiny Testmon 1/);
+  assert.doesNotMatch(description(shiny), /Shiny Testmon 3/);
+  const sorted = await browser.click('pokedex:sort');
+  assert.match(footer(sorted), /Page: 1\/2 • Showing: Shiny • Undexed only/);
+  assert.match(description(sorted), /Shiny Testmon 1 Gmax/);
+  const all = await browser.click('pokedex:rarity:all');
+  assert.match(footer(all), /Page: 1\/2 • Undexed only/);
+  assert.equal(undexedButton(all).style, ButtonStyle.Success);
+  const unfiltered = await browser.click('pokedex:undexed');
+  assert.equal(undexedButton(unfiltered).style, ButtonStyle.Secondary);
+  assert.match(footer(unfiltered), /Page: 1\/3$/);
+  assert.match(description(unfiltered), /<:caught:1581300188536905848>  \*\*Golden Testmon 3\*\*/);
+  assert.match(description(await browser.click('pokedex:next')), /<:caught:1581300188536905848>  \*\*Shiny Testmon 3\*\*/);
+
+  const region = createHarness('dex', ['kanto', 'undexed']);
+  await region.render();
+  assert.match(footer(region.initial()), /Region: Kanto • Total: 46 • Unique: 6\/46/);
+  assert.match(footer(region.initial()), /Page: 1\/2 • Undexed only/);
+  const alias = createHarness('dex', ['uncaught', 'kanto', '2']);
+  await alias.render();
+  assert.match(footer(alias.initial()), /Page: 2\/2 • Undexed only/);
+  const targetBrowser = createHarness('pokedex', ['undexed'], target);
+  await targetBrowser.render();
+  assert.match(footer(targetBrowser.initial()), /Unique: 0\/46/);
+  assert.match(description(targetBrowser.initial()), /\*\*Testmon 1\*\*/);
+  assert.doesNotMatch(description(targetBrowser.initial()), /<:caught:|<:uncaught:/);
+
+  const empty = createHarness('pdex', ['undexed']);
+  await empty.render();
+  const golden = await empty.click('pokedex:rarity:golden');
+  assert.match(footer(golden), /Page: 1\/1 • Showing: Golden • Undexed only/);
+  assert.match(description(golden), /Golden Testmon 1/);
+  assert.doesNotMatch(description(golden), /Golden Testmon 3/);
+  const emptyGolden = createHarness('pdex', ['undexed'], null, [
+    ...caught, { pokemon_id: 1, species_id: 1, is_shiny: 0, is_golden: 1 },
+  ]);
+  await emptyGolden.render();
+  assert.equal(undexedButton(emptyGolden.initial()).style, ButtonStyle.Success);
+  assert.match(footer(emptyGolden.initial()), /Page: 1\/2 • Undexed only/);
+  const noGolden = await emptyGolden.click('pokedex:rarity:golden');
+  assert.match(footer(noGolden), /Page: 1\/1 • Showing: Golden • Undexed only/);
+  assert.equal(description(noGolden), 'No undexed entries.');
+  assert.equal(noGolden.components[0].toJSON().components.find((button) => button.custom_id === 'pokedex:next').disabled, true);
 });
 
 test('all next event checklist entries resolve to available dex forms', () => {
