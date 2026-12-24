@@ -548,7 +548,6 @@ const {
   getExploreSector,
   getExploreSectorStart,
   getNextExploreSector,
-  getExploreSectorNeighbors,
   getExplorePoolType,
   selectExploreMap,
   getExploreStepStatus,
@@ -25155,12 +25154,8 @@ async function handleMessageCreate(message) {
         if (entry) entry.quantity += quantity;
         else entries.set(key, { label, quantity });
       };
-      const moveButton = (id, emoji, disabled) => {
-        const button = new ButtonBuilder().setCustomId(id).setEmoji(emoji).setStyle(ButtonStyle.Primary).setDisabled(disabled);
-        const direction = { exp_up: 'up', exp_down: 'down', exp_left: 'left', exp_right: 'right' }[id];
-        const neighbor = direction && getExploreSectorNeighbors(getSector()?.type)[direction];
-        return neighbor ? button.setLabel(neighbor.name) : button;
-      };
+      const moveButton = (id, emoji, disabled) =>
+        new ButtonBuilder().setCustomId(id).setEmoji(emoji).setStyle(ButtonStyle.Primary).setDisabled(disabled);
       const ballButton = (key, user) => {
         const count = user[BALL_CONFIG[key].column];
         const button = new ButtonBuilder().setCustomId(`exp_ball:${key}`).setEmoji(BALL_CONFIG[key].buttonEmoji)

@@ -5,7 +5,7 @@ const { CHEST_IMAGE_URL } = require('./exploreChests');
 
 const MAP_WIDTH = 640;
 const VIEW_HEIGHT = 480;
-const MAP_ZOOM = 2;
+const MAP_ZOOM = 1.6;
 const WATER_MAP_2_ZOOM = 1.5;
 const TRAINER_WIDTH = 32;
 const TRAINER_HEIGHT = 32;
@@ -147,6 +147,11 @@ async function loadBackground(map, width, height) {
 
 async function loadTrainerIcon(url) {
   if (!url) throw new Error('No trainer icon is configured for Explore.');
+  if (url.startsWith('https://cdn.discordapp.com/emojis/')) {
+    const imageUrl = new URL(url);
+    if (!imageUrl.searchParams.has('size')) imageUrl.searchParams.set('size', '256');
+    url = imageUrl.toString();
+  }
   if (!iconCache.has(url)) {
     const pending = (async () => {
       const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
@@ -231,11 +236,11 @@ function drawTerrain(ctx, x, y, sector, occupied) {
     return;
   }
   if (occupied) return;
-  const grassSectors = !['fire', 'rock', 'ground', 'steel', 'ice'].includes(sector.type);
+  const grassSectors = !['fire', 'rock', 'steel', 'ice'].includes(sector.type);
   if (noise % 11 === 0 && grassSectors) {
     drawFlower(ctx, x + 10 + (noise >>> 4) % 8, y + 8 + (noise >>> 8) % 8, sector,
       x / EXPLORE_WORLD.tileSize + y / EXPLORE_WORLD.tileSize);
-  } else if (noise % 4 === 0 && grassSectors) {
+  } else if (noise % 3 === 0 && grassSectors) {
     drawGrass(ctx, x + 7 + (noise >>> 4) % 8, y + 8 + (noise >>> 8) % 9, sector, noise % 3);
   } else if (noise % 9 === 0) {
     ctx.fillStyle = mixColor(sector.ground, '#fff0c8', 0.2);
@@ -420,8 +425,7 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
   if (mapType === 'world') drawWorldBackground(ctx, viewport);
   else ctx.drawImage(background, 0, 0);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  ctx.imageSmoothingEnabled = false;
   const spriteSize = map.trainerSpriteSize ?? TRAINER_SPRITE_SIZE;
   if (chestIcon) {
     const chestSize = spriteSize + 4;

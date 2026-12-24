@@ -1,7 +1,7 @@
 const EXPLORE_SECTORS = [
   { type: 'grass', name: 'Grass', emoji: '🌿', ground: '#61994d', path: '#c5a86a', tree: '#397b42' },
   { type: 'fire', name: 'Fire', emoji: '🔥', ground: '#a65a48', path: '#d2a16c', tree: '#825344' },
-  { type: 'water', name: 'Water', emoji: '🌊', ground: '#4f9caa', path: '#e2c68a', tree: '#3b8876' },
+  { type: 'water', name: 'Water', emoji: '🌊', ground: '#6a9f72', path: '#e2c68a', tree: '#3b8876' },
   { type: 'electric', name: 'Electric', emoji: '⚡', ground: '#b8a04e', path: '#ead18a', tree: '#73934d' },
   { type: 'ice', name: 'Ice', emoji: '🧊', ground: '#9fcbd3', path: '#e6e3cd', tree: '#61999e' },
   { type: 'rock', name: 'Rock', emoji: '🪨', ground: '#a28a6a', path: '#dbc294', tree: '#657d52' },
@@ -90,19 +90,23 @@ function getExploreWorldObstacles() {
       for (let clusterX = 0; clusterX < 2; clusterX += 1) {
         const layout = layouts[(index + clusterX + clusterY) % layouts.length];
         const extraStart = (index + clusterX + clusterY) % extraOffsets.length;
-        const extras = Array.from({ length: 8 }, (_, offset) => {
+        const extras = Array.from({ length: 6 }, (_, offset) => {
           const [x, y] = extraOffsets[(extraStart + offset) % extraOffsets.length];
           return [x, y, 32, 32, offset % 2 ? 'rock' : 'tree'];
         });
         for (const [localX, localY, width, height, kind] of [...layout, ...extras]) {
-          const x = clusterX ? quadrantWidth - localX - width : localX;
-          const y = clusterY ? quadrantHeight - localY - height : localY;
-          addObstacle(originX + clusterX * quadrantWidth + x, originY + clusterY * quadrantHeight + y, width, height, kind);
+          if (kind === 'water') {
+            const smallPond = clusterX === 0 && clusterY === 0 && localX === 32;
+            const themedPond = ['water', 'ice'].includes(sector.type) && clusterX === 1 && clusterY === 1 && localX === 224;
+            if (!smallPond && !themedPond) continue;
+          }
+          const obstacleWidth = kind === 'water' && !(clusterX === 1 && clusterY === 1) ? 32 : width;
+          const obstacleHeight = kind === 'water' && !(clusterX === 1 && clusterY === 1) ? 32 : height;
+          const x = clusterX ? quadrantWidth - localX - obstacleWidth : localX;
+          const y = clusterY ? quadrantHeight - localY - obstacleHeight : localY;
+          addObstacle(originX + clusterX * quadrantWidth + x, originY + clusterY * quadrantHeight + y, obstacleWidth, obstacleHeight, kind);
         }
       }
-    }
-    if (sector.type === 'water' || sector.type === 'ice') {
-      addObstacle(originX + 32, originY + 128, 32, 64, 'water');
     }
     if (sector.type === 'rock' || sector.type === 'ground' || sector.type === 'steel') {
       addObstacle(originX + 256, originY + 128, 32, 64, 'rock');

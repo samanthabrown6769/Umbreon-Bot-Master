@@ -492,9 +492,9 @@ test('Explore renders the world without an asset and follows trainers across sec
   const icon = createCanvas(4, 4);
   icon.getContext('2d').fillStyle = '#ff00ff';
   icon.getContext('2d').fillRect(0, 0, 4, 4);
-  const chest = createCanvas(4, 4);
+  const chest = createCanvas(3, 3);
   chest.getContext('2d').fillStyle = '#00ff00';
-  chest.getContext('2d').fillRect(0, 0, 4, 4);
+  chest.getContext('2d').fillRect(1, 1, 1, 1);
   const requests = [];
   global.fetch = async (url) => {
     requests.push(url);
@@ -517,15 +517,17 @@ test('Explore renders the world without an asset and follows trainers across sec
     assert.deepEqual([...fire.getImageData(320, 240, 1, 1).data], [255, 0, 255, 255]);
     assert.deepEqual([...fairy.getImageData(608, 448, 1, 1).data], [255, 0, 255, 255]);
     assert.notDeepEqual([...grass.getImageData(20, 20, 1, 1).data], [...fire.getImageData(20, 20, 1, 1).data]);
-    assert.deepEqual(renderer.getExploreViewport('world', 0, 0), { x: 0, y: 0, width: 320, height: 240 });
-    assert.deepEqual(renderer.getExploreViewport('world', 3808, 1408), { x: 3520, y: 1200, width: 320, height: 240 });
+    assert.deepEqual(renderer.getExploreViewport('world', 0, 0), { x: 0, y: 0, width: 400, height: 300 });
+    assert.deepEqual(renderer.getExploreViewport('world', 320, 240), { x: 136, y: 106, width: 400, height: 300 });
+    assert.deepEqual(renderer.getExploreViewport('world', 3808, 1408), { x: 3440, y: 1140, width: 400, height: 300 });
     assert.equal(requests.length, 1);
     const withChest = await loadImage(await renderer.renderExploreMap('world', 320, 240, 'https://example.test/world.png', 0, { x: 352, y: 240 }));
     const chestCanvas = createCanvas(640, 480);
     const chestCtx = chestCanvas.getContext('2d');
     chestCtx.drawImage(withChest, 0, 0);
-    assert.deepEqual([...chestCtx.getImageData(380, 270, 1, 1).data], [0, 255, 0, 255]);
-    assert.deepEqual([...chestCtx.getImageData(360, 240, 1, 1).data], [0, 255, 0, 255]);
+    assert.deepEqual([...chestCtx.getImageData(375, 245, 1, 1).data], [0, 255, 0, 255]);
+    assert.deepEqual([...chestCtx.getImageData(370, 240, 1, 1).data], [0, 255, 0, 255]);
+    assert.notDeepEqual([...chestCtx.getImageData(360, 240, 1, 1).data], [0, 255, 0, 255]);
     assert.match(chests.CHEST_IMAGE_URL, /size=256/);
     await assert.rejects(renderer.renderExploreMap('world', 0, 0, null), /No trainer icon/);
   } finally {
@@ -533,12 +535,17 @@ test('Explore renders the world without an asset and follows trainers across sec
   }
 });
 
-test('Explore terrain is stable and trainer sprites use smooth, clean edges', async () => {
+test('Explore terrain is stable and trainer sprites use crisp pixel edges', async () => {
   const originalFetch = global.fetch;
   const icon = createCanvas(3, 3);
   icon.getContext('2d').fillStyle = '#ff00ff';
   icon.getContext('2d').fillRect(1, 1, 1, 1);
-  global.fetch = async () => ({ ok: true, arrayBuffer: async () => icon.toBuffer('image/png') });
+  const chest = createCanvas(3, 3);
+  chest.getContext('2d').fillStyle = '#00ff00';
+  chest.getContext('2d').fillRect(1, 1, 1, 1);
+  global.fetch = async (url) => ({
+    ok: true, arrayBuffer: async () => (url === chests.CHEST_IMAGE_URL ? chest : icon).toBuffer('image/png'),
+  });
   const render = async (x, y) => {
     const png = await renderer.renderExploreMap('world', x, y, 'https://example.test/terrain-detail.png');
     const image = await loadImage(png);
@@ -558,13 +565,37 @@ test('Explore terrain is stable and trainer sprites use smooth, clean edges', as
       colors.set(key, (colors.get(key) || 0) + 1);
     }
     for (const color of ['255,240,168', '248,167,183', '238,230,255', '101,158,89', '52,109,65', '236,237,224', '143,184,116']) {
-      assert.ok(colors.get(color) > 10, `Missing terrain detail ${color}`);
+      assert.ok(colors.get(color) >= 10, `Missing terrain detail ${color}`);
     }
     const { ctx } = await render(320, 240);
     const center = [...ctx.getImageData(320, 248, 1, 1).data];
-    assert.ok(center[0] > 220 && center[1] < 100 && center[2] > 180);
+    assert.deepEqual(center, [255, 0, 255, 255]);
     const edge = [...ctx.getImageData(312, 232, 1, 1).data];
-    assert.ok(edge[0] > 197 && edge[1] < 168 && edge[2] > 106);
+    assert.deepEqual(edge, [197, 168, 106, 255]);
+    const withChest = await loadImage(await renderer.renderExploreMap('world', 320, 240, 'https://example.test/terrain-detail.png', 0, { x: 352, y: 240 }));
+    ctx.drawImage(withChest, 0, 0);
+    assert.deepEqual([...ctx.getImageData(371, 243, 1, 1).data], [0, 255, 0, 255]);
+    assert.deepEqual([...ctx.getImageData(355, 225, 1, 1).data], [197, 168, 106, 255]);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('Explore requests high-resolution Discord icons without overriding explicit sizes', async () => {
+  const originalFetch = global.fetch;
+  const requests = [];
+  const icon = createCanvas(4, 4);
+  global.fetch = async (url) => {
+    requests.push(url);
+    return { ok: true, arrayBuffer: async () => icon.toBuffer('image/png') };
+  };
+  try {
+    await renderer.renderExploreMap('world', 0, 0, 'https://cdn.discordapp.com/emojis/123456.png');
+    await renderer.renderExploreMap('world', 0, 0, 'https://cdn.discordapp.com/emojis/654321.png?size=64');
+    assert.deepEqual(requests, [
+      'https://cdn.discordapp.com/emojis/123456.png?size=256',
+      'https://cdn.discordapp.com/emojis/654321.png?size=64',
+    ]);
   } finally {
     global.fetch = originalFetch;
   }
@@ -598,6 +629,22 @@ test('Explore world obstacles block movement and chest positions across sectors'
     assert.ok(chest.x + 32 <= viewport.x + viewport.width && chest.y + 32 <= viewport.y + viewport.height);
     assert.equal(canMove(chest.x, chest.y, chest.x, chest.y), true);
   }
+});
+
+test('Explore leaves more walkable grass and small water patches in every sector', () => {
+  for (const sector of data.EXPLORE_SECTORS) {
+    const obstacles = data.EXPLORE_WORLD_OBSTACLES.filter((entry) => entry.sector === sector.type);
+    const water = obstacles.filter((entry) => entry.kind === 'water');
+    assert.equal(water.length, ['water', 'ice'].includes(sector.type) ? 2 : 1, sector.type);
+    assert.equal(water.reduce((total, entry) => total + entry.width * entry.height, 0),
+      ['water', 'ice'].includes(sector.type) ? 5120 : 1024, sector.type);
+    assert.ok(water.every((entry) => entry.width <= 64 && entry.height <= 64));
+  }
+  assert.equal(renderer.getExploreMoveBlockReason('world', 0, 32, 64, 32, 64), 'water');
+  assert.equal(renderer.getExploreMoveBlockReason('world', 0, 224, 160, 256, 160), null);
+  assert.equal(renderer.getExploreMoveBlockReason('world', 0, 256, 160, 256, 192), null);
+  assert.equal(renderer.getExploreMoveBlockReason('world', 0, 1504, 160, 1536, 160), null);
+  assert.notEqual(data.EXPLORE_SECTORS.find((sector) => sector.type === 'water').ground, '#4f9caa');
 });
 
 test('Explore catalog pools use matching types and exclude special and event-only species', () => {
@@ -1645,7 +1692,7 @@ test('the Explore world uses smaller trainer icons', async () => {
       ['world', 0, 24],
     ]) {
       const { width, height } = renderer.getExploreMapSize(map, variant);
-      const zoom = 2;
+      const zoom = 1.6;
       const image = await loadImage(await renderer.renderExploreMap(
         map, 304, Math.floor(height / 2) - 16, 'https://example.test/size-icon.png', variant
       ));
@@ -1656,9 +1703,9 @@ test('the Explore world uses smaller trainer icons', async () => {
       const posY = Math.floor(height / 2) - 16;
       const viewX = Math.max(0, Math.min(width - 640 / zoom, posX + 16 - 320 / zoom));
       const viewY = Math.max(0, Math.min(height - 480 / zoom, posY + 16 - 240 / zoom));
-      const left = Math.floor((posX + (32 - size) / 2 - viewX) * zoom);
-      const top = Math.floor((posY + 32 - size - viewY) * zoom);
-      const renderedSize = size * zoom;
+      const left = Math.round((posX + (32 - size) / 2 - viewX) * zoom);
+      const top = Math.round((posY + 32 - size - viewY) * zoom);
+      const renderedSize = Math.round(size * zoom);
       for (const [x, y] of [
         [left + 2, top + 2],
         [Math.floor(left + renderedSize - 2), Math.floor(top + renderedSize - 2)],
@@ -1690,8 +1737,8 @@ test('Explore scales trainer icons while preserving their proportions', async ()
   };
   try {
     for (const [url, inside, outside] of [
-      ['https://example.test/tall.png', [[116, 144], [139, 191]], [[115, 144], [140, 191]]],
-      ['https://example.test/wide.png', [[104, 168], [151, 191]], [[103, 168], [151, 167]]],
+      ['https://example.test/tall.png', [[95, 117], [110, 151]], [[92, 117], [112, 151]]],
+      ['https://example.test/wide.png', [[85, 136], [119, 151]], [[82, 136], [119, 133]]],
     ]) {
       const image = await loadImage(await renderer.renderExploreMap('world', 48, 64, url));
       const canvas = createCanvas(image.width, image.height);
@@ -1720,15 +1767,15 @@ test('Explore keeps the trainer visible at map edges without changing movement b
     assert.equal(renderer.TRAINER_WIDTH, 32);
     assert.equal(renderer.TRAINER_HEIGHT, 32);
     for (const [x, y, left, top] of [
-      [0, 0, 8, 16],
-      [304, 224, 296, 224],
-      [width - 32, height - 32, 584, 432],
+      [0, 0, 6, 13],
+      [304, 224, 301, 227],
+      [width - 32, height - 32, 595, 442],
     ]) {
       const image = await loadImage(await renderer.renderExploreMap('world', x, y, 'https://example.test/square.png'));
       const canvas = createCanvas(640, 480);
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0);
-      for (const [px, py] of [[left, top], [left + 47, top + 47]]) {
+      for (const [px, py] of [[left, top], [left + 37, top + 37]]) {
         assert.deepEqual([...ctx.getImageData(px, py, 1, 1).data], [255, 0, 255, 255]);
       }
       if (left > 0) assert.notDeepEqual([...ctx.getImageData(left - 1, top, 1, 1).data], [255, 0, 255, 255]);
@@ -2039,9 +2086,12 @@ test('Explore session selects world sectors, enforces Patreon access and preserv
   assert.deepEqual(rendered.at(-1), { map: 'world', variant: 0 });
   assert.equal(ctx.activeExploreSessions.has('trainer'), true);
   assert.equal(user.last_explore_sector, 'grass');
-  assert.equal(payloads.at(-1).components[0].components[2].data.label, undefined);
-  assert.equal(payloads.at(-1).components[1].components[2].data.label, 'Fire');
-  assert.equal(payloads.at(-1).components[2].components[1].data.label, 'Ground');
+  assert.deepEqual(Array.from(payloads.at(-1).components.slice(0, 3), (row) => Array.from(row.components.slice(0, 3),
+    (button) => [button.data.emoji.name, button.data.label])).flat(), [
+    ['↖️', undefined], ['⬆️', undefined], ['↗️', undefined],
+    ['⬅️', undefined], ['🔍', undefined], ['➡️', undefined],
+    ['↙️', undefined], ['⬇️', undefined], ['↘️', undefined],
+  ]);
   ctx.command = 'explore';
   await ctx.run();
   assert.match(payloads.at(-1), /already have an active Explore session/);
@@ -2381,9 +2431,9 @@ test('Explore session selects world sectors, enforces Patreon access and preserv
   await ctx.run();
   assert.match(payloads.at(-1).content, /World Map.*Fire/);
   assert.equal(user.last_explore_sector, 'fire');
-  assert.equal(payloads.at(-1).components[1].components[0].data.label, 'Grass');
-  assert.equal(payloads.at(-1).components[1].components[2].data.label, 'Water');
-  assert.equal(payloads.at(-1).components[2].components[1].data.label, 'Flying');
+  assert.equal(payloads.at(-1).components[1].components[0].data.label, undefined);
+  assert.equal(payloads.at(-1).components[1].components[2].data.label, undefined);
+  assert.equal(payloads.at(-1).components[2].components[1].data.label, undefined);
   await click('exp_run');
   await endPromise;
   await ctx.run();
