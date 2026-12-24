@@ -4572,19 +4572,54 @@ test('vitamin use accepts multiword names and all, and the token market displays
   assert.match(embed.fields.at(-1).value, /<:patreontoken:1560376902374522980>/);
 });
 
-test('built-in admins are unchanged while the requested user has no admin or World Boss spawn access', () => {
+test('only configured admins retain admin access and the removed users have no World Boss spawn privilege', () => {
   const context = vm.createContext({
     process: { env: { ADMIN_IDS: 'extra-admin' } },
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
-  for (const id of ['183625933041827840', '1352997432929288194', 'extra-admin']) {
-    assert.equal(context.isConfiguredBotAdmin({ author: { id } }), true);
+  vm.runInContext('globalThis.worldBossSpawnAllowed = WORLD_BOSS_SPAWN_ALLOWED_USER_IDS;', context);
+  for (const id of ['183625933041827840', '1352997432929288194', '378623134816927745', '426946381098254336', 'other']) {
+    assert.equal(context.isConfiguredBotAdmin({ author: { id } }), false);
+    assert.equal(context.worldBossSpawnAllowed.has(id), false);
   }
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: 'extra-admin' } }), true);
   assert.equal(context.isConfiguredBotAdmin({ author: { id: '537500331953881088' } }), true);
-  assert.equal(context.isConfiguredBotAdmin({ author: { id: '378623134816927745' } }), false);
-  assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), false);
-  assert.equal(vm.runInContext("WORLD_BOSS_SPAWN_ALLOWED_USER_IDS.has('426946381098254336')", context), false);
-  assert.equal(context.isConfiguredBotAdmin({ author: { id: 'other' } }), false);
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: '1514082847609061541' } }), false);
+  context.process.env = {};
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: '1514082847609061541' } }), true);
+  context.process.env = { ADMIN_ID: 'legacy-admin' };
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: 'legacy-admin' } }), true);
+});
+
+test('removed admins cannot use any of the admin World Boss spawn command aliases', async () => {
+  const context = vm.createContext({
+    process: { env: {} }, PREFIX: '.', args: [], userId: '',
+    message: { author: { id: '' }, reply: (text) => text },
+  });
+  vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
+  vm.runInContext(extract(indexSource, 'function isBotAdmin(', '\nfunction getClanMemberCatchDisplay('), context);
+  vm.runInContext(
+    `async function run() { if ( ${extract(indexSource, "command === 'adminboss'", '\n    adminCommands:')} }`,
+    context,
+  );
+  vm.runInContext(
+    `async function runAdmin() { ${extract(indexSource, '    adminCommands: if (command', '\n      if (args[0]')} } }`,
+    context,
+  );
+  for (const id of ['183625933041827840', '1352997432929288194']) {
+    context.userId = id;
+    context.message.author.id = id;
+    for (const command of ['admin', 'admingive']) {
+      context.command = command;
+      context.args = [];
+      assert.match(await context.runAdmin(), /You do not have permission to use admin commands/);
+    }
+    for (const [command, args] of [['adminboss', []], ['admin', ['boss']], ['admingive', ['boss']]]) {
+      context.command = command;
+      context.args = args;
+      assert.match(await context.run(), /Only a configured bot admin/);
+    }
+  }
 });
 
 test('requested user cooldown exemption does not grant guaranteed catch rates', () => {

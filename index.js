@@ -6502,8 +6502,6 @@ function getFishingTokenReward(displayRarity) {
 function isConfiguredBotAdminId(userId) {
   const configuredIds = new Set([
     '537500331953881088',
-    '183625933041827840',
-    '1352997432929288194',
     ...(process.env.ADMIN_IDS || process.env.ADMIN_ID || '1514082847609061541')
       .split(',')
       .map((id) => id.trim())
@@ -6539,7 +6537,7 @@ function getIncenseScope(guildId, userId) {
 function getMessageIncenseScope(message) {
   return getIncenseScope(message.guildId, message.author.id);
 }
-const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set(['183625933041827840', '1352997432929288194']);
+const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set();
 const WORLD_BOSS_STAFF_ROLE_ID = '1560109067266171022';
 const WORLD_BOSS_FREE_SPAWN_ROLE_ID = '1560109140569755769';
 const WORLD_BOSS_STAFF_FREE_SPAWNS = 2;
