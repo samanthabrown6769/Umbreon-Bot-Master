@@ -1,5 +1,5 @@
 {
-  "_help": "Configure promos. Edits apply without a bot restart. Each promo: speciesId is the National Dex number of the BASE form (golden sprite auto-generated); itemName/itemEmoji is the promo currency; optional startsAt/endsAt ISO timestamps control when it is active; drops.<source>.oneIn sets the 1-in-N drop chance (set enabled to false to disable). Multiple promos run at once; ;promo shows buttons to switch between them.",
+  "_help": "Configure promos. Edits apply without a bot restart. Each promo: speciesId is the National Dex number of the BASE form (golden sprite auto-generated); itemName/itemEmoji is the promo currency; optional startsAt/endsAt ISO timestamps control when it is active; drops.<source>.oneIn sets the 1-in-N drop chance (set enabled to false to disable). Multiple promos run at once; .promo shows buttons to switch between them. Optional eggHatch contains name, speciesId, promoName, emoji, and optional startsAt/endsAt overrides; it enables the matching Golden Egg hatch and global 2x Hatch/EXP bonuses for its schedule.",
   "history": [
     {
       "name": "Golden Munchlax",
@@ -51,6 +51,13 @@
       "endsAt": "2026-12-28T05:00:00.000Z",
       "endsAtText": "December 28, 2026",
       "endsAtFooter": "December 28, 2026",
+      "eggHatch": {
+        "name": "Happiny",
+        "speciesId": 440,
+        "promoName": "Christmas 2026 Promo",
+        "emoji": "🎄",
+        "endsAt": "2026-12-29T05:00:00.000Z"
+      },
       "drops": {
         "catch": { "oneIn": 1500 },
         "fish": { "oneIn": 1000 },

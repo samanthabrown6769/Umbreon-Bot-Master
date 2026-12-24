@@ -537,7 +537,7 @@ const {
 } = require('./held-item-effects');
 const { getGoldenSpriteUrl } = require('./golden-pokemon');
 const { CHEST_EMOJI, CHEST_SPAWN_CHANCE, EXPLORE_ITEMS, spawnExploreChest, chooseExploreChestReward } = require('./exploreChests');
-const { getCurrentPromo, getActivePromos, getDexPromos, getPastPromos, findPromoByItemName, isPromoActive, rollPromoItemDrop } = require('./promo');
+const { getCurrentPromo, getActivePromos, getActiveEggHatchPromos, getDexPromos, getPastPromos, findPromoByItemName, isPromoActive, rollPromoItemDrop } = require('./promo');
 const { EVOLUTION_ITEMS, findEvolutionItem } = require('./evolution-items');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findBox, findVoteBox } = require('./boxes');
 const {
@@ -567,8 +567,7 @@ const EGG_HATCH_POOLS = Object.freeze({
 
 const EGG_RARE_HATCHES = Object.freeze([
   { name: 'Floette Eternal', denominator: 250, eventOnly: 'december-2026' },
-  { name: 'Happiny', denominator: 150, isGolden: true,
-    startsAt: '2026-12-24T05:00:00.000Z', endsAt: '2026-12-29T05:00:00.000Z' },
+  { name: 'Happiny', speciesId: 440, denominator: 150, isGolden: true, promoHatch: true },
   { name: 'Nickit', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Yamper', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Toxel', denominator: 150, minTarget: 30, maxTarget: 90 },
@@ -2657,6 +2656,7 @@ const EGG_GOLDEN_DENOMINATOR_MULTIPLIER = 10;
 
 function rollEggHatch(target, hasPatreon, userId = null) {
   const now = Date.now();
+  const eggHatchPromos = getActiveEggHatchPromos(now);
   const hasManaphy = userId !== null && Boolean(db.prepare(`
     SELECT 1
     FROM catches
@@ -2672,6 +2672,7 @@ function rollEggHatch(target, hasPatreon, userId = null) {
     return (entry.minTarget === undefined || target >= entry.minTarget)
       && (entry.maxTarget === undefined || target <= entry.maxTarget)
       && (!event || isEventOpen(event, now))
+      && (!entry.promoHatch || eggHatchPromos.some((promo) => promo.speciesId === entry.speciesId))
       && (Number.isNaN(startsAt) || startsAt <= now)
       && (Number.isNaN(endsAt) || endsAt > now)
       && (!entry.patreonOnly || hasPatreon)
@@ -7415,24 +7416,19 @@ function getWorldBossTeamMoves(team) {
   });
 }
 
-// Re-reads the Pokémon's equipped moves so changes made mid-raid take effect. Returns true if they changed.
-function refreshWorldBossMoves(playerState, playerTeam) {
+// Re-reads the Pokémon's held item without replacing moves locked in for this fight.
+function refreshWorldBossEquipment(playerState, playerTeam) {
   const fresh = playerTeam.find((entry) => entry.id === playerState.pokemon.id);
   if (!fresh) return false;
   const [member] = getWorldBossTeamMoves([fresh]);
-  const sameMoves = member.moves.length === playerState.moves.length
-    && member.moves.every((move, index) => move.name === playerState.moves[index].name);
   const sameHeldItem = fresh.held_item === playerState.pokemon.held_item;
   playerState.pokemon = fresh;
   playerState.types = member.types;
-  if (!sameMoves) playerState.moves = member.moves;
   if (playerState.battle) {
-    playerState.battle.mon.moves = playerState.moves;
     playerState.battle.mon.held_item = fresh.held_item;
     playerState.battle.mon.types = member.types;
   }
-  if (sameMoves && sameHeldItem) return false;
-  return true;
+  return !sameHeldItem;
 }
 
 function getWorldBossPokemonButtonEmoji(pokemon, channel = null) {
@@ -7662,12 +7658,13 @@ function enterWorldBossAbility(bs, playerState, log) {
 
 const worldBossDefenceDrops = new Map();
 
-function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult = 1, battleMon, bossMon = null, abilityCtx = null) {
+function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult = 1, battleMon, bossMon = null, abilityCtx = null, battleMoves = null) {
   if (!team.length) return { error: 'no_team' };
   const selectedTeamMember = getWorldBossTeamMoves(team)
     .find((teamMember) => teamMember.teamIndex === teamIndex);
   if (!selectedTeamMember) return { error: 'invalid_move' };
-  const { pokemon, types, moves } = selectedTeamMember;
+  const { pokemon, types } = selectedTeamMember;
+  const moves = battleMoves || selectedTeamMember.moves;
   const move = moves[moveIndex];
   if (!move) return { error: 'invalid_move' };
   if (!move.power) return { error: 'status_move', pokemon, move };
@@ -7743,7 +7740,7 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
   const defenceMult = battleFx.stageMult(battleDefenceStage) / battleFx.stageMult(combinedDefenceStage);
   const statDrop = battleFx.DAMAGE_STAT_DROPS[battleFx.slug(move.name)];
   let dropText = '';
-  if (statDrop && Math.random() * 100 < statDrop[0]) {
+  if (statDrop && !(bossFx?.sub > 0) && Math.random() * 100 < statDrop[0]) {
     for (const [key, delta] of Object.entries(statDrop[1])) {
       if (key === 'def' || key === 'spdef') {
         const adjusted = bossMon ? battleFx.abilities.adjustStageDelta(bossMon, delta) : delta;
@@ -7776,6 +7773,15 @@ function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult =
     : 1;
   const damage = Math.max(1, Math.floor((isCritical ? Math.floor(baseDamage * 1.8) : baseDamage)
     * damageMult * defenceMult * abilityMult / WORLD_BOSS_DEFENSE_MULTIPLIER));
+  const substitute = bossMon && battleFx.hitSubstitute(bossMon, damage);
+  if (substitute) {
+    const battleLog = [
+      `**${pokemon.name}** used **${move.name}** — the substitute took **${substitute.absorbed}** damage${substitute.broken ? ' and faded!' : '.'}`,
+    ];
+    if (abilityCtx) battleFx.applyMaxMoveFieldEffect(abilityCtx, move, (text) => battleLog.push(text));
+    if (battleMon && battleFx.RECHARGE_MOVES.has(battleFx.slug(move.name))) battleFx.fx(battleMon).recharge = true;
+    return { damage: 0, defeated: false, boss, battleLog };
+  }
   const result = applyWorldBossDamage(userId, boss.id, damage);
   if (result.error) return result;
   const fieldEffectLines = [];
@@ -7924,55 +7930,63 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
         if (protectedByMove && protectedByMove !== 'endure' && protectedByMove !== 'crafty') {
           attack.battleLog.push(`**${currentBoss.name}** used **${bossMove.name}**, but **${bs.mon.name}** protected itself!`);
         } else {
-          const wasAtFullHp = playerState.hp === bs.mon.max_hp;
-          let damageTaken = counterDamage;
-          let survivedWithOneHp = false;
-          let hungOnWith = bs.mon.held_item;
-          if (playerState.hp - counterDamage <= 0 && protectedByMove !== 'endure') {
-            if (bs.mon.held_item === 'Focus Sash' && wasAtFullHp && !battleFx.fx(bs.mon).focusSashUsed) {
-              battleFx.fx(bs.mon).focusSashUsed = true;
-              survivedWithOneHp = true;
-            } else if (battleFx.abilities.survivesLethal(bs.boss, bs.mon, playerState.hp)) {
-              survivedWithOneHp = true;
-              hungOnWith = bs.mon.ability;
-            } else if (bs.mon.held_item === 'Focus Band' && Math.random() < 0.1) {
-              survivedWithOneHp = true;
-            }
-          }
-          playerState.hp = Math.max(
-            protectedByMove === 'endure' || survivedWithOneHp ? 1 : 0,
-            playerState.hp - damageTaken
-          );
-          bs.mon.hp = playerState.hp;
-          attack.battleLog.push(
-            `**${currentBoss.name}** counterattacked with **${bossMove.name}** for **${counterDamage}** damage.` +
-            `${critical ? ' A critical hit!' : ''}`
-          );
-          if (survivedWithOneHp) {
+          const substitute = battleFx.hitSubstitute(bs.mon, counterDamage);
+          if (substitute) {
             attack.battleLog.push(
-              `${bs.mon.name} hung on with its ${hungOnWith}!`
+              `**${currentBoss.name}** used **${bossMove.name}** — the substitute took **${substitute.absorbed}** damage${substitute.broken ? ' and faded!' : '.'}`
             );
-          }
-          battleFx.abilities.afterHit(
-            bossCtx, bossActor, playerActor, bossMove, counterDamage,
-            { type: bossMove.type, crit: critical }, bossSay
-          );
-          playerState.hp = bs.mon.hp;
-          if (bs.mon.hp > 0 && bs.mon.held_item === 'Sitrus Berry'
-              && !battleFx.fx(bs.mon).sitrusBerryUsed && bs.mon.hp <= bs.mon.max_hp / 2) {
-            battleFx.fx(bs.mon).sitrusBerryUsed = true;
-            battleFx.healMon(bs.mon, bs.mon.max_hp / 4, (text) => attack.battleLog.push(text));
+            if (battleFx.RECHARGE_MOVES.has(battleFx.slug(bossMove.name))) battleFx.fx(bs.boss).recharge = true;
+          } else {
+            const wasAtFullHp = playerState.hp === bs.mon.max_hp;
+            let damageTaken = counterDamage;
+            let survivedWithOneHp = false;
+            let hungOnWith = bs.mon.held_item;
+            if (playerState.hp - counterDamage <= 0 && protectedByMove !== 'endure') {
+              if (bs.mon.held_item === 'Focus Sash' && wasAtFullHp && !battleFx.fx(bs.mon).focusSashUsed) {
+                battleFx.fx(bs.mon).focusSashUsed = true;
+                survivedWithOneHp = true;
+              } else if (battleFx.abilities.survivesLethal(bs.boss, bs.mon, playerState.hp)) {
+                survivedWithOneHp = true;
+                hungOnWith = bs.mon.ability;
+              } else if (bs.mon.held_item === 'Focus Band' && Math.random() < 0.1) {
+                survivedWithOneHp = true;
+              }
+            }
+            playerState.hp = Math.max(
+              protectedByMove === 'endure' || survivedWithOneHp ? 1 : 0,
+              playerState.hp - damageTaken
+            );
+            bs.mon.hp = playerState.hp;
+            attack.battleLog.push(
+              `**${currentBoss.name}** counterattacked with **${bossMove.name}** for **${counterDamage}** damage.` +
+              `${critical ? ' A critical hit!' : ''}`
+            );
+            if (survivedWithOneHp) {
+              attack.battleLog.push(
+                `${bs.mon.name} hung on with its ${hungOnWith}!`
+              );
+            }
+            battleFx.abilities.afterHit(
+              bossCtx, bossActor, playerActor, bossMove, counterDamage,
+              { type: bossMove.type, crit: critical }, bossSay
+            );
             playerState.hp = bs.mon.hp;
-          }
-          if (battleFx.RECHARGE_MOVES.has(battleFx.slug(bossMove.name))) battleFx.fx(bs.boss).recharge = true;
-          const bossBoost = battleFx.DAMAGE_SELF_BOOSTS[battleFx.slug(bossMove.name)];
-          if (bossBoost && Math.random() * 100 < bossBoost[0]) {
-            for (const [key, delta] of Object.entries(bossBoost[1])) {
-              const bossStages = battleFx.fx(bs.boss).stages;
-              const before = bossStages[key];
-              bossStages[key] = Math.max(-6, Math.min(6, before + delta));
-              if (bossStages[key] !== before) {
-                attack.battleLog.push(`${currentBoss.name}'s ${battleFx.STAGE_NAMES[key]} ${delta > 0 ? 'rose' : 'fell'}!`);
+            if (bs.mon.hp > 0 && bs.mon.held_item === 'Sitrus Berry'
+                && !battleFx.fx(bs.mon).sitrusBerryUsed && bs.mon.hp <= bs.mon.max_hp / 2) {
+              battleFx.fx(bs.mon).sitrusBerryUsed = true;
+              battleFx.healMon(bs.mon, bs.mon.max_hp / 4, (text) => attack.battleLog.push(text));
+              playerState.hp = bs.mon.hp;
+            }
+            if (battleFx.RECHARGE_MOVES.has(battleFx.slug(bossMove.name))) battleFx.fx(bs.boss).recharge = true;
+            const bossBoost = battleFx.DAMAGE_SELF_BOOSTS[battleFx.slug(bossMove.name)];
+            if (bossBoost && Math.random() * 100 < bossBoost[0]) {
+              for (const [key, delta] of Object.entries(bossBoost[1])) {
+                const bossStages = battleFx.fx(bs.boss).stages;
+                const before = bossStages[key];
+                bossStages[key] = Math.max(-6, Math.min(6, before + delta));
+                if (bossStages[key] !== before) {
+                  attack.battleLog.push(`${currentBoss.name}'s ${battleFx.STAGE_NAMES[key]} ${delta > 0 ? 'rose' : 'fell'}!`);
+                }
               }
             }
           }
@@ -8465,7 +8479,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
         }
         if (playerState?.hp > 0) {
           if (playerState.pokemon.id === pokemon.id) {
-            refreshWorldBossMoves(playerState, playerTeam);
+            refreshWorldBossEquipment(playerState, playerTeam);
           } else {
             const batonStages = playerState.batonPass && playerState.battle
               ? battleFx.takeBatonState(playerState.battle.mon)
@@ -8496,7 +8510,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
               teamStates.set(pokemon.id, playerState);
             } else {
               playerState.teamStates = teamStates;
-              refreshWorldBossMoves(playerState, playerTeam);
+              refreshWorldBossEquipment(playerState, playerTeam);
             }
             players.set(playerId, playerState);
             if (batonStages) {
@@ -8569,7 +8583,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
           teamStates.set(pokemon.id, playerState);
         } else {
           playerState.teamStates = teamStates;
-          refreshWorldBossMoves(playerState, playerTeam);
+          refreshWorldBossEquipment(playerState, playerTeam);
         }
         players.set(playerId, playerState);
         const choosePayload = {
@@ -8603,8 +8617,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
       }
       // Acknowledge the click first so raid math cannot outlive the 3s interaction window.
       await interaction.deferUpdate();
-      if (refreshWorldBossMoves(playerState, playerTeam)) {
-        // Redraw the open panel with the new moves instead of making the player re-pick.
+      if (refreshWorldBossEquipment(playerState, playerTeam)) {
         await interaction.editReply({
           embeds: [createWorldBossPanelEmbed(currentBoss, {
             state: playerState,
@@ -8612,7 +8625,7 @@ async function startWorldBossBattle(message, boss, userId, team) {
             faintedIds: faintedTeam,
             user: interaction.user,
             channel: interaction.channel,
-            log: ['🔄 Your moves or held item changed — the panel has been updated. Pick a move.'],
+            log: ['🔄 Your held item changed — the panel has been updated. Pick a move.'],
           })],
           components: [
             ...createWorldBossPlayerMoveRows(boss.id, playerState.pokemon, playerState.moves),
@@ -8644,6 +8657,10 @@ async function startWorldBossBattle(message, boss, userId, team) {
           || playerState.moves.find((move) => battleFx.slug(move.name) === battleMonFx.choiceMoveSlug)
         : null;
       const chosenMove = battleMonFx.chargingMove || lockedChoiceMove || selectedMove;
+      if (!chosenMove) {
+        await interaction.followUp({ content: 'That move is no longer available.', ephemeral: true });
+        return;
+      }
       if (lockedChoiceMove && selectedMove && battleFx.slug(selectedMove.name) !== battleFx.slug(lockedChoiceMove.name)) {
         await interaction.followUp({
           content: `🔒 **${bs.mon.name}** is locked into **${lockedChoiceMove.name}** by its ${bs.mon.held_item}.`,
@@ -8730,7 +8747,8 @@ async function startWorldBossBattle(message, boss, userId, team) {
           damageMult,
           bs.mon,
           bs.boss,
-          worldBossCtx(bs, turnLog, bs.turn)
+          worldBossCtx(bs, turnLog, bs.turn),
+          playerState.moves
         );
         if (!attack.error && attack.damage > 0 && bs.mon.held_item === 'Life Orb' && !battleFx.abilities.ignoresIndirect(bs.mon)) {
           const recoil = Math.max(1, Math.floor(bs.mon.max_hp / 10));
@@ -16713,7 +16731,7 @@ async function handleMessageCreate(message) {
           );
       } else {
         const formatSpecials = (entries) => formatExclusivePool(entries
-          .filter((entry) => !entry.eventOnly && !entry.startsAt && !entry.endsAt));
+          .filter((entry) => !entry.eventOnly && !entry.promoHatch && !entry.startsAt && !entry.endsAt));
         embed = new EmbedBuilder()
           .setColor(0x5865f2)
           .setTitle('🥚 Egg-exclusive Pokémon')
@@ -17003,6 +17021,21 @@ async function handleMessageCreate(message) {
         const currentUser = getUser(userId);
         const currentIncubators = getUserEggIncubators(userId);
         const currentOwnedItems = new Map(getUserItems(userId).map((item) => [item.item_name, item.amount]));
+        const hatchPromos = getActiveEggHatchPromos();
+        const formatHatch = (name, speciesId) => {
+          const sprite = getPokemonSpriteEmoji(
+            { name, dex_number: getGoldenDexNumber(speciesId), isGolden: true },
+            message.channel, { requireUsable: true }
+          );
+          return `${EMOJIS.golden} ${sprite ? `${sprite} ` : ''}Golden ${name}`;
+        };
+        const promoHatches = hatchPromos.map((promo) =>
+          `${promo.emoji} **${promo.promoName}!**\n` +
+          `Hatch Golden: ${formatHatch(promo.name, promo.speciesId)}\n` +
+          `• 2x Egg Hatch rate & 2x EXP bonus active${promo.endsAt
+            ? ` until <t:${Math.floor(Date.parse(promo.endsAt) / 1000)}:f>`
+            : ''}!`
+        );
         const heldText = currentUser.held_egg_target > 0
           ? `✅ **You ARE holding an Egg!** (${currentUser.held_egg_progress.toLocaleString()}/${currentUser.held_egg_target.toLocaleString()} catches)` +
             (currentUser.held_egg_progress >= currentUser.held_egg_target ? ` — ready to hatch with \`${PREFIX}egg hatch\`.` : '')
@@ -17024,6 +17057,8 @@ async function handleMessageCreate(message) {
           .setTitle(`${EMOJIS.pokeEgg} Umbreon Egg Centre — View & Hatch your Eggs!`)
           .setDescription(
             `${EMOJIS.pokeEgg} **Your Eggs:** ${currentUser.vote_eggs.toLocaleString()}\n\n` +
+            `**Current Egg Golden:** ${formatHatch('Wynaut', 360)}\n` +
+            (promoHatches.length ? `\n${promoHatches.join('\n\n')}\n\n` : '\n') +
             `${heldText}\n` +
             `Hold All and Auto Equip use incubators: **${currentUser.egg_use_incubators ? 'ON' : 'OFF'}**. ` +
             `Toggle this below; it does not affect manually starting incubators.\n` +
@@ -21992,7 +22027,9 @@ async function handleMessageCreate(message) {
       const now = Date.now();
       const statusLines = getPlayerBonusStatuses(now).map((bonus) =>
         `• ${bonus.emoji} ${bonus.label}: ${bonus.expiresAt
-          ? `✅ Active — ends <t:${Math.floor(bonus.expiresAt / 1000)}:R>`
+          ? `✅ Active — ${Number.isFinite(bonus.expiresAt)
+            ? `ends <t:${Math.floor(bonus.expiresAt / 1000)}:R>`
+            : 'no end date'}`
           : '❌ Expired'}`
       );
       const recent = (await Promise.all(getRecentBonusActivations(5).map(async (entry) => {

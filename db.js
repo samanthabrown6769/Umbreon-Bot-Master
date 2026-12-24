@@ -16,7 +16,7 @@ const {
   findBattleHeldItem,
 } = require('./held-item-effects');
 const { BOXES, VOTE_BOXES } = require('./boxes');
-const { getPromoItemNames } = require('./promo');
+const { getPromoItemNames, getActiveEggHatchPromos } = require('./promo');
 const { getCurrentEvent } = require('./events');
 const { setSpriteOverrides } = require('./pokemon-sprites');
 const { setGoldenSpriteOverrides } = require('./golden-pokemon');
@@ -5924,7 +5924,7 @@ const PLAYER_BONUSES = Object.freeze({
   swap: { label: '+25% Golden/Shiny Swap rates', emoji: '🎟️' },
   shiny: { label: '+25% Checklist Shiny spawn weight', emoji: '<:eventticket:1558834590855077938>', short: 'Checklist Shiny' },
   wb: { label: '+25% World Boss drop rate', emoji: '<:worldboss:1559925077167054978>', short: 'World Boss drop rate' },
-  dxp: { label: 'Double EXP Bonus', emoji: '<:dxpticket:1560320022029541446>', short: 'Double EXP' },
+  dxp: { label: 'Double EXP Bonus', emoji: '<:dxpticket:1581300192563437588>', short: 'Double EXP' },
   fish: { label: 'Golden Fishing spawns', emoji: '<:goldenrod:1558856912655876246>', short: 'Golden Fishing' },
   hatch: { label: '2x Egg Hatch rate', emoji: '<:pokeegg:1581300234447753338>', short: 'Egg Hatch rate' },
   icon: { label: '+25% Trainer Icon rates', emoji: '⚔️', short: 'Trainer Icon rates' },
@@ -5956,18 +5956,29 @@ db.exec(`
   );
 `);
 
-function isPlayerBonusActive(bonusKey, now = Date.now()) {
+function getScheduledEggHatchBonusExpiry(bonusKey, now) {
+  if (!['hatch', 'dxp'].includes(bonusKey)) return null;
+  const promos = getActiveEggHatchPromos(now);
+  if (promos.some((promo) => !promo.endsAt)) return Infinity;
+  const expiries = promos.map((promo) => Date.parse(promo.endsAt)).filter(Number.isFinite);
+  return expiries.length ? Math.max(...expiries) : null;
+}
+
+function getPlayerBonusExpiry(bonusKey, now) {
   const row = db.prepare('SELECT expires_at FROM player_bonuses WHERE bonus_key = ?').get(bonusKey);
-  return Boolean(row && row.expires_at > now);
+  const scheduled = getScheduledEggHatchBonusExpiry(bonusKey, now);
+  return Math.max(row?.expires_at > now ? row.expires_at : 0, scheduled || 0) || null;
+}
+
+function isPlayerBonusActive(bonusKey, now = Date.now()) {
+  return getPlayerBonusExpiry(bonusKey, now) !== null;
 }
 
 function getPlayerBonusStatuses(now = Date.now()) {
-  const rows = new Map(db.prepare('SELECT bonus_key, expires_at FROM player_bonuses').all()
-    .map((row) => [row.bonus_key, row.expires_at]));
   return Object.entries(PLAYER_BONUSES).map(([key, info]) => ({
     key,
     ...info,
-    expiresAt: rows.get(key) > now ? rows.get(key) : null,
+    expiresAt: getPlayerBonusExpiry(key, now),
   }));
 }
 
@@ -5996,8 +6007,8 @@ function activateEventVoucherBonus(userId, username, query) {
     const keys = Object.keys(PLAYER_BONUSES);
     const bonusKey = requested || keys[Math.floor(Math.random() * keys.length)];
     const now = Date.now();
-    const current = db.prepare('SELECT expires_at FROM player_bonuses WHERE bonus_key = ?').get(bonusKey);
-    const expiresAt = Math.max(now, current?.expires_at || 0) + duration;
+    const currentExpiry = getPlayerBonusExpiry(bonusKey, now);
+    const expiresAt = (Number.isFinite(currentExpiry) ? currentExpiry : now) + duration;
     db.prepare(`
       INSERT INTO player_bonuses (bonus_key, expires_at) VALUES (?, ?)
       ON CONFLICT(bonus_key) DO UPDATE SET expires_at = excluded.expires_at
@@ -6007,7 +6018,7 @@ function activateEventVoucherBonus(userId, username, query) {
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userId, username || null, bonusKey, powerful ? 1 : 0, duration, now);
     db.prepare('UPDATE users SET vouchers_used = vouchers_used + ? WHERE id = ?').run(cost, userId);
-    return { bonusKey, powerful, cost, expiresAt, duration, extended: (current?.expires_at || 0) > now };
+    return { bonusKey, powerful, cost, expiresAt, duration, extended: currentExpiry !== null };
   }).immediate();
 }
 

@@ -8,6 +8,7 @@ const { parseAmount } = require('../amounts');
 
 const source = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
+const { getGoldenDexNumber } = require('../pokemon-dex-numbers');
 
 function extract(text, start, end) {
   const first = text.indexOf(start);
@@ -30,8 +31,10 @@ function makeContext() {
   const context = vm.createContext({
     userId: 'trainer', command: 'egg', args: [], PREFIX: '.', Math, Array,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder,
-    EMOJIS: { pokeEgg: '🥚', incubator: '🧪', superIncubator: '🧪' },
+    EMOJIS: { pokeEgg: '🥚', incubator: '🧪', superIncubator: '🧪', golden: ':golden:' },
     EGG_INCUBATOR_LIMITS: { incubator: 2, super_incubator: 6 }, parseAmount,
+    getActiveEggHatchPromos: () => [], getGoldenDexNumber,
+    getPokemonSpriteEmoji: () => '',
     getUser: () => user,
     getPatreonPerks: () => ({ autoEquipEggs: true }),
     updateUser: (_id, fields) => Object.assign(user, fields),
@@ -84,6 +87,7 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
     EGG_HATCH_POOLS: { early: [], late: ['Carbink', 'Mimikyu'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
     EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
+    getActiveEggHatchPromos: () => [],
     Math: { floor: Math.floor, random: () => 0.99 },
     db: {
       prepare: (query) => query.includes('FROM catches')
@@ -104,6 +108,7 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
     && (entry.maxTarget === undefined || 100 <= entry.maxTarget)
     && (!entry.startsAt || Date.parse(entry.startsAt) <= now)
     && (!entry.endsAt || Date.parse(entry.endsAt) > now)
+    && (!entry.promoHatch || context.getActiveEggHatchPromos(now).some((promo) => promo.speciesId === entry.speciesId))
     && (!entry.eventOnly || context.isEventOpen(context.ALL_EVENTS.find((event) => event.id === entry.eventOnly), now))
     && !entry.patreonOnly
   );
@@ -152,6 +157,7 @@ test('Eternal Floette hatches at 1 in 250 only while the December event is open'
     ALL_EVENTS: [event], EGG_RARE_HATCHES: [entry],
     EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10, EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
+    getActiveEggHatchPromos: () => [],
     Date: { now: () => now, parse: Date.parse },
     Math: { floor: Math.floor, random: () => 0 },
     isEventOpen: (event, time) => time >= Date.parse(event.startsAt) && time < Date.parse(event.endsAt),
@@ -299,15 +305,16 @@ test('exclusive views use usable uploaded variant sprites and fall back when una
 
 test('Golden Happiny is only eligible during its scheduled promo dates', () => {
   let now = Date.parse('2026-12-24T05:00:00.000Z');
+  const promo = require('../promo');
+  const definitions = vm.createContext({});
+  vm.runInContext(extract(source, 'const EGG_RARE_HATCHES =', '\n// Regular egg rewards are reserved'), definitions);
   const context = vm.createContext({
     HARD_RARITY_USER_IDS: new Set(),
-    EGG_RARE_HATCHES: [{
-      name: 'Happiny', denominator: 150, isGolden: true,
-      startsAt: '2026-12-24T05:00:00.000Z', endsAt: '2026-12-29T05:00:00.000Z',
-    }],
+    EGG_RARE_HATCHES: [vm.runInContext("EGG_RARE_HATCHES.find((entry) => entry.name === 'Happiny')", definitions)],
     EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
     EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
+    getActiveEggHatchPromos: promo.getActiveEggHatchPromos,
     Date: { now: () => now, parse: Date.parse },
     Math: { floor: Math.floor, random: () => 0 },
     isPokemonVariantRemoved: () => false,
@@ -325,8 +332,117 @@ test('Golden Happiny is only eligible during its scheduled promo dates', () => {
   const hatch = context.rollEggHatch(30, false);
   assert.equal(hatch.pokemon.name, 'Happiny');
   assert.equal(hatch.isGolden, true);
+  context.Math.random = () => 0.0006666;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
+  context.Math.random = () => 0.0006667;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  context.Math.random = () => 0;
+  now = Date.parse('2026-12-28T05:00:00.000Z');
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
+  now = Date.parse('2026-12-29T04:59:59.999Z');
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
   now = Date.parse('2026-12-29T05:00:00.000Z');
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+});
+
+test('Egg Centre shows the current Golden and promo hatch, sprites, and scheduled bonuses', async () => {
+  const promo = require('../promo');
+  let now = Date.parse('2026-12-24T05:00:00.000Z');
+  const { context, replies } = makeContext();
+  context.getActiveEggHatchPromos = () => promo.getActiveEggHatchPromos(now);
+  context.getPokemonSpriteEmoji = (pokemon, channel, options) => {
+    assert.equal(channel, context.message.channel);
+    assert.equal(options.requireUsable, true);
+    assert.equal(pokemon.isGolden, true);
+    if (pokemon.name === 'Happiny') {
+      assert.equal(pokemon.dex_number, getGoldenDexNumber(440));
+      return ':golden-happiny:';
+    }
+    return '';
+  };
+  await context.run();
+  let description = replies.at(-1).embeds[0].toJSON().description;
+  assert.match(description, /Current Egg Golden:\*\* :golden: Golden Wynaut/);
+  assert.match(description, /🎄 \*\*Christmas 2026 Promo!\*\*/);
+  assert.match(description, /Hatch Golden: :golden: :golden-happiny: Golden Happiny/);
+  assert.match(description, /2x Egg Hatch rate & 2x EXP bonus active until <t:1798520400:f>/);
+  now = Date.parse('2026-12-28T05:00:00.000Z');
+  await context.run();
+  description = replies.at(-1).embeds[0].toJSON().description;
+  assert.match(description, /Golden Happiny/);
+  assert.equal(promo.getActivePromos(now).length, 0);
+  now = Date.parse('2026-12-29T05:00:00.000Z');
+  await context.run();
+  description = replies.at(-1).embeds[0].toJSON().description;
+  assert.match(description, /Golden Wynaut/);
+  assert.doesNotMatch(description, /Golden Happiny|Christmas|2x EXP/);
+});
+
+test('promo hatch bonuses are active for the hatch schedule and extend player vouchers without consuming them', () => {
+  const promo = require('../promo');
+  const stored = new Map();
+  let now = Date.parse('2026-12-24T04:59:59.999Z');
+  let vouchers = 5;
+  const context = vm.createContext({
+    db: {
+      exec: () => {},
+      prepare: (sql) => ({
+        get: (key) => stored.has(key) ? { expires_at: stored.get(key) } : undefined,
+        run: (key, value) => {
+          if (sql.includes('INSERT INTO player_bonuses')) stored.set(key, value);
+        },
+      }),
+      transaction: (fn) => ({ immediate: fn }),
+    },
+    Date: { now: () => now, parse: Date.parse },
+    getActiveEggHatchPromos: promo.getActiveEggHatchPromos,
+    assertUserId: () => {},
+    takeUserItem: () => { vouchers -= 5; return true; },
+  });
+  vm.runInContext(extract(dbSource, 'const PLAYER_BONUSES =', '\nfunction changePokemonAbility('), context);
+  assert.equal(context.isPlayerBonusActive('dxp', now), false);
+  assert.equal(context.isPlayerBonusActive('hatch', now), false);
+  assert.equal(vm.runInContext('PLAYER_BONUSES.dxp.emoji', context), '<:dxpticket:1581300192563437588>');
+  now = Date.parse('2026-12-24T05:00:00.000Z');
+  assert.equal(context.isPlayerBonusActive('dxp', now), true);
+  assert.equal(context.isPlayerBonusActive('hatch', now), true);
+  assert.equal(context.isPlayerBonusActive('fish', now), false);
+  assert.equal(vouchers, 5);
+  const end = Date.parse('2026-12-29T05:00:00.000Z');
+  for (const key of ['dxp', 'hatch']) {
+    assert.equal(context.getPlayerBonusStatuses(now).find((entry) => entry.key === key).expiresAt, end);
+  }
+  now = Date.parse('2026-12-28T05:00:00.000Z');
+  assert.equal(context.isPlayerBonusActive('hatch', now), true);
+  assert.equal(context.isPlayerBonusActive('dxp', now), true);
+  const activation = context.activateEventVoucherBonus('trainer', 'Trainer', 'dxp');
+  assert.equal(activation.extended, true);
+  assert.equal(activation.expiresAt, end + 2 * 60 * 60 * 1000);
+  assert.equal(vouchers, 0);
+  now = end;
+  assert.equal(context.isPlayerBonusActive('hatch', now), false);
+  assert.equal(context.isPlayerBonusActive('dxp', now), true);
+  now = activation.expiresAt;
+  assert.equal(context.isPlayerBonusActive('dxp', now), false);
+});
+
+test('bonus overview shows the DXP ticket and scheduled active bonuses', async () => {
+  const context = vm.createContext({
+    command: 'bo', args: [], userId: 'trainer', PREFIX: '.', EmbedBuilder,
+    EMOJIS: { eventvoucher: ':voucher:' },
+    getPlayerBonusStatuses: () => [
+      { key: 'dxp', emoji: '<:dxpticket:1581300192563437588>', label: 'Double EXP Bonus', expiresAt: 1798520400000 },
+      { key: 'hatch', emoji: ':egg:', label: '2x Egg Hatch rate', expiresAt: 1798520400000 },
+      { key: 'fish', emoji: ':fish:', label: 'Fishing', expiresAt: null },
+    ],
+    getRecentBonusActivations: () => [], getEventVouchersUsed: () => 0,
+    message: { reply: async (payload) => payload },
+  });
+  vm.runInContext(`async function run() { ${extract(source, "    if (command === 'bonus' ||", "\n    if (command === 'counters'")} }`, context);
+  const description = (await context.run()).embeds[0].toJSON().description;
+  assert.match(description, /<:dxpticket:1581300192563437588> Double EXP Bonus: ✅ Active — ends <t:1798520400:R>/);
+  assert.match(description, /:egg: 2x Egg Hatch rate: ✅ Active/);
+  assert.match(description, /:fish: Fishing: ❌ Expired/);
 });
 
 test('held and incubator Egg hatches count as seen and owned', () => {
@@ -439,6 +555,7 @@ test('Egg hatches skip removed choices without repeatedly selecting the same one
     HARD_RARITY_USER_IDS: new Set(),
     EGG_RARE_HATCHES: [],
     EGG_HATCH_POOLS: { early: ['Removed', 'Available'], late: [] },
+    getActiveEggHatchPromos: () => [],
     Math: { floor: Math.floor, random: () => 0 },
     isPokemonVariantRemoved: (id) => id === 1,
     db: { prepare: () => ({ get: (name) => ({

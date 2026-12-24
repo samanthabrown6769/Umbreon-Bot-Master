@@ -45,6 +45,25 @@ function getConfiguredPromos() {
   return Array.isArray(config.promos) ? config.promos : [config];
 }
 
+function getActiveEggHatchPromos(now = Date.now()) {
+  return getConfiguredPromos().flatMap((promo) => {
+    const hatch = promo?.eggHatch;
+    if (!hatch || !Number.isSafeInteger(hatch.speciesId) || hatch.speciesId <= 0
+        || typeof hatch.name !== 'string' || !hatch.name.trim()) return [];
+    const startsAt = hatch.startsAt ?? promo.startsAt;
+    const endsAt = hatch.endsAt ?? promo.endsAt;
+    if (!isPromoActive({ startsAt, endsAt }, now)) return [];
+    return [{
+      name: hatch.name,
+      speciesId: hatch.speciesId,
+      promoName: hatch.promoName || promo.promoName || promo.name,
+      emoji: hatch.emoji || promo.itemEmoji || '✨',
+      startsAt,
+      endsAt,
+    }];
+  });
+}
+
 function getActivePromos(now = Date.now()) {
   return getConfiguredPromos()
     .filter((promo) => isPromoActive(promo, now))
@@ -114,6 +133,7 @@ function rollPromoItemDrop(promo, source, multiplier = 1) {
 
 module.exports = {
   findPromoByItemName,
+  getActiveEggHatchPromos,
   getActivePromos,
   getCurrentPromo,
   getDexPromos,

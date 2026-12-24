@@ -170,6 +170,14 @@ function fx(m) {
   return m.fx;
 }
 
+function hitSubstitute(mon, damage) {
+  const f = fx(mon);
+  if (!(f.sub > 0) || !(damage > 0)) return null;
+  const absorbed = Math.min(f.sub, damage);
+  f.sub -= absorbed;
+  return { absorbed, broken: f.sub === 0 };
+}
+
 function createField() {
   const side = () => ({ reflect: 0, lightScreen: 0, veil: 0, safeguard: 0, mist: 0, tailwind: 0, luckyChant: 0, spikes: 0, tspikes: 0, rocks: 0, web: 0, wish: null, healingWish: false });
   return {
@@ -467,6 +475,7 @@ function onSwitchOut(ctx, mon, side) {
   f.tarShot = false;
   f.focus = 0;
   f.confuse = 0;
+  f.sub = 0;
   for (const key of STAGE_KEYS) f.stages[key] = 0;
 }
 
@@ -632,10 +641,9 @@ function applyDamageMove(ctx, A, B, move, L, depth = 0) {
   if (RECHARGE_MOVES.has(slug(move.name))) f.recharge = true;
   if (tf.frz !== undefined) tf.frz = undefined;
   if (dmg > 0 && tf.status === 'frz' && type === 'fire') { tf.status = null; L(`${t.name} thawed out!`); }
-  if (dmg > 0 && tf.sub > 0) {
-    tf.sub -= dmg;
-    L(`${m.name} used **${move.name}** — the substitute took **${dmg}** damage${tf.sub <= 0 ? ' and faded!' : '.'}`);
-    if (tf.sub <= 0) tf.sub = 0;
+  const substitute = hitSubstitute(t, dmg);
+  if (substitute) {
+    L(`${m.name} used **${move.name}** — the substitute took **${substitute.absorbed}** damage${substitute.broken ? ' and faded!' : '.'}`);
     applyMaxMoveFieldEffect(ctx, move, L);
     if (m.held_item === 'Life Orb' && m.hp > 0 && !AB.ignoresIndirect(m)) {
       const recoil = Math.max(1, Math.floor(m.max_hp / 10));
@@ -1170,6 +1178,11 @@ function useCounterMove(ctx, A, B, move, L) {
     return;
   }
   const dmg = Math.max(1, Math.floor(hit.dmg * rule.mult));
+  const substitute = hitSubstitute(t, dmg);
+  if (substitute) {
+    L(`${m.name} used **${move.name}** — the substitute took **${substitute.absorbed}** damage${substitute.broken ? ' and faded!' : '.'}`);
+    return;
+  }
   t.hp -= dmg;
   fx(t).lastHit = { dmg, physical: rule.physical !== false };
   L(`${m.name} used **${move.name}** and returned **${dmg}** damage!`);
@@ -1203,6 +1216,11 @@ function resolveDelayedAttacks(ctx, L) {
     const eff = typeEffOf(ctx, type, [...target.types]);
     const { atk, def } = damageStats(attacker, target, move, ctx.field);
     const dmg = eff === 0 ? 0 : Math.max(1, ctx.calc({ ...move, type }, atk, def, [...target.types]));
+    const substitute = hitSubstitute(target, dmg);
+    if (substitute) {
+      L(`${target.name}'s substitute took **${substitute.absorbed}** damage from **${pending.name}**${substitute.broken ? ' and faded!' : '.'}`);
+      continue;
+    }
     target.hp -= dmg;
     L(`${target.name} took the **${pending.name}** attack for **${dmg}** damage${eff > 1 ? ' — super effective!' : eff === 0 ? ' — no effect.' : eff < 1 ? ' — not very effective.' : ''}`);
   }
@@ -1528,7 +1546,7 @@ module.exports = {
   battleGender,
   EFFECTS, slug, fx, createField, runTurn, runSwitchTurn, resumeBatonTurn, runAction, endOfTurn, onSwitchIn, onSwitchOut, activateGainedAbility, isOctolocked, chooseEnemyMove, buildEnemyMoves, isUseful,
   applyStatusMove, canAct, performMove, recordMoveUse, applyMaxMoveFieldEffect, effectivePower, fieldMovePowerMultiplier, fieldMoveAccuracy, fieldDamageMultiplier,
-  stageMult, damageStats, evBonus, miracleEyeTypes, tarShotMultiplier, moveAccuracyMultiplier, applyFlinchEffect, healMon, STAGE_KEYS, STAGE_NAMES,
+  stageMult, damageStats, evBonus, miracleEyeTypes, tarShotMultiplier, moveAccuracyMultiplier, applyFlinchEffect, healMon, hitSubstitute, STAGE_KEYS, STAGE_NAMES,
   DAMAGE_STAT_DROPS, DAMAGE_SELF_BOOSTS, DRAIN_MOVES, RECHARGE_MOVES, takeBatonState, giveBatonState, cureStatus,
   summarize(mon) {
     const f = fx(mon);
