@@ -913,7 +913,7 @@ test('dex release calculation uses the live lottery schedule and recorded prize 
     999, 1000, 132, 300, 301, 133, 134, 570, 571, 25, 26,
     704, 705, 706, 60, 61, 62, 72, 73, 320, 321, 382,
     304, 305, 306, 333, 334, 95, 208, 383, 225, 440, 113, 242, 360, 202,
-    252, 253, 254, 725, 726, 727, 393, 394, 395,
+    252, 253, 254, 725, 726, 727, 393, 394, 395, 261, 262,
   ]) {
     assert.ok(releases.goldenSpeciesIds.has(speciesId), `Golden species ${speciesId}`);
   }

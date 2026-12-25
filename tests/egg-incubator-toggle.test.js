@@ -86,7 +86,6 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
     isPokemonVariantRemoved: () => false,
     EGG_HATCH_POOLS: { early: [], late: ['Carbink', 'Mimikyu'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
-    EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
     getActiveEggHatchPromos: () => [],
     Math: { floor: Math.floor, random: () => 0.99 },
     db: {
@@ -143,8 +142,8 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
   };
   assert.equal(rollEntryAtOdds('Chansey', true, 0.0005), 'Chansey');
   assert.notEqual(rollEntryAtOdds('Chansey', true, 0.0015), 'Chansey');
-  assert.equal(rollEntryAtOdds('Wynaut', false, 0.0005), 'Wynaut');
-  assert.notEqual(rollEntryAtOdds('Wynaut', false, 0.0015), 'Wynaut');
+  assert.equal(rollEntryAtOdds('Wynaut', false, 0.000999999), 'Wynaut');
+  assert.notEqual(rollEntryAtOdds('Wynaut', false, 0.001), 'Wynaut');
 });
 
 test('Eternal Floette hatches at 1 in 250 only while the December event is open', () => {
@@ -156,7 +155,7 @@ test('Eternal Floette hatches at 1 in 250 only while the December event is open'
   const context = vm.createContext({
     ALL_EVENTS: [event], EGG_RARE_HATCHES: [entry],
     EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] },
-    EGG_SHINY_DENOMINATOR_MULTIPLIER: 10, EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
+    EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
     getActiveEggHatchPromos: () => [],
     Date: { now: () => now, parse: Date.parse },
     Math: { floor: Math.floor, random: () => 0 },
@@ -206,7 +205,9 @@ test('egg exclusives show variant sprites inline with names as fallback, excludi
     message: { channel, reply: async (payload) => payload },
   });
   vm.runInContext(`async function run() { ${extract(source, "    if (command === 'excl') {", "\n    if (command === 'vote') {")} }`, context);
-  const fields = (await context.run()).embeds[0].toJSON().fields;
+  const embed = (await context.run()).embeds[0].toJSON();
+  const fields = embed.fields;
+  assert.match(embed.description, /Golden Egg hatches, including promo Goldens, are 1-in-1,000/);
   assert.match(fields[0].value, /^:chingling: Bonsly /);
   assert.match(fields[2].value, /:golden-wynaut:/);
   assert.match(fields[3].value, /:shiny-chatot: <:patreonlogo:1573357109058470039>/);
@@ -313,7 +314,6 @@ test('Golden Happiny is only eligible during its scheduled promo dates', () => {
     EGG_RARE_HATCHES: [vm.runInContext("EGG_RARE_HATCHES.find((entry) => entry.name === 'Happiny')", definitions)],
     EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
-    EGG_GOLDEN_DENOMINATOR_MULTIPLIER: 10,
     getActiveEggHatchPromos: promo.getActiveEggHatchPromos,
     Date: { now: () => now, parse: Date.parse },
     Math: { floor: Math.floor, random: () => 0 },
@@ -332,9 +332,9 @@ test('Golden Happiny is only eligible during its scheduled promo dates', () => {
   const hatch = context.rollEggHatch(30, false);
   assert.equal(hatch.pokemon.name, 'Happiny');
   assert.equal(hatch.isGolden, true);
-  context.Math.random = () => 0.0006666;
+  context.Math.random = () => 0.000999999;
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
-  context.Math.random = () => 0.0006667;
+  context.Math.random = () => 0.001;
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
   context.Math.random = () => 0;
   now = Date.parse('2026-12-28T05:00:00.000Z');
@@ -363,6 +363,7 @@ test('Egg Centre shows the current Golden and promo hatch, sprites, and schedule
   await context.run();
   let description = replies.at(-1).embeds[0].toJSON().description;
   assert.match(description, /Current Egg Golden:\*\* :golden: Golden Wynaut/);
+  assert.match(description, /Golden Egg hatches, including promo Goldens, are \*\*1-in-1,000\*\*/);
   assert.match(description, /🎄 \*\*Christmas 2026 Promo!\*\*/);
   assert.match(description, /Hatch Golden: :golden: :golden-happiny: Golden Happiny/);
   assert.match(description, /2x Egg Hatch rate & 2x EXP bonus active until <t:1798520400:f>/);

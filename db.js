@@ -1915,6 +1915,17 @@ db.exec(`
   JOIN world_boss AS boss ON boss.id = (SELECT MAX(id) FROM world_boss)
   WHERE damage.damage > 0;
 `);
+db.exec(`
+  UPDATE world_boss SET name = CASE name WHEN 'Gigantamax Gengar' THEN 'Gengar Gmax'
+    WHEN 'Shiny Gigantamax Gengar' THEN 'Shiny Gengar Gmax' END
+  WHERE name IN ('Gigantamax Gengar', 'Shiny Gigantamax Gengar');
+  UPDATE world_boss_contributions SET boss_name = CASE boss_name WHEN 'Gigantamax Gengar' THEN 'Gengar Gmax'
+    WHEN 'Shiny Gigantamax Gengar' THEN 'Shiny Gengar Gmax' END
+  WHERE boss_name IN ('Gigantamax Gengar', 'Shiny Gigantamax Gengar');
+  UPDATE world_boss_rewards SET boss_name = CASE boss_name WHEN 'Gigantamax Gengar' THEN 'Gengar Gmax'
+    WHEN 'Shiny Gigantamax Gengar' THEN 'Shiny Gengar Gmax' END
+  WHERE boss_name IN ('Gigantamax Gengar', 'Shiny Gigantamax Gengar');
+`);
 const worldBossPostPrimaryKey = db.prepare(
   'PRAGMA table_info(world_boss_announcement_posts)'
 ).all().filter((column) => column.pk > 0).sort((left, right) => left.pk - right.pk);
@@ -7999,7 +8010,7 @@ function recordRarityCatch(userId, rarity) {
 const WORLD_BOSS_OVERRIDES = {
   10190: { name: 'Eternatus-Eternamax', rarity: 'Legendary' },
   10196: { name: 'Charizard Gmax', rarity: 'Super Rare' },
-  10202: { name: 'Gigantamax Gengar', rarity: 'Super Rare' },
+  10202: { name: 'Gengar Gmax', rarity: 'Super Rare' },
 };
 const worldBossForms = db.prepare(`
   SELECT id, name, slug, rarity, base_hp, base_atk, base_def, base_spd, base_stat_total

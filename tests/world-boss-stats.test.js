@@ -36,7 +36,11 @@ test('only the granted trainer and bot admins can run the admin World Boss spawn
   const grantedUser = '492362849566457877';
   const ctx = vm.createContext({
     process: { env: { ADMIN_IDS: 'configured-admin' } },
-    WORLD_BOSS_POOL: [{ id: 1, name: 'Boss' }],
+    WORLD_BOSS_POOL: [
+      { id: 1, name: 'Boss' },
+      { id: 10202, name: 'Gengar Gmax' },
+      { id: 110202, name: 'Shiny Gengar Gmax', isShiny: true },
+    ],
     PREFIX: '.', console: { error() {} },
     getWorldBossStaffRoles: async () => ({ staff: false }),
     spawnWorldBoss: (boss, userId) => ({ ...boss, userId }),
@@ -46,6 +50,7 @@ test('only the granted trainer and bot admins can run the admin World Boss spawn
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nconst EXTRA_CHANNEL_BOOSTER_IDS'), ctx);
   vm.runInContext(extract(indexSource, 'function isBotAdmin(', '\nfunction getClanMemberCatchDisplay('), ctx);
   vm.runInContext(extract(indexSource, 'const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS', '\nasync function getWorldBossStaffRoles('), ctx);
+  vm.runInContext(extract(indexSource, 'function findAdminWorldBossTemplate(', '\n// Falls back'), ctx);
   vm.runInContext(`async function run(command, args, userId) {
     const message = { author: { id: userId, username: 'Trainer' }, reply: (text) => text };
     if (
@@ -57,13 +62,59 @@ test('only the granted trainer and bot admins can run the admin World Boss spawn
     ['adminboss', []], ['admin', ['boss']], ['admingive', ['boss']],
   ]) {
     const granted = await ctx.run(command, args, grantedUser);
-    assert.match(granted, /Boss.*spawned/);
-    assert.match(await ctx.run(command, args, 'configured-admin'), /Boss.*spawned/);
+    assert.match(granted, /spawned/);
+    assert.match(await ctx.run(command, args, 'configured-admin'), /spawned/);
     assert.match(await ctx.run(command, args, 'other-user'), /Only a configured bot admin/);
   }
+  assert.match(await ctx.run('admin', ['boss', 'shiny', 'gengar'], grantedUser), /Shiny Gengar Gmax.*spawned/);
   assert.equal(ctx.isConfiguredBotAdminId(grantedUser), false);
   assert.equal(ctx.isConfiguredBotAdminId('configured-admin'), true);
   assert.equal(vm.runInContext("WORLD_BOSS_SPAWN_ALLOWED_USER_IDS.has('other-user')", ctx), false);
+});
+
+test('Gengar World Boss names and queries consistently select the requested variant', () => {
+  const ctx = vm.createContext({
+    db: { prepare: () => ({ all: () => [
+      { id: 10202, name: 'Gengar Gmax', slug: 'gengar-gmax', rarity: 'Gmax' },
+      { id: 10196, name: 'Charizard Gmax', slug: 'charizard-gmax', rarity: 'Gmax' },
+    ] }) },
+  });
+  vm.runInContext(extract(dbSource, 'const WORLD_BOSS_OVERRIDES =', '\nfunction getActiveWorldBoss('), ctx);
+  vm.runInContext(extract(indexSource, 'function findAdminWorldBossTemplate(', '\n// Falls back'), ctx);
+  const pool = vm.runInContext('WORLD_BOSS_POOL', ctx);
+  assert.equal(pool.find((boss) => boss.formSlug === 'gengar-gmax' && !boss.isShiny).name, 'Gengar Gmax');
+  assert.equal(pool.find((boss) => boss.formSlug === 'gengar-gmax' && boss.isShiny).name, 'Shiny Gengar Gmax');
+  for (const query of ['gengar', 'gengar gmax', 'gigantamax gengar', 'Gengar-Gmax', 'geng']) {
+    assert.equal(ctx.findAdminWorldBossTemplate(query).name, 'Gengar Gmax', query);
+  }
+  for (const query of ['shiny gengar', 'shiny gengar gmax', 'shiny gigantamax gengar', 'shiny Gengar-Gmax', 'shiny geng']) {
+    assert.equal(ctx.findAdminWorldBossTemplate(query).name, 'Shiny Gengar Gmax', query);
+  }
+  assert.equal(ctx.findAdminWorldBossTemplate('10202').name, 'Gengar Gmax');
+  assert.equal(ctx.findAdminWorldBossTemplate('110202').name, 'Shiny Gengar Gmax');
+  assert.equal(ctx.findAdminWorldBossTemplate('shiny charizard').name, 'Shiny Charizard Gmax');
+  assert.equal(ctx.findAdminWorldBossTemplate('unknown'), null);
+});
+
+test('old Gengar boss names migrate without changing other history', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE world_boss (id INTEGER PRIMARY KEY, name TEXT);
+      CREATE TABLE world_boss_contributions (id INTEGER PRIMARY KEY, boss_name TEXT);
+      CREATE TABLE world_boss_rewards (id INTEGER PRIMARY KEY, boss_name TEXT);
+      INSERT INTO world_boss VALUES (1, 'Gigantamax Gengar'), (2, 'Shiny Gigantamax Gengar'), (3, 'Charizard Gmax');
+      INSERT INTO world_boss_contributions SELECT * FROM world_boss;
+      INSERT INTO world_boss_rewards SELECT * FROM world_boss;
+    `);
+    const migration = extract(dbSource, 'db.exec(`\n  UPDATE world_boss SET name', '\nconst worldBossPostPrimaryKey');
+    vm.runInNewContext(migration, { db });
+    vm.runInNewContext(migration, { db });
+    for (const table of ['world_boss', 'world_boss_contributions', 'world_boss_rewards']) {
+      assert.deepEqual(db.prepare(`SELECT ${table === 'world_boss' ? 'name' : 'boss_name'} AS name FROM ${table} ORDER BY id`).all(),
+        [{ name: 'Gengar Gmax' }, { name: 'Shiny Gengar Gmax' }, { name: 'Charizard Gmax' }]);
+    }
+  } finally { db.close(); }
 });
 
 test('staff role lookup distinguishes display-only and free-spawn roles', async () => {

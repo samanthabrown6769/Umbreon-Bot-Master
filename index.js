@@ -568,7 +568,7 @@ const EGG_HATCH_POOLS = Object.freeze({
 
 const EGG_RARE_HATCHES = Object.freeze([
   { name: 'Floette Eternal', denominator: 250, eventOnly: 'december-2026' },
-  { name: 'Happiny', speciesId: 440, denominator: 150, isGolden: true, promoHatch: true },
+  { name: 'Happiny', speciesId: 440, denominator: 1000, isGolden: true, promoHatch: true },
   { name: 'Nickit', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Yamper', denominator: 150, minTarget: 30, maxTarget: 90 },
   { name: 'Toxel', denominator: 150, minTarget: 30, maxTarget: 90 },
@@ -577,7 +577,7 @@ const EGG_RARE_HATCHES = Object.freeze([
   { name: 'Phione', denominator: 150, minTarget: 91, maxTarget: 130, requiresManaphy: true },
   { name: 'Manaphy', denominator: 150, minTarget: 91, maxTarget: 130 },
   { name: 'Victini', denominator: 500, minTarget: 91, maxTarget: 130 },
-  { name: 'Wynaut', denominator: 150, isGolden: true },
+  { name: 'Wynaut', denominator: 1000, isGolden: true },
   { name: 'Chansey', denominator: 100, isShiny: true },
   { name: 'Scyther', denominator: 100, isShiny: true },
   { name: 'Ditto', denominator: 100, isShiny: true },
@@ -1718,7 +1718,7 @@ function getTrainerIconUrl(userId) {
   if (selected !== null && selected >= 0 && getNpcChallenge(selected)) return getNpcIconUrl(selected);
   const emoji = getTrainerIconEmoji(userId);
   const emojiId = emoji.match(/:(\d+)>$/)?.[1];
-  return emojiId ? `https://cdn.discordapp.com/emojis/${emojiId}.png` : null;
+  return emojiId ? `https://cdn.discordapp.com/emojis/${emojiId}.png?size=256` : null;
 }
 
 const FACTION_RANK_ICONS = {
@@ -1918,7 +1918,7 @@ function getNpcIconUrl(index) {
   const challenge = getNpcChallenge(index);
   if (!challenge) throw new RangeError(`Unknown NPC index ${index}.`);
   const emojiId = challenge.iconEmoji?.match(/:(\d+)>$/)?.[1];
-  if (emojiId) return `https://cdn.discordapp.com/emojis/${emojiId}.png`;
+  if (emojiId) return `https://cdn.discordapp.com/emojis/${emojiId}.png?size=256`;
   const id = getNpcTrainerName(index).toLowerCase().replace(/[^a-z0-9]/g, '');
   return `https://play.pokemonshowdown.com/sprites/trainers/${NPC_ICON_ALIASES[id] || id}.png`;
 }
@@ -2667,9 +2667,8 @@ function getEggCatchTarget(userId) {
   return Math.floor(Math.random() * (maximum - minimum + 1)) + minimum;
 }
 
-// Shiny and Golden egg hatches use adjusted denominators from their listed base odds.
+// Shiny egg hatches use adjusted denominators from their listed base odds.
 const EGG_SHINY_DENOMINATOR_MULTIPLIER = 10;
-const EGG_GOLDEN_DENOMINATOR_MULTIPLIER = 10;
 
 function rollEggHatch(target, hasPatreon, userId = null) {
   const now = Date.now();
@@ -2694,9 +2693,7 @@ function rollEggHatch(target, hasPatreon, userId = null) {
       && (Number.isNaN(endsAt) || endsAt > now)
       && (!entry.patreonOnly || hasPatreon)
       && (!entry.requiresManaphy || hasManaphy)
-      && Math.random() < 1 / (entry.denominator
-          * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1)
-          * (entry.isGolden ? EGG_GOLDEN_DENOMINATOR_MULTIPLIER : 1));
+      && Math.random() < 1 / (entry.denominator * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1));
   });
   const regular = EGG_HATCH_POOLS[target <= 90 ? 'early' : 'late'].map((name) => ({ name }));
   const findForm = db.prepare(`
@@ -5899,6 +5896,13 @@ function formToSpawn(form) {
   };
 }
 
+function getExplorePokemonByDex(dex) {
+  const form = db.prepare('SELECT * FROM pokemon_forms WHERE species_id = ? AND is_default = 1 ORDER BY id LIMIT 1')
+    .get(dex);
+  if (!form) throw new Error(`Explore Pokémon #${dex} is missing from the catalog.`);
+  return formToSpawn(form);
+}
+
 function rollExploreExclusive(mapKey) {
   mapKey = getExplorePoolType(mapKey);
   const configured = EXPLORE_EXCLUSIVES[mapKey] || [];
@@ -5919,13 +5923,24 @@ function rollExploreExclusive(mapKey) {
     roll -= weight(entry);
     if (roll < 0) { chosen = entry; break; }
   }
-  const form = db.prepare('SELECT * FROM pokemon_forms WHERE species_id = ? AND is_default = 1 ORDER BY id LIMIT 1')
-    .get(chosen[0]);
-  if (!form) throw new Error(`Explore Pokémon #${chosen[0]} is missing from the catalog.`);
-  return { pokemon: { ...formToSpawn(form), rarity: chosen[1] }, canShiny: chosen[2], dex: chosen[0] };
+  return { pokemon: { ...getExplorePokemonByDex(chosen[0]), rarity: chosen[1] }, canShiny: chosen[2], dex: chosen[0] };
 }
 
 function rollExploreEncounter(userId, mapKey = 'grass', channelRateBoost = 0, ability = '') {
+  const pool = getExplorePoolType(mapKey);
+  const goldenDex = EXPLORE_GOLDENS[pool];
+  const perks = getPatreonPerks(userId);
+  if (goldenDex && Math.random() < EXPLORE_GOLDEN_CHANCE * (1 + perks.goldenBoost)) {
+    const pokemon = getExplorePokemonByDex(goldenDex);
+    pokemon.rarity = 'Golden';
+    pokemon.isGolden = true;
+    pokemon.isShiny = false;
+    pokemon.isEventShiny = false;
+    pokemon.isExplore = true;
+    pokemon.encounterModifier = 'normal';
+    pokemon.encounterRateText = 'Explore encounter';
+    return isPokemonVariantRemoved(pokemon.id, false, true) ? null : pokemon;
+  }
   const legends = getExploreLegendaryEntries(mapKey);
   const legendary = legends.length
     && Math.random() < getChanceFromFlooredOdds(LEGENDARY_BASE_CHANCE)
@@ -5938,18 +5953,6 @@ function rollExploreEncounter(userId, mapKey = 'grass', channelRateBoost = 0, ab
   if (pokemon.rarity.toLowerCase() === 'common'
       && ['intimidate', 'keen-eye'].includes(ability) && Math.random() < 0.3) return null;
   const canShiny = exclusive.canShiny;
-  const perks = getPatreonPerks(userId);
-  if (EXPLORE_GOLDENS[getExplorePoolType(mapKey)] === exclusive.dex
-      && Math.random() < EXPLORE_GOLDEN_CHANCE * (1 + perks.goldenBoost)) {
-    pokemon.rarity = 'Golden';
-    pokemon.isGolden = true;
-    pokemon.isShiny = false;
-    pokemon.isEventShiny = false;
-    pokemon.isExplore = true;
-    pokemon.encounterModifier = 'normal';
-    pokemon.encounterRateText = 'Explore encounter';
-    return isPokemonVariantRemoved(pokemon.id, false, true) ? null : pokemon;
-  }
   const shinyBonus = getTotalEffectiveShinyBonus(userId);
   const shinyRate = getChanceFromFlooredOdds(BASE_SHINY_RATE
     * (1 + perks.shinyRatePct / 100) / (1 - shinyBonus / 100)
@@ -7029,6 +7032,23 @@ function findBossCoinTemplate(query) {
   const names = (entry) => normalize(entry.name);
   return pool.find((entry) => names(entry) === wanted)
     || pool.find((entry) => names(entry).includes(wanted))
+    || null;
+}
+
+function findAdminWorldBossTemplate(query) {
+  const normalized = String(query || '').trim().toLowerCase();
+  const byId = WORLD_BOSS_POOL.find((boss) => String(boss.id) === normalized);
+  if (byId) return byId;
+  const tokens = normalized.match(/[a-z0-9]+/g) || [];
+  const shiny = tokens.includes('shiny');
+  const normalize = (value) => value.toLowerCase().match(/[a-z0-9]+/g)
+    ?.filter((token) => !['shiny', 'gmax', 'gigantamax'].includes(token)).join(' ') || '';
+  const wanted = normalize(normalized);
+  if (!wanted) return null;
+  const pool = WORLD_BOSS_POOL.filter((boss) => Boolean(boss.isShiny) === shiny);
+  const matches = (boss) => normalize(boss.name);
+  return pool.find((boss) => matches(boss) === wanted)
+    || pool.find((boss) => matches(boss).includes(wanted))
     || null;
 }
 
@@ -11614,7 +11634,7 @@ async function runMegaChamberGauntlet(message, userId, config) {
     return {
       trainer: `${trainer.emoji} ${trainer.name}`,
       trainerName: trainer.name,
-      trainerIconUrl: `https://cdn.discordapp.com/emojis/${trainer.emoji.match(/:(\d+)>$/)[1]}.png`,
+      trainerIconUrl: `https://cdn.discordapp.com/emojis/${trainer.emoji.match(/:(\d+)>$/)[1]}.png?size=256`,
       name: form.name,
       spriteUrl: getPokemonShowdownSprite(form.slug),
       types: JSON.parse(form.types),
@@ -16672,7 +16692,7 @@ async function handleMessageCreate(message) {
           .setColor(0x78c850)
           .setTitle('🗺️ Explore Exclusives')
           .setDescription(`${patreonLogo} Explore is available to trainers with an active Patreon tier.\nFeatured Shinies are more common in Explore, but are not exclusive to it.`)
-          .addFields(...Object.entries(EXPLORE_EXCLUSIVES).map(([key, entries]) => {
+          .addFields(          ...Object.entries(EXPLORE_EXCLUSIVES).map(([key, entries]) => {
             const sector = EXPLORE_SECTORS.find((entry) => entry.type === key);
             return {
               name: `${sector.emoji} ${sector.name}`,
@@ -16683,12 +16703,14 @@ async function handleMessageCreate(message) {
           }), ...Object.entries(EXPLORE_TYPE_SHINIES).map(([key, ids]) => {
             const sector = EXPLORE_SECTORS.find((entry) => entry.type === key);
             const legendaries = EXPLORE_LEGENDARIES[key] || [];
+            const golden = EXPLORE_GOLDENS[key];
             return {
               name: `${sector.emoji} ${sector.name}`,
               value: `**Featured Shiny:** ${formatExclusivePool(ids.map((id) => ({ name: nameFor(id), isShiny: true })))}\n` +
                 `**Legendary:** ${legendaries.length
                   ? formatExclusivePool(legendaries.map((id) => ({ name: nameFor(id) })))
-                  : 'No official Bug-type Legendary.'}`,
+                  : 'No official Bug-type Legendary.'}` +
+                (golden ? `\n**Golden:** ${formatExclusivePokemon({ name: nameFor(golden), isGolden: true })}` : ''),
             };
           }));
       } else if (exclusiveType === 'vote') {
@@ -16762,7 +16784,7 @@ async function handleMessageCreate(message) {
           .setColor(0x5865f2)
           .setTitle('🥚 Egg-exclusive Pokémon')
           .setDescription(
-            'These Pokémon can be obtained by hatching Eggs. Rare hatch chances apply to each matching entry.\n' +
+            'These Pokémon can be obtained by hatching Eggs. Rare hatch chances apply to each matching entry. Golden Egg hatches, including promo Goldens, are 1-in-1,000.\n' +
             `${patreonLogo} Patreon-exclusive.`
           )
           .addFields(
@@ -17084,6 +17106,7 @@ async function handleMessageCreate(message) {
           .setDescription(
             `${EMOJIS.pokeEgg} **Your Eggs:** ${currentUser.vote_eggs.toLocaleString()}\n\n` +
             `**Current Egg Golden:** ${formatHatch('Wynaut', 360)}\n` +
+            `Golden Egg hatches, including promo Goldens, are **1-in-1,000**.\n` +
             (promoHatches.length ? `\n${promoHatches.join('\n\n')}\n\n` : '\n') +
             `${heldText}\n` +
             `Hold All and Auto Equip use incubators: **${currentUser.egg_use_incubators ? 'ON' : 'OFF'}**. ` +
@@ -18670,9 +18693,7 @@ async function handleMessageCreate(message) {
         ? regularBossPool[Math.floor(Math.random() * regularBossPool.length)]
         : query === 'shiny' || query === 'shiny random'
           ? shinyBossPool[Math.floor(Math.random() * shinyBossPool.length)]
-          : WORLD_BOSS_POOL.find((boss) =>
-            boss.name.toLowerCase().includes(query) || String(boss.id) === query
-          );
+          : findAdminWorldBossTemplate(query);
       if (!bossTemplate) {
         const choices = regularBossPool.map((boss) => `• \`${boss.id}\` — ${boss.name}`).join('\n');
         return message.reply(

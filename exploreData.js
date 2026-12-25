@@ -19,8 +19,8 @@ const EXPLORE_SECTORS = [
   { type: 'fairy', name: 'Fairy', emoji: '🧚', ground: '#c28eaa', path: '#eed0c3', tree: '#8c739c' },
 ];
 const EXPLORE_WORLD = {
-  tileSize: 32, sectorTiles: 20, columns: 6, rows: 3, sectorWidth: 640, sectorHeight: 480,
-  width: 3840, height: 1440, obstacleCellSize: 160,
+  tileSize: 32, sectorTiles: 50, columns: 6, rows: 3, sectorWidth: 1600, sectorHeight: 1600,
+  width: 9600, height: 4800, obstacleCellSize: 160,
 };
 
 function getExploreSector(mapType, variant, x, y) {
@@ -79,6 +79,10 @@ function getExploreWorldObstacles() {
     [160, 128], [192, 160], [128, 96], [160, 160], [96, 96], [192, 128]];
   const quadrantWidth = EXPLORE_WORLD.sectorWidth / 2;
   const quadrantHeight = EXPLORE_WORLD.sectorHeight / 2;
+  const layoutWidth = 320;
+  const layoutHeight = 240;
+  const layoutColumns = Math.floor(quadrantWidth / layoutWidth);
+  const layoutRows = Math.floor(quadrantHeight / layoutHeight);
   for (const [index, sector] of EXPLORE_SECTORS.entries()) {
     const originX = (index % EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorWidth;
     const originY = Math.floor(index / EXPLORE_WORLD.columns) * EXPLORE_WORLD.sectorHeight;
@@ -90,23 +94,32 @@ function getExploreWorldObstacles() {
     };
     for (let clusterY = 0; clusterY < 2; clusterY += 1) {
       for (let clusterX = 0; clusterX < 2; clusterX += 1) {
-        const layout = layouts[(index + clusterX + clusterY) % layouts.length];
-        const extraStart = (index + clusterX + clusterY) % extraOffsets.length;
-        const extras = Array.from({ length: 6 }, (_, offset) => {
-          const [x, y] = extraOffsets[(extraStart + offset) % extraOffsets.length];
-          return [x, y, 32, 32, offset % 2 ? 'rock' : 'tree'];
-        });
-        for (const [localX, localY, width, height, kind] of [...layout, ...extras]) {
-          if (kind === 'water') {
-            const smallPond = clusterX === 0 && clusterY === 0 && localX === 32;
-            const themedPond = ['water', 'ice'].includes(sector.type) && clusterX === 1 && clusterY === 1 && localX === 224;
-            if (!smallPond && !themedPond) continue;
+        for (let blockY = 0; blockY < layoutRows; blockY += 1) {
+          for (let blockX = 0; blockX < layoutColumns; blockX += 1) {
+            const pattern = index + clusterX + clusterY + blockX + blockY;
+            const layout = layouts[pattern % layouts.length];
+            const extraStart = pattern % extraOffsets.length;
+            const extras = Array.from({ length: 6 }, (_, offset) => {
+              const [x, y] = extraOffsets[(extraStart + offset) % extraOffsets.length];
+              return [x, y, 32, 32, offset % 2 ? 'rock' : 'tree'];
+            });
+            for (const [localX, localY, width, height, kind] of [...layout, ...extras]) {
+              if (kind === 'water') {
+                const smallPond = clusterX === 0 && clusterY === 0 && blockX === 0 && blockY === 0 && localX === 32;
+                const themedPond = ['water', 'ice'].includes(sector.type) && clusterX === 1 && clusterY === 1
+                  && blockX === 0 && blockY === 0 && localX === 224;
+                if (!smallPond && !themedPond) continue;
+              }
+              const obstacleWidth = kind === 'water' && !(clusterX === 1 && clusterY === 1) ? 32 : width;
+              const obstacleHeight = kind === 'water' && !(clusterX === 1 && clusterY === 1) ? 32 : height;
+              const localQuadrantX = blockX * layoutWidth + localX;
+              const localQuadrantY = blockY * layoutHeight + localY;
+              const x = clusterX ? quadrantWidth - localQuadrantX - obstacleWidth : localQuadrantX;
+              const y = clusterY ? quadrantHeight - localQuadrantY - obstacleHeight : localQuadrantY;
+              addObstacle(originX + clusterX * quadrantWidth + x, originY + clusterY * quadrantHeight + y,
+                obstacleWidth, obstacleHeight, kind);
+            }
           }
-          const obstacleWidth = kind === 'water' && !(clusterX === 1 && clusterY === 1) ? 32 : width;
-          const obstacleHeight = kind === 'water' && !(clusterX === 1 && clusterY === 1) ? 32 : height;
-          const x = clusterX ? quadrantWidth - localX - obstacleWidth : localX;
-          const y = clusterY ? quadrantHeight - localY - obstacleHeight : localY;
-          addObstacle(originX + clusterX * quadrantWidth + x, originY + clusterY * quadrantHeight + y, obstacleWidth, obstacleHeight, kind);
         }
       }
     }
@@ -201,7 +214,7 @@ const EXPLORE_LEGENDARIES = {
 };
 
 // Dex numbers that can also spawn as Golden on each map type.
-const EXPLORE_GOLDENS = { grass: 252, fire: 725, water: 393 };
+const EXPLORE_GOLDENS = { grass: 252, fire: 725, water: 393, dark: 261 };
 
 function selectExploreMap(args) {
   const input = args.map((arg) => arg.toLowerCase());

@@ -88,6 +88,11 @@ function getExploreMoveBlockReason(mapType, variant, x, y, nextX, nextY) {
 }
 
 function getMoveBlockReason(areas, x, y, nextX, nextY) {
+  if (nextX !== x && nextY !== y) {
+    const obstacle = areas.find(({ area: [left, top, right, bottom] }) =>
+      nextX < right && nextX + TRAINER_WIDTH > left && nextY < bottom && nextY + TRAINER_HEIGHT > top);
+    return obstacle?.reason || null;
+  }
   let first = null;
   for (const { area: [left, top, right, bottom], reason } of areas) {
     const bounds = [
@@ -391,7 +396,35 @@ function drawWorldBackground(ctx, viewport) {
   }
 }
 
-function drawExploreSprite(ctx, image, x, y, width, height, zoom, viewport, shadow = false) {
+function sharpenTrainerIcon(image, width, height) {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(image, 0, 0, width, height);
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const source = new Uint8ClampedArray(pixels.data);
+  const sharpen = (value, neighbors) => Math.max(0, Math.min(255, value * (1 + 0.6) - neighbors * 0.6 / 4));
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4;
+      if (!source[index + 3]) continue;
+      const neighbors = [
+        y > 0 ? index - width * 4 : index, y < height - 1 ? index + width * 4 : index,
+        x > 0 ? index - 4 : index, x < width - 1 ? index + 4 : index,
+      ];
+      for (let channel = 0; channel < 3; channel += 1) {
+        const values = neighbors.map((neighbor) => source[neighbor + 3] ? source[neighbor + channel] : source[index + channel]);
+        pixels.data[index + channel] = sharpen(source[index + channel], values.reduce((total, value) => total + value, 0));
+      }
+      pixels.data[index + 3] = sharpen(source[index + 3],
+        neighbors.reduce((total, neighbor) => total + source[neighbor + 3], 0));
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return canvas;
+}
+
+function drawExploreSprite(ctx, image, x, y, width, height, zoom, viewport, shadow = false, sharpen = false) {
   const left = Math.round((x - viewport.x) * zoom);
   const top = Math.round((y - viewport.y) * zoom);
   const renderedWidth = Math.max(1, Math.round(width * zoom));
@@ -405,7 +438,8 @@ function drawExploreSprite(ctx, image, x, y, width, height, zoom, viewport, shad
     ctx.fill();
     ctx.restore();
   }
-  ctx.drawImage(image, left, top, renderedWidth, renderedHeight);
+  if (sharpen) ctx.drawImage(sharpenTrainerIcon(image, renderedWidth, renderedHeight), left, top);
+  else ctx.drawImage(image, left, top, renderedWidth, renderedHeight);
 }
 
 async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, chest = null) {
@@ -441,7 +475,7 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
   const trainerHeight = trainer.height * scale;
   const trainerX = Math.max(0, Math.min(width - trainerWidth, posX + (TRAINER_WIDTH - trainerWidth) / 2));
   const trainerY = Math.max(0, Math.min(height - trainerHeight, posY + TRAINER_HEIGHT - trainerHeight));
-  drawExploreSprite(ctx, trainer, trainerX, trainerY, trainerWidth, trainerHeight, zoom, viewport, true);
+  drawExploreSprite(ctx, trainer, trainerX, trainerY, trainerWidth, trainerHeight, zoom, viewport, true, true);
   return canvas.encode('png');
 }
 

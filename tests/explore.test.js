@@ -444,11 +444,17 @@ test('Explore map selectors choose the exact map and reject invalid choices', ()
   for (const args of [['gm', '1'], ['grass'], ['world', 'missing'], ['world', 'fire', 'extra'], ['__proto__', '1']]) {
     assert.equal(data.selectExploreMap(args), null);
   }
-  assert.deepEqual(renderer.getExploreMapSize('world', 0), { width: 3840, height: 1440 });
+  assert.equal(data.EXPLORE_WORLD.sectorTiles, 50);
+  assert.equal(data.EXPLORE_WORLD.sectorWidth, 50 * data.EXPLORE_WORLD.tileSize);
+  assert.equal(data.EXPLORE_WORLD.sectorHeight, 50 * data.EXPLORE_WORLD.tileSize);
+  assert.deepEqual(renderer.getExploreMapSize('world', 0), { width: 9600, height: 4800 });
   assert.equal(data.getExploreSector('world', 0, 320, 240).type, 'grass');
-  assert.equal(data.getExploreSector('world', 0, 960, 240).type, 'fire');
-  assert.equal(data.getExploreSector('world', 0, 3839, 1439).type, 'fairy');
-  assert.deepEqual(data.getExploreSectorStart('fire'), { x: 960, y: 224 });
+  assert.equal(data.getExploreSector('world', 0, 1600, 240).type, 'fire');
+  assert.equal(data.getExploreSector('world', 0, 9599, 4799).type, 'fairy');
+  assert.deepEqual(data.getExploreSectorStart('fire'), { x: 2400, y: 800 });
+  assert.equal(data.getExploreSector('world', 0, 1568, 1568).type, 'grass');
+  assert.equal(data.getExploreSector('world', 0, 1600, 1568).type, 'fire');
+  assert.equal(data.getExploreSector('world', 0, 1568, 1600).type, 'ground');
 });
 
 test('Explore chooses a new starting sector and exposes a different type in each available direction', () => {
@@ -475,7 +481,7 @@ test('Explore chooses a new starting sector and exposes a different type in each
       const [dx, dy] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[direction];
       let x = start.x;
       let y = start.y;
-      for (let step = 0; step < 11; step += 1) {
+      for (let step = 0; step < data.EXPLORE_WORLD.sectorTiles / 2 + 1; step += 1) {
         const nextX = x + dx * 32;
         const nextY = y + dy * 32;
         assert.equal(renderer.isExploreMoveBlocked('world', 0, x, y, nextX, nextY), false, `${sector.type} ${direction}`);
@@ -511,18 +517,18 @@ test('Explore renders the world without an asset and follows trainers across sec
       ctx.drawImage(image, 0, 0);
       return ctx;
     };
-    const grass = await render(320, 240);
-    const fire = await render(960, 240);
-    const fairy = await render(3808, 1408);
+    const grass = await render(800, 800);
+    const fire = await render(2400, 800);
+    const fairy = await render(9568, 4768);
     assert.deepEqual([...grass.getImageData(320, 240, 1, 1).data], [255, 0, 255, 255]);
     assert.deepEqual([...fire.getImageData(320, 240, 1, 1).data], [255, 0, 255, 255]);
     assert.deepEqual([...fairy.getImageData(608, 448, 1, 1).data], [255, 0, 255, 255]);
     assert.notDeepEqual([...grass.getImageData(20, 20, 1, 1).data], [...fire.getImageData(20, 20, 1, 1).data]);
     assert.deepEqual(renderer.getExploreViewport('world', 0, 0), { x: 0, y: 0, width: 400, height: 300 });
-    assert.deepEqual(renderer.getExploreViewport('world', 320, 240), { x: 136, y: 106, width: 400, height: 300 });
-    assert.deepEqual(renderer.getExploreViewport('world', 3808, 1408), { x: 3440, y: 1140, width: 400, height: 300 });
+    assert.deepEqual(renderer.getExploreViewport('world', 800, 800), { x: 616, y: 666, width: 400, height: 300 });
+    assert.deepEqual(renderer.getExploreViewport('world', 9568, 4768), { x: 9200, y: 4500, width: 400, height: 300 });
     assert.equal(requests.length, 1);
-    const withChest = await loadImage(await renderer.renderExploreMap('world', 320, 240, 'https://example.test/world.png', 0, { x: 352, y: 240 }));
+    const withChest = await loadImage(await renderer.renderExploreMap('world', 800, 800, 'https://example.test/world.png', 0, { x: 832, y: 800 }));
     const chestCanvas = createCanvas(640, 480);
     const chestCtx = chestCanvas.getContext('2d');
     chestCtx.drawImage(withChest, 0, 0);
@@ -568,12 +574,12 @@ test('Explore terrain is stable and trainer sprites use crisp pixel edges', asyn
     for (const color of ['255,240,168', '248,167,183', '238,230,255', '101,158,89', '52,109,65', '236,237,224', '143,184,116']) {
       assert.ok(colors.get(color) >= 10, `Missing terrain detail ${color}`);
     }
-    const { ctx } = await render(320, 240);
+    const { ctx } = await render(800, 800);
     const center = [...ctx.getImageData(320, 248, 1, 1).data];
     assert.deepEqual(center, [255, 0, 255, 255]);
     const edge = [...ctx.getImageData(312, 232, 1, 1).data];
     assert.deepEqual(edge, [197, 168, 106, 255]);
-    const withChest = await loadImage(await renderer.renderExploreMap('world', 320, 240, 'https://example.test/terrain-detail.png', 0, { x: 352, y: 240 }));
+    const withChest = await loadImage(await renderer.renderExploreMap('world', 800, 800, 'https://example.test/terrain-detail.png', 0, { x: 832, y: 800 }));
     ctx.drawImage(withChest, 0, 0);
     assert.deepEqual([...ctx.getImageData(371, 243, 1, 1).data], [0, 255, 0, 255]);
     assert.deepEqual([...ctx.getImageData(355, 225, 1, 1).data], [197, 168, 106, 255]);
@@ -602,6 +608,61 @@ test('Explore requests high-resolution Discord icons without overriding explicit
   }
 });
 
+test('Explore sharpens trainer icon edges without changing solid colors or proportions', async () => {
+  const originalFetch = global.fetch;
+  const icon = createCanvas(3, 3);
+  const iconCtx = icon.getContext('2d');
+  iconCtx.fillStyle = '#000000';
+  iconCtx.fillRect(0, 0, 3, 3);
+  iconCtx.fillStyle = '#808080';
+  iconCtx.fillRect(1, 1, 1, 1);
+  global.fetch = async () => ({ ok: true, arrayBuffer: async () => icon.toBuffer('image/png') });
+  try {
+    const png = await renderer.renderExploreMap('world', 800, 800, 'https://example.test/sharpen.png');
+    const image = await loadImage(png);
+    const canvas = createCanvas(image.width, image.height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    assert.deepEqual([...ctx.getImageData(309, 237, 1, 1).data], [0, 0, 0, 255]);
+    const center = [...ctx.getImageData(320, 240, 1, 1).data];
+    assert.ok(center[0] > 128 && center[0] <= 205, `Expected a sharpened center, got ${center}`);
+    assert.deepEqual(center.slice(1), [center[0], center[0], 255]);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('battle icon previews request high-resolution Discord images and retain fallback sprites', () => {
+  const ctx = vm.createContext({
+    getNpcChallenge: (index) => index === 0 ? { iconEmoji: '<:trainer:123456>', name: 'Trainer' } : { name: 'Fallback' },
+    getNpcTrainerName: (index) => index === 0 ? 'Trainer' : 'Fallback',
+    NPC_ICON_ALIASES: {},
+  });
+  vm.runInContext(extract('function getNpcIconUrl(', '\nfunction scheduleCooldownNotification('), ctx);
+  assert.equal(ctx.getNpcIconUrl(0), 'https://cdn.discordapp.com/emojis/123456.png?size=256');
+  assert.equal(ctx.getNpcIconUrl(1), 'https://play.pokemonshowdown.com/sprites/trainers/fallback.png');
+});
+
+test('Explore diagonal moves pass adjacent obstacles without entering their tiles', () => {
+  const tile = data.EXPLORE_WORLD.tileSize;
+  const obstacle = data.EXPLORE_WORLD_OBSTACLES.find((entry) =>
+    entry.sector === 'grass' && entry.kind === 'rock' && entry.width === tile && entry.height === tile);
+  const moves = [
+    [0, tile, [-tile, -tile]], [0, tile, [tile, -tile]],
+    [0, -tile, [-tile, tile]], [0, -tile, [tile, tile]],
+    [tile, 0, [-tile, -tile]], [tile, 0, [-tile, tile]],
+    [-tile, 0, [tile, -tile]], [-tile, 0, [tile, tile]],
+  ];
+  for (const [fromX, fromY, [dx, dy]] of moves) {
+    const x = obstacle.x + fromX;
+    const y = obstacle.y + fromY;
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, x, y, x + dx, y + dy), null);
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, x + dx, y + dy, x, y), null);
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, x, y, obstacle.x, obstacle.y), obstacle.kind);
+    assert.equal(renderer.getExploreMoveBlockReason('world', 0, x, y, x - fromX, y - fromY), obstacle.kind);
+  }
+});
+
 test('Explore world obstacles block movement and chest positions across sectors', () => {
   let rocks = 0;
   let trees = 0;
@@ -625,7 +686,7 @@ test('Explore world obstacles block movement and chest positions across sectors'
   for (const sector of ['grass', 'fire', 'water', 'fairy']) {
     const start = data.getExploreSectorStart(sector);
     const viewport = renderer.getExploreViewport('world', start.x, start.y);
-    const chest = chests.spawnExploreChest(start.x, start.y, 3808, 1408, 32, () => 0.5, canMove, viewport);
+    const chest = chests.spawnExploreChest(start.x, start.y, 9568, 4768, 32, () => 0.5, canMove, viewport);
     assert.ok(chest.x >= viewport.x && chest.y >= viewport.y);
     assert.ok(chest.x + 32 <= viewport.x + viewport.width && chest.y + 32 <= viewport.y + viewport.height);
     assert.equal(canMove(chest.x, chest.y, chest.x, chest.y), true);
@@ -680,7 +741,7 @@ test('Explore leaves more walkable grass and small water patches in every sector
   assert.equal(renderer.getExploreMoveBlockReason('world', 0, 32, 64, 32, 64), 'water');
   assert.equal(renderer.getExploreMoveBlockReason('world', 0, 224, 160, 256, 160), null);
   assert.equal(renderer.getExploreMoveBlockReason('world', 0, 256, 160, 256, 192), null);
-  assert.equal(renderer.getExploreMoveBlockReason('world', 0, 1504, 160, 1536, 160), null);
+  assert.equal(renderer.getExploreMoveBlockReason('world', 0, 3424, 160, 3456, 160), null);
   assert.notEqual(data.EXPLORE_SECTORS.find((sector) => sector.type === 'water').ground, '#4f9caa');
 });
 
@@ -1942,27 +2003,27 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
   vm.runInContext(extract('function getChanceFromFlooredOdds(', '\nconst EVENT_SPAWN_ODDS') + '\n'
     + extract('const EXPLORE_GOLDEN_CHANCE', '\nfunction getEventPokemonKey('), ctx);
   for (const [map, expected] of [['grass', 1], ['fire', 4], ['water', 7]]) {
-    rolls = [0, 0.5];
+    rolls = [0.9, 0, 0.5];
     const result = ctx.rollExploreEncounter('user', map);
     assert.equal(result.speciesId, expected);
     assert.equal(result.isShiny, false);
     assert.equal(result.isExplore, true);
   }
   // The second grass entry cannot be shiny, even when the shiny roll succeeds.
-  rolls = [0.08];
+  rolls = [0.9, 0.08];
   assert.equal(ctx.rollExploreEncounter('user', 'grass').isShiny, false);
   perks = { shinyRatePct: 50, goldenBoost: 0.25 };
-  rolls = [0, 0.014];
+  rolls = [0.9, 0, 0.014];
   assert.equal(ctx.rollExploreEncounter('user', 'grass').isShiny, true);
-  // Select Treecko, then use a roll between the normal and boosted Golden chances.
-  rolls = [0.26, 0.00024];
+  // A Golden roll between the normal and boosted chances selects Treecko directly.
+  rolls = [0.00024];
   const golden = ctx.rollExploreEncounter('user', 'grass');
   assert.equal(golden.speciesId, 252);
   assert.equal(golden.isGolden, true);
-  rolls = [0.26, 0.00026, 0.9];
+  rolls = [0.00026, 0.26, 0.9];
   assert.equal(Boolean(ctx.rollExploreEncounter('user', 'grass').isGolden), false);
   perks = { shinyRatePct: 0, goldenBoost: 0 };
-  rolls = [0.26, 0.0002, 0.9];
+  rolls = [0.0002, 0.26, 0.9];
   assert.equal(Boolean(ctx.rollExploreEncounter('user', 'grass').isGolden), false);
   perks = { shinyRatePct: 50, goldenBoost: 0.25 };
   const weights = { Uncommon: 60, Rare: 30, 'Super Rare': 10 };
@@ -1972,14 +2033,14 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
     for (const [id, rarity, shiny] of entries) {
       const selection = (previous + weights[rarity] / 2) / total;
       previous += weights[rarity];
-      rolls = [selection, ...(data.EXPLORE_GOLDENS[map] === id ? [0.9] : []), ...(shiny ? [0] : [])];
+      rolls = [0.9, selection, ...(shiny ? [0] : [])];
       const result = ctx.rollExploreEncounter('user', map);
       assert.equal(result.speciesId, id);
       assert.equal(result.rarity, rarity);
       assert.equal(result.isShiny, shiny);
       assert.equal(rolls.length, 0);
       if (data.EXPLORE_GOLDENS[map] === id) {
-        rolls = [selection, 0];
+        rolls = [0];
         const goldenResult = ctx.rollExploreEncounter('user', map);
         assert.equal(goldenResult.speciesId, id);
         assert.equal(goldenResult.isGolden, true);
@@ -1992,11 +2053,69 @@ test('Explore uses map data, configured shiny eligibility and Patreon rates', ()
   ctx.getExploreCatalogEntries = () => [
     { species_id: 906, rarity: 'Super Rare' }, { species_id: 907, rarity: 'Rare' },
   ];
-  rolls = [0.99];
+  rolls = [0.9, 0.99];
   const paldea = ctx.rollExploreEncounter('user', 'grass');
   assert.equal(paldea.speciesId, 907);
   assert.equal(paldea.isShiny, false);
   assert.equal(rolls.length, 0);
+});
+
+test('Golden Poochyena is exclusive to Dark Explore and Golden Mightyena is an evolution', () => {
+  assert.equal(data.EXPLORE_GOLDENS.dark, 261);
+  assert.equal(data.EXPLORE_GOLDENS.grass, 252);
+  assert.deepEqual(Object.values(data.EXPLORE_GOLDENS).filter((id) => id === 261), [261]);
+  assert.equal(Object.values(data.EXPLORE_GOLDENS).includes(262), false);
+  assert.equal(data.EXPLORE_EXCLUSIVE_SPECIES_IDS.includes(261), false);
+  const { getGoldenSpriteUrl } = require('../golden-pokemon');
+  const goldenDex = require('../pokemon-database/golden-dex.json');
+  for (const [id, dex] of [[261, 9261], [262, 9262]]) {
+    assert.equal(goldenDex.find((entry) => entry.species_id === id && entry.is_default).dex_number, dex);
+    assert.equal(getGoldenSpriteUrl(id), `https://graphics.tppcrpg.net/xy/golden/${id}M.gif`);
+  }
+  const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
+  const evolutionCtx = vm.createContext({
+    db: { prepare: (sql) => ({ get: (id) => sql.includes('species_id = ?')
+      ? { slug: id === 261 ? 'poochyena' : 'mightyena' } : { slug: id } }) },
+  });
+  vm.runInContext(dbSource.slice(dbSource.indexOf('function resolveSpeciesEvolution('),
+    dbSource.indexOf('\nfunction resolveItemEvolution(')), evolutionCtx);
+  assert.equal(evolutionCtx.resolveSpeciesEvolution(261, 262, {
+    form_rarity: 'Golden', form_default: 1, is_golden: 1,
+  }).slug, 'mightyena');
+  const math = Object.create(Math);
+  let rolls = [];
+  math.random = () => { assert.ok(rolls.length); return rolls.shift(); };
+  const ctx = vm.createContext({
+    Math: math, isPaldeaEventOnlyEncounter, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES,
+    EXPLORE_TYPE_SHINIES: data.EXPLORE_TYPE_SHINIES, EXPLORE_GOLDENS: data.EXPLORE_GOLDENS,
+    isPokemonVariantRemoved: () => false, getExplorePoolType: data.getExplorePoolType,
+    getExploreCatalogEntries: (map) => map === 'dark' ? [{ species_id: 261, rarity: 'Common' }]
+      : [{ species_id: 262, rarity: 'Uncommon' }],
+    getExploreLegendaryEntries: () => [], getPatreonPerks: () => ({ goldenBoost: 0, shinyRatePct: 0 }),
+    getTotalEffectiveShinyBonus: () => 0, BASE_SHINY_RATE: 0.001,
+    EGG_ONLY_SHINY_SPECIES_KEYS: new Set(), FISH_ONLY_SHINY_KEYS: new Set(),
+    db: { prepare: () => ({ get: (id) => ({
+      id, species_id: id, slug: `pokemon-${id}`, name: `Pokemon ${id}`, species_name: `Pokemon ${id}`,
+      rarity: id === 261 ? 'Common' : 'Uncommon', types: '["dark"]', is_default: 1,
+    }) }) },
+  });
+  vm.runInContext(extract('function getChanceFromFlooredOdds(', '\nconst EVENT_SPAWN_ODDS') + '\n'
+    + extract('const EXPLORE_GOLDEN_CHANCE', '\nfunction getEventPokemonKey('), ctx);
+  rolls = [0.00019];
+  assert.equal(ctx.rollExploreEncounter('user', 'dark').isGolden, true);
+  rolls = [0.0002, 0, 0.9];
+  assert.equal(Boolean(ctx.rollExploreEncounter('user', 'dark').isGolden), false);
+  rolls = [0.9, 0, 0];
+  assert.equal(Boolean(ctx.rollExploreEncounter('user', 'grass').isGolden), false);
+  for (const [map, id] of Object.entries(data.EXPLORE_GOLDENS)) {
+    rolls = [0.000199999];
+    const golden = ctx.rollExploreEncounter('user', map);
+    assert.equal(golden.speciesId, id, map);
+    assert.equal(golden.rarity, 'Golden', map);
+    assert.equal(golden.isShiny, false, map);
+  }
+  rolls = [0, 0.9];
+  assert.equal(Boolean(ctx.rollExploreEncounter('user', 'electric').isGolden), false);
 });
 
 test('Explore session selects world sectors, enforces Patreon access and preserves encounter modifiers', async () => {
@@ -2495,7 +2614,7 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
   db.exec('CREATE TABLE pokemon_forms (species_id INTEGER, name TEXT, is_default INTEGER, id INTEGER)');
   const insert = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, 1, ?)');
   for (const id of new Set([...data.EXPLORE_EXCLUSIVE_SPECIES_IDS, ...Object.values(data.EXPLORE_TYPE_SHINIES).flat(),
-    ...Object.values(data.EXPLORE_LEGENDARIES).flat()])) insert.run(id, `Pokemon ${id}`, id);
+    ...Object.values(data.EXPLORE_LEGENDARIES).flat(), ...Object.values(data.EXPLORE_GOLDENS)])) insert.run(id, `Pokemon ${id}`, id);
   const ctx = vm.createContext({
     db, EmbedBuilder, EXPLORE_SECTORS: data.EXPLORE_SECTORS, EXPLORE_EXCLUSIVES: data.EXPLORE_EXCLUSIVES,
     EXPLORE_TYPE_SHINIES: data.EXPLORE_TYPE_SHINIES, EXPLORE_LEGENDARIES: data.EXPLORE_LEGENDARIES,
@@ -2531,6 +2650,8 @@ test('Explore exclusives command lists map-specific shiny and Golden species', a
     for (const id of ids) assert.ok(field.value.includes(`Shiny Pokemon ${id}`), `${map}: ${id}`);
     for (const id of data.EXPLORE_LEGENDARIES[map] || []) assert.ok(field.value.includes(`Pokemon ${id}`), `${map}: ${id}`);
     if (map === 'bug') assert.match(field.value, /No official Bug-type Legendary/);
+    if (map === 'dark') assert.match(field.value, /\*\*Golden:\*\* Golden Pokemon 261/);
+    else assert.doesNotMatch(field.value, /\*\*Golden:\*\*/);
   }
   ctx.args = ['exp'];
   assert.deepEqual((await ctx.run()).embeds[0].toJSON(), embed);
