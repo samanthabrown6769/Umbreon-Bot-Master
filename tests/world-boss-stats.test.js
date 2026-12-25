@@ -32,6 +32,40 @@ function setupDatabase() {
   return db;
 }
 
+test('only the granted trainer and bot admins can run the admin World Boss spawn commands', async () => {
+  const grantedUser = '492362849566457877';
+  const ctx = vm.createContext({
+    process: { env: { ADMIN_IDS: 'configured-admin' } },
+    WORLD_BOSS_POOL: [{ id: 1, name: 'Boss' }],
+    PREFIX: '.', console: { error() {} },
+    getWorldBossStaffRoles: async () => ({ staff: false }),
+    spawnWorldBoss: (boss, userId) => ({ ...boss, userId }),
+    scheduleWorldBossRegistrationClose: () => {},
+    announceWorldBossEverywhere: async (boss) => [boss],
+  });
+  vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nconst EXTRA_CHANNEL_BOOSTER_IDS'), ctx);
+  vm.runInContext(extract(indexSource, 'function isBotAdmin(', '\nfunction getClanMemberCatchDisplay('), ctx);
+  vm.runInContext(extract(indexSource, 'const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS', '\nasync function getWorldBossStaffRoles('), ctx);
+  vm.runInContext(`async function run(command, args, userId) {
+    const message = { author: { id: userId, username: 'Trainer' }, reply: (text) => text };
+    if (
+    ${extract(indexSource, "      command === 'adminboss'", '    adminCommands: if (command')}
+    return 'other admin commands';
+  }`, ctx);
+
+  for (const [command, args] of [
+    ['adminboss', []], ['admin', ['boss']], ['admingive', ['boss']],
+  ]) {
+    const granted = await ctx.run(command, args, grantedUser);
+    assert.match(granted, /Boss.*spawned/);
+    assert.match(await ctx.run(command, args, 'configured-admin'), /Boss.*spawned/);
+    assert.match(await ctx.run(command, args, 'other-user'), /Only a configured bot admin/);
+  }
+  assert.equal(ctx.isConfiguredBotAdminId(grantedUser), false);
+  assert.equal(ctx.isConfiguredBotAdminId('configured-admin'), true);
+  assert.equal(vm.runInContext("WORLD_BOSS_SPAWN_ALLOWED_USER_IDS.has('other-user')", ctx), false);
+});
+
 test('staff role lookup distinguishes display-only and free-spawn roles', async () => {
   const roles = new Set();
   let fetchError;

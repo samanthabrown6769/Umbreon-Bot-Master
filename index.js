@@ -6555,7 +6555,7 @@ function getIncenseScope(guildId, userId) {
 function getMessageIncenseScope(message) {
   return getIncenseScope(message.guildId, message.author.id);
 }
-const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set();
+const WORLD_BOSS_SPAWN_ALLOWED_USER_IDS = new Set(['492362849566457877']);
 const WORLD_BOSS_STAFF_ROLE_ID = '1560109067266171022';
 const WORLD_BOSS_FREE_SPAWN_ROLE_ID = '1560109140569755769';
 const WORLD_BOSS_STAFF_FREE_SPAWNS = 2;
