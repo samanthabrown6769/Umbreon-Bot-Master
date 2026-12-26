@@ -17593,7 +17593,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}team take <item> <Pokémon name|Pokédex number>\` — Return its held item to your inventory\n` +
             `  Filter with \`${PREFIX}box fav\`, \`${PREFIX}box shiny\`, \`${PREFIX}box <rarity>\`, or \`${PREFIX}box type <type>\`\n` +
             `  Favorite Pokédex numbers with \`${PREFIX}box fav <number|all>\`; use a region or \`${PREFIX}box @user\` to filter/view\n` +
-            `• \`${PREFIX}dex\` / \`${PREFIX}d\` — Search the Pokédex by name or number; prefix with \`shiny\` for shiny entries\n` +
+            `• \`${PREFIX}dex\` / \`${PREFIX}d\` — Search the Pokédex by name or number; prefix with \`shiny\` for shiny entries; use \`${PREFIX}dex page <number>\` to browse a page\n` +
             `• \`${PREFIX}pokedex [page|undexed]\` — Browse the full Pokédex and caught status; use \`undexed\` to see what you have not caught\n` +
             `• \`${PREFIX}perks\` — View server booster perks and your role status\n` +
             `• \`${PREFIX}vote\` — View your Top.gg vote balance, streak, and rewards\n` +
@@ -22609,15 +22609,19 @@ async function handleMessageCreate(message) {
       });
     }
 
+    const dexPageIndex = args.findIndex((argument) => /^page$/i.test(argument));
+    const dexPageRequested = dexPageIndex >= 0 && (command === 'pokedex' || command === 'pdex'
+      || ((command === 'dex' || command === 'd') && (dexPageIndex === 0 || Boolean(getPokedexRegion(args[0]))
+        || args.some((argument) => /^(undexed|uncaught)$/i.test(argument)))));
     const requestedDexRegion = (command === 'dex' || command === 'd') && args.length
-      ? getPokedexRegion(args[0]) || (args.some((argument) => /^(undexed|uncaught)$/i.test(argument))
+      ? getPokedexRegion(args[0]) || (dexPageRequested || args.some((argument) => /^(undexed|uncaught)$/i.test(argument))
         ? args.map((argument) => getPokedexRegion(argument)).find(Boolean) : null)
       : null;
     if (
       command === 'pokedex'
       || command === 'pdex'
       || ((command === 'dex' || command === 'd') && (
-        args.length === 0 || requestedDexRegion
+        args.length === 0 || requestedDexRegion || dexPageRequested
         || (args.length === 1 && /^<@!?\d+>$/.test(args[0]) && message.mentions.users.first())
         || (args.some((argument) => /^(undexed|uncaught)$/i.test(argument)) && args.every((argument) =>
           /^(undexed|uncaught)$|^\d+$|^<@!?\d+>$/i.test(argument) && (
@@ -22625,6 +22629,11 @@ async function handleMessageCreate(message) {
           )))
       ))
     ) {
+      const dexPageValue = dexPageRequested ? args[dexPageIndex + 1] : undefined;
+      if (dexPageRequested && (!/^\d+$/.test(dexPageValue || '')
+          || !Number.isSafeInteger(Number(dexPageValue)) || Number(dexPageValue) < 1)) {
+        return message.reply(`Usage: \`${PREFIX}dex page <number>\`. Enter a positive page number.`);
+      }
       const dexRegion = requestedDexRegion;
       const dexFilterRequested = args.some((argument) => /^(undexed|uncaught)$/i.test(argument));
       const targetUser = message.mentions.users.first() || message.author;
@@ -22733,7 +22742,8 @@ async function handleMessageCreate(message) {
       );
       const getDexTotalPages = () => Math.max(1, Math.ceil(visibleDexEntries().length / pageSize));
       let totalPages = getDexTotalPages();
-      const requestedPage = Number(args.find((argument) => /^\d+$/.test(argument)));
+      const requestedPage = dexPageRequested ? Number(dexPageValue)
+        : Number(args.find((argument) => /^\d+$/.test(argument)));
       let currentPage = Number.isSafeInteger(requestedPage) && requestedPage > 0
         ? Math.min(requestedPage, totalPages)
         : 1;
@@ -22969,7 +22979,7 @@ async function handleMessageCreate(message) {
       const query = (previewShiny || previewGolden ? args.slice(1) : args).join(' ').trim();
       if (!query) {
         return message.reply(
-          `Search for a Pokémon, form, or Pokédex number with \`${PREFIX}dex [shiny|golden] <name|number>\`, or view a regional Pokédex with \`${PREFIX}d <kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea>\`.`
+          `Search for a Pokémon, form, or Pokédex number with \`${PREFIX}dex [shiny|golden] <name|number>\`, browse a page with \`${PREFIX}dex page <number>\`, or view a regional Pokédex with \`${PREFIX}d <kanto|johto|hoenn|sinnoh|unova|kalos|alola|galar|hisui|paldea>\`.`
         );
       }
 

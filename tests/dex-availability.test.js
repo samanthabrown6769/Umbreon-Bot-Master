@@ -244,7 +244,7 @@ test('Pokédex restores released Mega and Gmax variants and keeps other forms ev
     RARITY_EMOJIS: { golden: '<:golden:123456789012345671>', silver: '<:silver:123456789012345672>', shadow: '<:shadow:123456789012345673>' }, console,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
-  const start = source.indexOf("    if (\n      command === 'pokedex'");
+  const start = source.indexOf("    const dexPageIndex =");
   const end = source.indexOf("\n    if (command === 'balldex'", start);
   assert.ok(start >= 0 && end > start);
   await vm.runInContext(`(async () => { ${source.slice(start, end)} })()`, context);
@@ -302,7 +302,7 @@ test('Pokédex Undexed filters caught variants, combines with rarity and resets 
     { pokemon_id: 103, species_id: 1, is_shiny: 0, is_golden: 0 },
   ];
   const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
-  const start = source.indexOf("    const requestedDexRegion =");
+  const start = source.indexOf("    const dexPageIndex =");
   const end = source.indexOf("\n    if (command === 'balldex'", start);
   assert.ok(start >= 0 && end > start);
   const user = { id: 'trainer', username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
@@ -407,11 +407,47 @@ test('Pokédex Undexed filters caught variants, combines with rarity and resets 
   const alias = createHarness('dex', ['uncaught', 'kanto', '2']);
   await alias.render();
   assert.match(footer(alias.initial()), /Page: 2\/2 • Undexed only/);
+  for (const command of ['dex', 'd', 'pokedex', 'pdex']) {
+    const page = createHarness(command, ['page', '2']);
+    await page.render();
+    assert.match(footer(page.initial()), /Page: 2\/3$/);
+    assert.equal(description(page.initial()).split('\n').length, 20);
+    assert.match(footer(await page.click('pokedex:next')), /Page: 3\/3$/);
+    assert.match(footer(await page.click('pokedex:prev')), /Page: 2\/3$/);
+  }
+  const regionalPage = createHarness('dex', ['kanto', 'page', '2']);
+  await regionalPage.render();
+  assert.match(footer(regionalPage.initial()), /Region: Kanto • Total: 46 • Unique: 6\/46/);
+  assert.match(footer(regionalPage.initial()), /Page: 2\/3$/);
+  const filteredPage = createHarness('d', ['page', '2', 'uncaught', 'kanto']);
+  await filteredPage.render();
+  assert.match(footer(filteredPage.initial()), /Region: Kanto • Total: 46 • Unique: 6\/46/);
+  assert.match(footer(filteredPage.initial()), /Page: 2\/2 • Undexed only/);
+  const lastPage = createHarness('dex', ['PAGE', '999']);
+  await lastPage.render();
+  assert.match(footer(lastPage.initial()), /Page: 3\/3$/);
+  assert.equal(lastPage.initial().components[0].toJSON().components.find((button) => button.custom_id === 'pokedex:next').disabled, true);
+  const firstPage = createHarness('dex', ['page', '1']);
+  await firstPage.render();
+  assert.match(footer(firstPage.initial()), /Page: 1\/3$/);
+  for (const args of [['page'], ['page', '0'], ['page', '-1'], ['page', 'nope'], ['page', '2.5']]) {
+    const invalid = createHarness('dex', args);
+    await invalid.render();
+    assert.equal(invalid.initial(), 'Usage: `.dex page <number>`. Enter a positive page number.');
+  }
+  const detail = createHarness('dex', ['2']);
+  await detail.render();
+  assert.equal(detail.initial(), undefined);
   const targetBrowser = createHarness('pokedex', ['undexed'], target);
   await targetBrowser.render();
   assert.match(footer(targetBrowser.initial()), /Unique: 0\/46/);
   assert.match(description(targetBrowser.initial()), /\*\*Testmon 1\*\*/);
   assert.doesNotMatch(description(targetBrowser.initial()), /<:caught:|<:uncaught:/);
+  const targetPage = createHarness('dex', ['page', '2', '<@target>'], target);
+  await targetPage.render();
+  assert.match(footer(targetPage.initial()), /Page: 2\/3$/);
+  assert.match(targetPage.initial().embeds[0].data.author.name, /Target's Pokédex/);
+  assert.doesNotMatch(description(targetPage.initial()), /<:caught:|<:uncaught:/);
 
   const empty = createHarness('pdex', ['undexed']);
   await empty.render();
@@ -489,7 +525,7 @@ test('upcoming checklist forms appear only in their specified variant filters', 
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, RARITY_EMOJIS: {}, console,
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
-  const start = source.indexOf("    if (\n      command === 'pokedex'");
+  const start = source.indexOf("    const dexPageIndex =");
   const end = source.indexOf("\n    if (command === 'balldex'", start);
   assert.ok(start >= 0 && end > start);
   await vm.runInContext(`(async () => { ${source.slice(start, end)} })()`, context);
@@ -589,7 +625,7 @@ test('Paldea Dex listings always include evolved species and honor checklist var
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, RARITY_EMOJIS: {},
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
-  const listStart = source.indexOf("    if (\n      command === 'pokedex'");
+  const listStart = source.indexOf("    const dexPageIndex =");
   const listEnd = source.indexOf("\n    if (command === 'balldex'", listStart);
   await vm.runInContext(`(async () => { ${source.slice(listStart, listEnd)} })()`, context);
   const description = initial.embeds[0].data.description;
