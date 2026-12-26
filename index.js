@@ -282,6 +282,8 @@ const {
   getWorldBossAnnouncementPosts,
   setWorldBossAnnouncementPost,
   getBossLeaderboard,
+  getWorldBossMinimumDamage,
+  getWorldBossRewardDisqualification,
   recordWorldBossFight,
   getWorldBossStats,
   getWorldBossHighscores,
@@ -1164,6 +1166,7 @@ const activeWorldBossRaidHandlers = new Map();
 const activeWorldBossPlayers = new Map();
 const activeWorldBossFainted = new Map();
 const activeWorldBossTeamStates = new Map();
+const activeWorldBossInteractions = new Set();
 const activeDexEntries = new Map();
 
 function reserveUserBattle(userIds) {
@@ -7184,6 +7187,7 @@ function createWorldBossEmbed(boss, clientUser) {
         : defeated
           ? '⚔️ The World Boss has been defeated.'
           : '⚔️ Registered trainers can now use `.wb fight` to join the battle.') +
+      `\n💥 Minimum damage for rewards: **${getWorldBossMinimumDamage(boss).toLocaleString()}**` +
       (leaderboard.length
         ? `\n\n🏆 **Top Damage Contributors** (${totalDamage.toLocaleString()} total DMG)\n${topPlayers}`
         : '')
@@ -7269,7 +7273,8 @@ function createWorldBossPanelEmbed(boss, { state, team, faintedIds, log = [], us
     )
     .setFooter({
       text: `Players in battle: ${players} • Your total DMG dealt: ${userDamage.toLocaleString()}\n` +
-        `${boss.name} health: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} HP`,
+        `${boss.name} health: ${boss.current_hp.toLocaleString()} / ${boss.max_hp.toLocaleString()} HP\n` +
+        `Minimum DMG for rewards: ${getWorldBossMinimumDamage(boss).toLocaleString()}`,
     });
   if (showBossImage && boss.image_url) embed.setImage(boss.image_url).setThumbnail(template?.icon || boss.image_url);
   return embed;
@@ -7387,10 +7392,11 @@ function createWorldBossAttackResult(attack, rewards = null) {
   if (attack.defeated) {
     const template = WORLD_BOSS_POOL.find((entry) => entry.name === attack.boss.name);
     const rarityEmojis = getRarityEmojis(template?.rarity || 'Legendary', attack.boss.name);
-    const participants = rewards.leaderboard.length;
-    const coinsSent = 30000 + (participants - 1) * 12000;
-    const itemsSent = 5 + (participants - 1) * 6 + rewards.boxDrops.length;
-    const totalDamage = rewards.leaderboard.reduce((total, row) => total + row.damage, 0);
+    const qualified = rewards.leaderboard.length;
+    const participants = rewards.participants ?? qualified;
+    const coinsSent = qualified ? 30000 + (qualified - 1) * 12000 : 0;
+    const itemsSent = qualified ? 5 + (qualified - 1) * 6 + rewards.boxDrops.length : 0;
+    const totalDamage = attack.boss.max_hp;
     const spawnedMs = Date.parse(`${String(attack.boss.spawned_at || '').replace(' ', 'T')}Z`);
     const elapsed = Number.isFinite(spawnedMs) ? Math.max(0, Math.round((Date.now() - spawnedMs) / 1000)) : null;
     const duration = elapsed === null
@@ -7421,15 +7427,18 @@ function createWorldBossAttackResult(attack, rewards = null) {
       .setColor(0xf47fb4)
       .setAuthor({ name: `World Boss Challenge — 🎁 Reward Summary`, iconURL: attack.boss.image_url || undefined })
       .setDescription(
-        `👥 ${participants} / ${participants} players qualified for rewards\n` +
+        `👥 ${qualified} / ${participants} players qualified for rewards\n` +
+        `💥 Minimum damage for rewards: **${rewards.minimumDamage.toLocaleString()}**\n` +
         `❤️‍🔥 Total boss health: ${attack.boss.max_hp.toLocaleString()} HP\n` +
         `💥 Total raid damage: ${totalDamage.toLocaleString()} DMG\n` +
         `🎁 Items sent to players: ${itemsSent.toLocaleString()}\n` +
         `${EMOJIS.pokecoin} PokéCoins sent to players: ${coinsSent.toLocaleString()}\n\n` +
         `🎉 **Special loot obtained:**\n${drops}\n` +
-        `• All qualified players also received standard rewards.\n\n` +
+        (qualified ? `• All qualified players also received standard rewards.\n\n` : '') +
         `ℹ️ Rewards were sent to your bag automatically!\n\n` +
-        `👑 <@${rewards.mvp.user_id}> 💥 **${rewards.mvp.damage.toLocaleString()}** DMG`
+        (rewards.mvp
+          ? `👑 <@${rewards.mvp.user_id}> 💥 **${rewards.mvp.damage.toLocaleString()}** DMG`
+          : 'No trainer met the minimum damage threshold. No rewards were granted.')
       )
       .setThumbnail(attack.boss.image_url)
       .setFooter({ text: `Boss id: ${attack.boss.id} • ${attack.boss.name} was defeated${duration}` });
@@ -7447,6 +7456,19 @@ function createWorldBossAttackResult(attack, rewards = null) {
     );
 }
 
+function formatWorldBossRewardDisqualification(result) {
+  return `❌ You didn't meet the minimum damage threshold for **${result.boss.name}** ` +
+    `(**${result.damage.toLocaleString()} / ${result.minimumDamage.toLocaleString()} DMG**). No rewards have been granted.`;
+}
+
+function withWorldBossRewardDisqualification(embed, userId, bossId) {
+  if (!embed || !userId) return embed;
+  const result = getWorldBossRewardDisqualification(userId, bossId);
+  return result
+    ? EmbedBuilder.from(embed.toJSON()).addFields({ name: 'Your rewards', value: formatWorldBossRewardDisqualification(result) })
+    : embed;
+}
+
 const WORLD_BOSS_OHKO_MOVES = new Set(['fissure', 'guillotine', 'horn-drill', 'sheer-cold']);
 
 function isWorldBossMoveAllowed(move, boss = null) {
@@ -7457,7 +7479,7 @@ function isWorldBossMoveAllowed(move, boss = null) {
   return true;
 }
 
-function getWorldBossTeamMoves(team) {
+function getWorldBossTeamMoves(team, lockedMoves = null) {
   return team.map((pokemon, teamIndex) => {
     const form = pokemon.form_species_id && pokemon.form_types
       ? {
@@ -7468,7 +7490,7 @@ function getWorldBossTeamMoves(team) {
       : db.prepare('SELECT id, species_id, types FROM pokemon_forms WHERE id = ?')
         .get(pokemon.pokemon_id);
     if (!form) throw new Error(`Missing catalog form ${pokemon.pokemon_id} for team catch ${pokemon.id}.`);
-    const moves = getEquippedBattleMoves(pokemon, form.species_id, form.id, isWorldBossMoveAllowed);
+    const moves = lockedMoves || getEquippedBattleMoves(pokemon, form.species_id, form.id, isWorldBossMoveAllowed);
     return {
       pokemon,
       types: getBattleTypes(pokemon, form),
@@ -7482,7 +7504,7 @@ function getWorldBossTeamMoves(team) {
 function refreshWorldBossEquipment(playerState, playerTeam) {
   const fresh = playerTeam.find((entry) => entry.id === playerState.pokemon.id);
   if (!fresh) return false;
-  const [member] = getWorldBossTeamMoves([fresh]);
+  const [member] = getWorldBossTeamMoves([fresh], playerState.moves);
   const sameHeldItem = fresh.held_item === playerState.pokemon.held_item;
   playerState.pokemon = fresh;
   playerState.types = member.types;
@@ -7722,7 +7744,7 @@ const worldBossDefenceDrops = new Map();
 
 function runWorldBossMove(userId, team, boss, teamIndex, moveIndex, damageMult = 1, battleMon, bossMon = null, abilityCtx = null, battleMoves = null) {
   if (!team.length) return { error: 'no_team' };
-  const selectedTeamMember = getWorldBossTeamMoves(team)
+  const selectedTeamMember = getWorldBossTeamMoves(team, battleMoves)
     .find((teamMember) => teamMember.teamIndex === teamIndex);
   if (!selectedTeamMember) return { error: 'invalid_move' };
   const { pokemon, types } = selectedTeamMember;
@@ -7912,30 +7934,46 @@ function getWorldBossMoveRoll(boss) {
   return (hash >>> 0) / 4294967296;
 }
 
+const worldBossEnemyMoves = new Map();
+
+function getWorldBossEnemyMoveKey(boss) {
+  return `${boss.id}:${boss.name}`;
+}
+
+function getWorldBossEnemyMoves(currentBoss, template, bossForm) {
+  const key = getWorldBossEnemyMoveKey(currentBoss);
+  if (worldBossEnemyMoves.has(key)) return worldBossEnemyMoves.get(key);
+  if (!template || !bossForm) {
+    throw new Error(`Missing World Boss battle data for "${currentBoss.name}".`);
+  }
+  // The boss uses Hyper Beam in place of Max Ooze; players keep Max Ooze and its buff.
+  const hyperBeam = getPokemonMove('hyper-beam');
+  const moves = buildEnemyMoves([...new Map(
+    getSpeciesLearnset(bossForm.species_id, bossForm.id)
+      .map((name) => getPokemonMove(name))
+      .filter(Boolean)
+      .filter((move) => isWorldBossMoveAllowed(move, template))
+      // The boss must never wipe, copy, reverse or swap the raider's stat stages (Haze, Psych Up...).
+      .filter((move) => {
+        const effect = battleFx.EFFECTS[battleFx.slug(move.name)];
+        return !(effect && (effect.haze || effect.topsy || effect.psychUp || effect.swap));
+      })
+      .map((move) => (move.name === 'Max Ooze' && hyperBeam ? hyperBeam : move))
+      .map((move) => [move.name, move])
+  ).values()], 4, () => getWorldBossMoveRoll(currentBoss));
+  worldBossEnemyMoves.set(key, moves);
+  if (worldBossEnemyMoves.size > 20) worldBossEnemyMoves.delete(worldBossEnemyMoves.keys().next().value);
+  return moves;
+}
+
 function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerId, boss) {
   if (!attack.defeated && playerState.hp > 0 && !playerState.batonPass) {
     if (!bs.boss.moves) {
       const template = WORLD_BOSS_POOL.find((entry) => entry.name === currentBoss.name);
-      const bossForm = db.prepare('SELECT species_id FROM pokemon_forms WHERE id = ?')
-        .get(template?.formId ?? template?.id);
-      if (!template || !bossForm) {
-        throw new Error(`Missing World Boss battle data for "${currentBoss.name}".`);
-      }
-      // The boss uses Hyper Beam in place of Max Ooze; players keep Max Ooze and its buff.
-      const hyperBeam = getPokemonMove('hyper-beam');
-      bs.boss.moves = buildEnemyMoves([...new Map(
-        getSpeciesLearnset(bossForm.species_id, bossForm.id)
-          .map((name) => getPokemonMove(name))
-          .filter(Boolean)
-          .filter((move) => isWorldBossMoveAllowed(move, template))
-          // The boss must never wipe, copy, reverse or swap the raider's stat stages (Haze, Psych Up...).
-          .filter((move) => {
-            const effect = battleFx.EFFECTS[battleFx.slug(move.name)];
-            return !(effect && (effect.haze || effect.topsy || effect.psychUp || effect.swap));
-          })
-          .map((move) => (move.name === 'Max Ooze' && hyperBeam ? hyperBeam : move))
-          .map((move) => [move.name, move])
-      ).values()], 4, () => getWorldBossMoveRoll(currentBoss));
+      const bossForm = !worldBossEnemyMoves.has(getWorldBossEnemyMoveKey(currentBoss))
+        ? db.prepare('SELECT id, species_id FROM pokemon_forms WHERE id = ?').get(template?.formId ?? template?.id)
+        : null;
+      bs.boss.moves = getWorldBossEnemyMoves(currentBoss, template, bossForm);
       if (playerState.teamStates?.sharedBoss) playerState.teamStates.sharedBoss.moves = bs.boss.moves;
     }
     if (!bs.boss.moves.length) throw new Error(`${currentBoss.name} has no moves available for its counterattack.`);
@@ -8184,15 +8222,15 @@ function cancelWorldBossProgressUpdate(bossId) {
 const completedWorldBossResults = new Map();
 
 // Shown on stale raid panels once their boss is over, instead of an "unavailable" message.
-function getFinishedWorldBossEmbed(bossId) {
+function getFinishedWorldBossEmbed(bossId, userId = null) {
   const stored = completedWorldBossResults.get(bossId);
-  if (stored) return stored;
+  if (stored) return withWorldBossRewardDisqualification(stored, userId, bossId);
   const row = db.prepare('SELECT * FROM world_boss WHERE id = ?').get(bossId);
-  return row ? createWorldBossEmbed({ ...row, current_hp: 0 }, client.user) : null;
+  return row ? withWorldBossRewardDisqualification(createWorldBossEmbed({ ...row, current_hp: 0 }, client.user), userId, bossId) : null;
 }
 
 async function closeFinishedWorldBossPanel(interaction, bossMessage, bossId) {
-  const embed = getFinishedWorldBossEmbed(bossId);
+  const embed = getFinishedWorldBossEmbed(bossId, interaction.user.id);
   if (!embed) return false;
   try {
     if (interaction.deferred || interaction.replied) {
@@ -8240,15 +8278,29 @@ async function startWorldBossBattle(message, boss, userId, team) {
     raidPosts = new Map();
     activeWorldBossPosts.set(boss.id, raidPosts);
   }
-  raidPosts.set(bossMessage.id, { message: bossMessage, collector });
+  raidPosts.set(bossMessage.id, { message: bossMessage, collector, userId });
   const players = activeWorldBossPlayers.get(boss.id) || new Map();
   activeWorldBossPlayers.set(boss.id, players);
   const faintedPlayers = activeWorldBossFainted.get(boss.id) || new Map();
   activeWorldBossFainted.set(boss.id, faintedPlayers);
   const teamStatesByPlayer = activeWorldBossTeamStates.get(boss.id) || new Map();
   activeWorldBossTeamStates.set(boss.id, teamStatesByPlayer);
-  const handler = async (interaction) => {
+  const rememberPanel = (post) => {
+    if (!post?.id || raidPosts.has(post.id)) return;
+    raidPosts.set(post.id, { message: post, collector, userId });
+    activeWorldBossBattles.set(post.id, handler);
+  };
+  const handler = (interaction) => {
+    const key = `${boss.id}:${interaction.user.id}`;
+    if (activeWorldBossInteractions.has(key)) {
+      return interaction.reply({ content: 'Your previous World Boss action is still processing. Please try again.', ephemeral: true });
+    }
+    activeWorldBossInteractions.add(key);
+    return processWorldBossInteraction(interaction).finally(() => activeWorldBossInteractions.delete(key));
+  };
+  const processWorldBossInteraction = async (interaction) => {
     try {
+      rememberPanel(interaction.message);
       const currentBoss = getActiveWorldBoss();
       if (!currentBoss || currentBoss.id !== boss.id) {
         collector.stop('boss-inactive');
@@ -8637,8 +8689,13 @@ async function startWorldBossBattle(message, boss, userId, team) {
             ],
           };
           // Switching from an existing battle panel edits it instead of posting another.
-          if (switchedWithBaton) await interaction.editReply(switchPayload);
-          else if (interaction.message.id === bossMessage.id) await interaction.reply(switchPayload);
+          if (switchedWithBaton) {
+            await interaction.editReply(switchPayload);
+            if (interaction.message.id === bossMessage.id) rememberPanel(await interaction.fetchReply());
+          } else if (interaction.message.id === bossMessage.id) {
+            await interaction.reply(switchPayload);
+            rememberPanel(await interaction.fetchReply());
+          }
           else await interaction.update(switchPayload);
           return;
         }
@@ -8673,7 +8730,10 @@ async function startWorldBossBattle(message, boss, userId, team) {
             ...createWorldBossForfeitRow(boss.id),
           ],
         };
-        if (interaction.message.id === bossMessage.id) await interaction.reply(choosePayload);
+        if (interaction.message.id === bossMessage.id) {
+          await interaction.reply(choosePayload);
+          rememberPanel(await interaction.fetchReply());
+        }
         else await interaction.update(choosePayload);
         return;
       }
@@ -8881,22 +8941,24 @@ async function startWorldBossBattle(message, boss, userId, team) {
       if (attack.defeated) {
         cancelWorldBossProgressUpdate(boss.id);
         const victoryEmbed = createWorldBossAttackResult(attack, attack.rewards);
-        const mvpUserId = attack.rewards.mvp.user_id;
-        const mvpUser = await client.users.fetch(mvpUserId);
-        const mvpTeam = getWorldBossPlayerTeam(mvpUserId, boss.id) || [];
-        const mvpTeamStates = activeWorldBossTeamStates.get(boss.id)?.get(mvpUserId);
-        const mvpFaintedIds = activeWorldBossFainted.get(boss.id)?.get(mvpUserId);
-        victoryEmbed.addFields({
-          name: `MVP's Team — ${mvpUser.username}`,
-          value: mvpTeam.length
-            ? mvpTeam.map((pokemon) => {
-              const teamState = mvpTeamStates?.get(pokemon.id);
-              const fainted = mvpFaintedIds?.has(pokemon.id) || teamState?.hp <= 0;
-              const hp = fainted ? 0 : teamState ? Math.max(0, teamState.hp) : pokemon.max_hp;
-              return `${formatPokemonReward(pokemon)} — ${fainted ? '💫 FNT' : `${hp}/${pokemon.max_hp} HP`}`;
-            }).join('\n')
-            : '*No active team Pokémon.*',
-        });
+        const mvpUserId = attack.rewards.mvp?.user_id;
+        if (mvpUserId) {
+          const mvpUser = mvpUserId === interaction.user.id ? interaction.user : client.users.cache.get(mvpUserId);
+          const mvpTeam = getWorldBossPlayerTeam(mvpUserId, boss.id) || [];
+          const mvpTeamStates = activeWorldBossTeamStates.get(boss.id)?.get(mvpUserId);
+          const mvpFaintedIds = activeWorldBossFainted.get(boss.id)?.get(mvpUserId);
+          victoryEmbed.addFields({
+            name: `MVP's Team — ${mvpUser?.username || mvpUserId}`,
+            value: mvpTeam.length
+              ? mvpTeam.map((pokemon) => {
+                const teamState = mvpTeamStates?.get(pokemon.id);
+                const fainted = mvpFaintedIds?.has(pokemon.id) || teamState?.hp <= 0;
+                const hp = fainted ? 0 : teamState ? Math.max(0, teamState.hp) : pokemon.max_hp;
+                return `${formatPokemonReward(pokemon)} — ${fainted ? '💫 FNT' : `${hp}/${pokemon.max_hp} HP`}`;
+              }).join('\n')
+              : '*No active team Pokémon.*',
+          });
+        }
         const defeatedBossEmbed = createWorldBossEmbed(attack.boss, message.client.user);
         completedWorldBossResults.set(boss.id, victoryEmbed);
         if (completedWorldBossResults.size > 20) {
@@ -8906,10 +8968,15 @@ async function startWorldBossBattle(message, boss, userId, team) {
         await Promise.all([
           updateWorldBossAnnouncement(attack.boss, [defeatedBossEmbed]),
           postWorldBossResult(attack.boss, victoryEmbed),
-          interaction.editReply({ embeds: [victoryEmbed], components: [] }),
+          interaction.editReply({
+            embeds: [withWorldBossRewardDisqualification(victoryEmbed, userId, boss.id)], components: [],
+          }),
           ...closedPosts.map(async ([postId, post]) => {
+            if (postId === interaction.message.id) return;
             try {
-              await post.message.edit({ embeds: [victoryEmbed], components: [] });
+              await post.message.edit({
+                embeds: [withWorldBossRewardDisqualification(victoryEmbed, post.userId, boss.id)], components: [],
+              });
             } catch (error) {
               console.error(`Failed to close defeated World Boss post ${postId}:`, error);
             }
@@ -20579,7 +20646,12 @@ async function handleMessageCreate(message) {
       }
       if (subCommand === 'claim') {
         const claim = claimWorldBossReward(userId);
-        if (!claim) return message.reply('❌ You have no World Boss rewards to claim.');
+        if (!claim) {
+          const disqualification = getWorldBossRewardDisqualification(userId);
+          return message.reply(disqualification
+            ? formatWorldBossRewardDisqualification(disqualification)
+            : '❌ You have no World Boss rewards to claim.');
+        }
         const { record, items, bossesFought, pokemonDrop } = claim;
         const factionPoints = items.find((item) => item.name === 'Faction Points')?.amount || 0;
         const rewardItems = items.filter((item) => item.name !== 'Faction Points');
@@ -20781,8 +20853,8 @@ async function handleMessageCreate(message) {
           activeWorldBossPlayers.get(boss.id)?.delete(userId);
           teamStates?.clear();
         }
-        await startWorldBossBattle(message, boss, userId, team);
         recordWorldBossFight(userId, boss.id);
+        await startWorldBossBattle(message, boss, userId, team);
         if (revived) {
           return message.reply('✨ Your entire team had fainted. Rejoining the raid revived your team to full HP; choose a Pokémon from the new battle panel.');
         }

@@ -8746,7 +8746,7 @@ test('rejoining a World Boss after the team faints preserves boss stages and abi
     activeWorldBossFainted: new Map([[42, new Map([['user', fainted]])]]),
     activeWorldBossTeamStates: new Map([[42, byPlayer]]),
     activeWorldBossPlayers: new Map([[42, players]]),
-    isWorldBossTeamFainted: () => true, team: [{ id: 'old' }],
+    isWorldBossTeamFainted: () => true, team: [{ id: 'old' }], recordWorldBossFight: () => {},
   });
   vm.runInContext(`async function revive() {
     ${extract(indexSource, '        const faintedTeam = activeWorldBossFainted.get(boss.id)?.get(userId) || new Set();',
@@ -9748,6 +9748,7 @@ test('World Boss panel keeps Pokémon names and sprites and respects image prefe
     db: { prepare: () => ({ get: () => ({ players: 1, user_damage: 250 }) }) },
     battleFx: battle,
     getUser: () => ({ world_boss_show_image: showBossImage }),
+    getWorldBossMinimumDamage: () => 25000,
     getPokemonSpriteEmoji: () => '<:raider:1>',
     getRarityEmojis: () => '⭐',
   });
@@ -9765,6 +9766,7 @@ test('World Boss panel keeps Pokémon names and sprites and respects image prefe
   };
   const shown = ctx.createWorldBossPanelEmbed(boss, details).toJSON();
   assert.match(shown.description, /<:raider:1> Raider Name 80 \/ 100/);
+  assert.match(shown.footer.text, /Minimum DMG for rewards: 25,000/);
   assert.equal(shown.image.url, boss.image_url);
   assert.equal(shown.thumbnail.url, boss.image_url);
   details.state.battle = { boss: { name: boss.name, ability: 'Compound Eyes' } };

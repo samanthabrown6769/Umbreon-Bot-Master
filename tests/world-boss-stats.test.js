@@ -405,8 +405,8 @@ test('reward stats store actual boosted coins including the spawner bonus exactl
   const db = setupDatabase();
   try {
     db.exec(`
-      INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100, 0, 0, 'bob');
-      INSERT INTO boss_damage VALUES ('alice', 60, 1), ('bob', 40, 2);
+      INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100000, 0, 0, 'bob');
+      INSERT INTO boss_damage VALUES ('alice', 60000, 1), ('bob', 40000, 2);
     `);
     const math = Object.create(Math);
     math.random = () => 0.99;
@@ -428,6 +428,140 @@ test('reward stats store actual boosted coins including the spawner bonus exactl
   } finally { db.close(); }
 });
 
+test('World Boss rewards qualify at exactly 25k or 75k and exclude all other trainers', () => {
+  for (const [bossName, minimum] of [
+    ['Charizard Gmax', 25000], ['Shiny Charizard Gmax', 25000],
+    ['Eternatus-Eternamax', 75000], ['Shiny Eternatus-Eternamax', 75000],
+  ]) {
+    const db = setupDatabase();
+    try {
+      db.prepare('INSERT INTO world_boss VALUES (1, ?, 0, 1000000, 0, 0, ?)').run(bossName, 'below');
+      const insertDamage = db.prepare('INSERT INTO boss_damage VALUES (?, ?, ?)');
+      insertDamage.run('mvp', minimum + 1, 1);
+      insertDamage.run('exact', minimum, 2);
+      insertDamage.run('below', minimum - 1, 3);
+      insertDamage.run('low', 1, 4);
+      const insertContribution = db.prepare('INSERT INTO world_boss_contributions VALUES (1, ?, ?, ?)');
+      for (const [id, damage] of [['mvp', minimum + 1], ['exact', minimum], ['below', minimum - 1], ['low', 1], ['zero', 0]]) {
+        insertContribution.run(id, bossName, damage);
+      }
+      const rewarded = [];
+      const seen = [];
+      const math = Object.create(Math);
+      math.random = () => 0.99;
+      const ctx = vm.createContext({
+        db, Math: math, assertUserId: () => {},
+        WORLD_BOSS_POOL: [{ name: bossName, catchName: bossName, formId: 1, rarity: 'Gmax' }],
+        BOXES: {}, trackClanActivity: (id) => rewarded.push(['clan', id]),
+        recordPokemonSeen: (id) => seen.push(id), isPokemonVariantRemoved: () => false,
+        addFactionPoints: (id) => { rewarded.push(['faction', id]); return 0; },
+        incrementUser: (id) => rewarded.push(['items', id]),
+        awardCoinsWithBoost: (id, amount) => { rewarded.push(['coins', id]); return { finalAmount: amount }; },
+        isPlayerBonusActive: () => false, rollWorldBossExtraDrops: () => [],
+      });
+      vm.runInContext(extract(dbSource, 'function getBossLeaderboard(', '\nfunction getUnclaimedWorldBossReward('), ctx);
+      assert.equal(ctx.getWorldBossMinimumDamage({ name: bossName }), minimum);
+      const result = ctx.distributeWorldBossRewards(1);
+      assert.deepEqual(Array.from(result.leaderboard, (entry) => entry.user_id), ['mvp', 'exact']);
+      assert.equal(result.mvp.user_id, 'mvp');
+      assert.equal(result.participants, 5);
+      assert.equal(result.minimumDamage, minimum);
+      assert.deepEqual(db.prepare('SELECT user_id, rank FROM world_boss_rewards ORDER BY rank').all(),
+        [{ user_id: 'mvp', rank: 1 }, { user_id: 'exact', rank: 2 }]);
+      assert.ok(rewarded.every(([, id]) => ['mvp', 'exact'].includes(id)));
+      assert.deepEqual(seen, ['mvp', 'exact', 'below', 'low']);
+      assert.equal(ctx.distributeWorldBossRewards(1), null);
+      assert.equal(ctx.getWorldBossRewardDisqualification('exact'), null);
+      assert.equal(ctx.getWorldBossRewardDisqualification('mvp'), null);
+      for (const [id, damage] of [['below', minimum - 1], ['low', 1], ['zero', 0]]) {
+        const failed = ctx.getWorldBossRewardDisqualification(id);
+        assert.equal(failed.damage, damage);
+        assert.equal(failed.minimumDamage, minimum);
+        assert.equal(failed.boss.id, 1);
+      }
+      assert.equal(ctx.getWorldBossRewardDisqualification('outsider'), null);
+    } finally { db.close(); }
+  }
+});
+
+test('a defeated raid with no qualified trainers grants nothing and still closes', () => {
+  const db = setupDatabase();
+  try {
+    db.exec(`
+      INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100000, 0, 0, NULL);
+      INSERT INTO boss_damage VALUES ('alice', 100, 1);
+      INSERT INTO world_boss_contributions VALUES (1, 'alice', 'Charizard Gmax', 100);
+    `);
+    const ctx = vm.createContext({
+      db, assertUserId: () => {}, WORLD_BOSS_POOL: [{ name: 'Charizard Gmax', formId: 1 }],
+      isPokemonVariantRemoved: () => false, recordPokemonSeen: () => {},
+    });
+    vm.runInContext(extract(dbSource, 'function getBossLeaderboard(', '\nfunction getUnclaimedWorldBossReward('), ctx);
+    const result = ctx.distributeWorldBossRewards(1);
+    assert.equal(result.mvp, null);
+    assert.equal(result.leaderboard.length, 0);
+    assert.equal(result.participants, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM world_boss_rewards').get().count, 0);
+    assert.equal(db.prepare('SELECT rewards_claimed FROM world_boss').get().rewards_claimed, 1);
+    const indexCtx = vm.createContext({
+      EmbedBuilder, WORLD_BOSS_POOL: [], getRarityEmojis: () => '', EMOJIS: { pokecoin: '🪙' },
+      getWorldBossRewardDisqualification: (id) => ctx.getWorldBossRewardDisqualification(id),
+    });
+    vm.runInContext(extract(indexSource, 'function createWorldBossAttackResult(', '\nconst WORLD_BOSS_OHKO_MOVES'), indexCtx);
+    const embed = indexCtx.createWorldBossAttackResult({ defeated: true, boss: result.boss }, result);
+    assert.match(embed.toJSON().description, /0 \/ 1 players qualified/);
+    assert.match(embed.toJSON().description, /No trainer met the minimum damage threshold\. No rewards were granted/);
+    assert.match(indexCtx.withWorldBossRewardDisqualification(embed, 'alice', 1).toJSON().fields[0].value,
+      /didn't meet the minimum damage threshold.*100 \/ 25,000 DMG.*No rewards have been granted/);
+  } finally { db.close(); }
+});
+
+test('claim explains disqualification without granting or consuming any rewards', async () => {
+  const replies = [];
+  const ctx = vm.createContext({
+    command: 'wb', args: ['claim'], userId: 'alice', PREFIX: '.',
+    message: { reply: (value) => replies.push(value) },
+    claimWorldBossReward: () => null,
+    getWorldBossRewardDisqualification: (id) => id === 'alice'
+      ? { boss: { name: 'Eternatus-Eternamax' }, damage: 74999, minimumDamage: 75000 } : null,
+  });
+  vm.runInContext(extract(indexSource, 'function formatWorldBossRewardDisqualification(', '\nfunction withWorldBossRewardDisqualification('), ctx);
+  const branch = extract(indexSource, "    if (command === 'worldboss' || command === 'wb') {",
+    "      if (subCommand === 'spawn')") + '    }\n';
+  await vm.runInContext(`(async () => {\n${branch}\n})()`, ctx);
+  assert.match(replies[0], /didn't meet the minimum damage threshold.*74,999 \/ 75,000 DMG.*No rewards have been granted/);
+  ctx.userId = 'outsider';
+  await vm.runInContext(`(async () => {\n${branch}\n})()`, ctx);
+  assert.match(replies[1], /no World Boss rewards to claim/);
+});
+
+test('overlapping World Boss clicks are isolated per trainer and release their lock', async () => {
+  const pending = [];
+  let started = 0;
+  const ctx = vm.createContext({
+    boss: { id: 42 }, activeWorldBossInteractions: new Set(),
+    processWorldBossInteraction: () => { started += 1; return new Promise((resolve) => { pending.push(resolve); }); },
+  });
+  const wrapper = extract(indexSource, '  const handler = (interaction) => {', '\n  const processWorldBossInteraction = async');
+  vm.runInContext(`${wrapper}\nthis.run = handler;`, ctx);
+  const replies = [];
+  const interaction = (id) => ({ user: { id }, reply: async (value) => replies.push(value) });
+  const first = ctx.run(interaction('alice'));
+  await ctx.run(interaction('alice'));
+  assert.equal(started, 1);
+  assert.match(replies[0].content, /previous World Boss action is still processing/);
+  assert.equal(replies[0].ephemeral, true);
+  const second = ctx.run(interaction('bob'));
+  assert.equal(started, 2);
+  pending.splice(0).forEach((finish) => finish());
+  await Promise.all([first, second]);
+  assert.equal(ctx.activeWorldBossInteractions.size, 0);
+  const third = ctx.run(interaction('alice'));
+  assert.equal(started, 3);
+  pending.splice(0).forEach((finish) => finish());
+  await third;
+});
+
 test('specified users cannot receive normal or shiny Eternamax boss drops', () => {
   const excluded = ['681156125395124360', '793793055495946251'];
   const previouslyEligible = ['983343425225105408', '865912695621681152', '1382212053778960414', '130226338769403904'];
@@ -439,9 +573,9 @@ test('specified users cannot receive normal or shiny Eternamax boss drops', () =
   ]) {
     const db = setupDatabase();
     try {
-      db.prepare('INSERT INTO world_boss VALUES (1, ?, 0, 100, 0, 0, ?)').run(bossName, players[0]);
+      db.prepare('INSERT INTO world_boss VALUES (1, ?, 0, 1000000, 0, 0, ?)').run(bossName, players[0]);
       const insertDamage = db.prepare('INSERT INTO boss_damage VALUES (?, ?, ?)');
-      players.forEach((id, index) => insertDamage.run(id, 100 - index, index));
+      players.forEach((id, index) => insertDamage.run(id, 100000 - index, index));
       let rolls = 0;
       const math = Object.create(Math);
       math.random = () => rolls++ % 14 === 1 ? 0 : 0.99;
@@ -482,10 +616,10 @@ test('the formerly restricted user has normal boss Pokémon drop chances across 
     try {
       const isMvp = role === 'mvp' || role === 'mvp-spawner';
       const isSpawner = role === 'spawner' || role === 'mvp-spawner';
-      db.prepare("INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100, 0, 0, ?)")
+      db.prepare("INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100000, 0, 0, ?)")
         .run(isSpawner ? userId : null);
-      db.prepare('INSERT INTO boss_damage VALUES (?, ?, ?)').run(userId, isMvp ? 100 : 50, 1);
-      if (!isMvp) db.prepare("INSERT INTO boss_damage VALUES ('other', 100, 0)").run();
+      db.prepare('INSERT INTO boss_damage VALUES (?, ?, ?)').run(userId, isMvp ? 100000 : 50000, 1);
+      if (!isMvp) db.prepare("INSERT INTO boss_damage VALUES ('other', 100000, 0)").run();
       const rolls = [];
       if (!isMvp) rolls.push(0.99, 0.99, ...Array(12).fill(0.99));
       rolls.push(0.99, roll, ...Array(11).fill(0.99), ...Array(role === 'spawner' ? 5 : 1).fill(0.99));
@@ -530,8 +664,8 @@ test('bonus Pokémon roll independently with MVP and World Boss bonuses and pers
     db.exec(`
       CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, rarity TEXT,
         base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER, is_default INTEGER);
-      INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100, 0, 0, NULL);
-      INSERT INTO boss_damage VALUES ('alice', 60, 1), ('bob', 40, 2);
+      INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100000, 0, 0, NULL);
+      INSERT INTO boss_damage VALUES ('alice', 60000, 1), ('bob', 40000, 2);
     `);
     const formIds = [95, 131, 187, 216, 241, 335, 336, 357, 415, 433, 599];
     const insertForm = db.prepare('INSERT INTO pokemon_forms VALUES (?, ?, ?, ?, 40, 50, 60, 70, 1)');
@@ -586,8 +720,8 @@ test('a missing bonus form rolls back the entire World Boss reward', () => {
         base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER, is_default INTEGER);
       CREATE TABLE saved_pokemon (user_id TEXT, pokemon_id INTEGER);
       INSERT INTO pokemon_forms VALUES (95, 'Onix', 'onix', 'Rare', 35, 45, 160, 70, 1);
-      INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100, 0, 0, NULL);
-      INSERT INTO boss_damage VALUES ('alice', 100, 1);
+      INSERT INTO world_boss VALUES (1, 'Charizard Gmax', 0, 100000, 0, 0, NULL);
+      INSERT INTO boss_damage VALUES ('alice', 100000, 1);
     `);
     const rolls = [0.99, 0.99, 0, 0];
     const math = Object.create(Math);

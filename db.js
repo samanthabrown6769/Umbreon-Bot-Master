@@ -8296,6 +8296,30 @@ function getBossLeaderboard(limit = 10, publicOnly = false) {
   `).all(limit);
 }
 
+function getWorldBossMinimumDamage(boss) {
+  return /eternamax|eternatus/i.test(boss.name) ? 75000 : 25000;
+}
+
+function getWorldBossRewardDisqualification(userId, bossId = null) {
+  assertUserId(userId);
+  if (bossId !== null && (!Number.isSafeInteger(bossId) || bossId <= 0)) {
+    throw new TypeError('bossId must be positive.');
+  }
+  const boss = bossId === null
+    ? db.prepare(`
+      SELECT * FROM world_boss WHERE is_active = 0 AND current_hp = 0 AND rewards_claimed = 1
+      ORDER BY id DESC LIMIT 1
+    `).get()
+    : db.prepare('SELECT * FROM world_boss WHERE id = ? AND current_hp = 0 AND rewards_claimed = 1').get(bossId);
+  if (!boss) return null;
+  const contribution = db.prepare(
+    'SELECT damage FROM world_boss_contributions WHERE boss_id = ? AND user_id = ?'
+  ).get(boss.id, userId);
+  const minimumDamage = getWorldBossMinimumDamage(boss);
+  if (!contribution || contribution.damage >= minimumDamage) return null;
+  return { boss, damage: contribution.damage, minimumDamage };
+}
+
 function recordWorldBossFight(userId, bossId) {
   assertUserId(userId);
   if (!Number.isSafeInteger(bossId) || bossId <= 0) throw new TypeError('bossId must be positive.');
@@ -8360,23 +8384,35 @@ function distributeWorldBossRewards(bossId) {
       'SELECT * FROM world_boss WHERE id = ? AND is_active = 0 AND current_hp = 0'
     ).get(bossId);
     if (!boss || boss.rewards_claimed) return null;
-    const leaderboard = getBossLeaderboard(1000);
-    const mvp = leaderboard[0];
-    if (!mvp) throw new Error('Defeated World Boss has no recorded damage contributors.');
     const template = WORLD_BOSS_POOL.find((entry) => entry.name === boss.name);
     if (!template) throw new Error(`No Pokémon reward template exists for World Boss "${boss.name}".`);
+    const minimumDamage = getWorldBossMinimumDamage(boss);
+    const contributors = db.prepare(`
+      SELECT user_id, damage, last_hit FROM boss_damage ORDER BY damage DESC, last_hit ASC
+    `).all();
+    if (!contributors.length) throw new Error('Defeated World Boss has no recorded damage contributors.');
+    const leaderboard = contributors.filter((entry) => entry.damage >= minimumDamage);
+    const mvp = leaderboard[0] || null;
+    const participants = db.prepare(`
+      SELECT COUNT(*) AS count FROM (
+        SELECT user_id FROM boss_damage UNION
+        SELECT user_id FROM world_boss_contributions WHERE boss_id = ?
+      )
+    `).get(bossId).count;
 
     const drops = [];
     const boxDrops = [];
     const extraDrops = [];
     const bonusPokemonDrops = [];
-    for (const [index, entry] of leaderboard.entries()) {
-      const isMvp = index === 0;
-      trackClanActivity(entry.user_id, 'battle');
+    for (const entry of contributors) {
       // Fighting the boss counts as Seen; drops below are Owned only.
       if (!isPokemonVariantRemoved(template.formId, Boolean(template.isShiny), false)) {
         recordPokemonSeen(entry.user_id, template.formId, Boolean(template.isShiny), false);
       }
+    }
+    for (const [index, entry] of leaderboard.entries()) {
+      const isMvp = index === 0;
+      trackClanActivity(entry.user_id, 'battle');
       db.prepare(`
         INSERT OR IGNORE INTO world_boss_rewards
           (boss_id, user_id, boss_name, max_hp, damage, rank, total_players, coins)
@@ -8474,7 +8510,7 @@ function distributeWorldBossRewards(bossId) {
       `).run(JSON.stringify(received), gotPokemon ? 1 : 0, coinsAwarded, JSON.stringify(bonusPokemon), bossId, entry.user_id);
     }
     db.prepare('UPDATE world_boss SET rewards_claimed = 1 WHERE id = ?').run(bossId);
-    return { boss, leaderboard, mvp, drops, boxDrops, extraDrops, bonusPokemonDrops };
+    return { boss, leaderboard, mvp, participants, minimumDamage, drops, boxDrops, extraDrops, bonusPokemonDrops };
   }).immediate();
 }
 
@@ -12616,6 +12652,8 @@ module.exports = {
   isWorldBossPlayerRegistered,
   getWorldBossRegistrationCount,
   getBossLeaderboard,
+  getWorldBossMinimumDamage,
+  getWorldBossRewardDisqualification,
   recordWorldBossFight,
   getWorldBossStats,
   getWorldBossHighscores,

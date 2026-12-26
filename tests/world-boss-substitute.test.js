@@ -103,6 +103,23 @@ test('World Boss move sets stay locked for a selected Pokémon while held items 
   assert.equal(afterSwitch.moves, initialMoves);
 });
 
+test('World Boss repeated turns reuse locked moves without regenerating or querying the learnset', () => {
+  const locked = [move('Tackle')];
+  const pokemon = { id: 1, team_slot: 1, pokemon_id: 25, form_species_id: 25, form_types: '["normal"]' };
+  let generated = 0;
+  const ctx = vm.createContext({
+    getEquippedBattleMoves: () => { generated += 1; return [move('Flamethrower')]; },
+    getBattleTypes: () => ['normal'], isWorldBossMoveAllowed: () => true,
+  });
+  vm.runInContext(extract('function getWorldBossTeamMoves(', '\n// Re-reads the Pokémon'), ctx);
+  for (let i = 0; i < 15; i++) {
+    assert.equal(ctx.getWorldBossTeamMoves([pokemon], locked)[0].moves, locked);
+  }
+  assert.equal(generated, 0);
+  assert.equal(ctx.getWorldBossTeamMoves([pokemon])[0].moves[0].name, 'Flamethrower');
+  assert.equal(generated, 1);
+});
+
 test('World Boss OHKO moves are excluded from player and boss lists without affecting ordinary battles', () => {
   const ctx = vm.createContext({});
   vm.runInContext(extract('const WORLD_BOSS_OHKO_MOVES =', '\nfunction getWorldBossTeamMoves('), ctx);
@@ -157,13 +174,15 @@ test('all World Boss move generation filters banned moves before selecting the r
   });
   vm.runInContext(extract('const WORLD_BOSS_OHKO_MOVES =', '\nfunction getWorldBossTeamMoves('), ctx);
   const block = extract('    if (!bs.boss.moves) {', '\n    if (!bs.boss.moves.length)');
+  vm.runInContext(extract('const worldBossEnemyMoves =', '\nfunction runWorldBossCounterattack('), ctx);
   vm.runInContext(`function roll(bs, playerState, currentBoss) { ${block} return bs.boss.moves; }`, ctx);
   for (const name of ['Gengar Gmax', 'Eternatus-Eternamax', 'Charizard Gmax']) {
     const sharedBoss = {};
-    const boss = { name, id: 1 };
+    const boss = { name, id: ctx.WORLD_BOSS_POOL.find((entry) => entry.name === name).id };
     const moves = ctx.roll({ boss: {} }, { teamStates: { sharedBoss } }, boss);
     assert.deepEqual(Array.from(moves, (move) => move.name), ['Tackle', 'Shadow Ball', 'Flamethrower', 'Protect'], name);
     assert.equal(sharedBoss.moves, moves);
+    assert.equal(ctx.roll({ boss: {} }, { teamStates: { sharedBoss: {} } }, boss), moves);
   }
 });
 
