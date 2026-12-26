@@ -103,6 +103,70 @@ test('World Boss move sets stay locked for a selected Pokémon while held items 
   assert.equal(afterSwitch.moves, initialMoves);
 });
 
+test('World Boss OHKO moves are excluded from player and boss lists without affecting ordinary battles', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(extract('const WORLD_BOSS_OHKO_MOVES =', '\nfunction getWorldBossTeamMoves('), ctx);
+  const ohko = ['Fissure', 'Guillotine', 'Horn Drill', 'Sheer Cold'];
+  for (const name of ohko) {
+    assert.equal(ctx.isWorldBossMoveAllowed(name), false, name);
+    assert.equal(ctx.isWorldBossMoveAllowed({ name, power: 0 }), false, name);
+    assert.equal(ctx.isWorldBossMoveAllowed({ name, power: 0 }, { name: 'Charizard Gmax' }), false, name);
+  }
+  assert.equal(ctx.isWorldBossMoveAllowed({ name: 'Custom OHKO', ohko: true }), false);
+  for (const boss of [
+    { name: 'Gengar Gmax' }, { name: 'Shiny Gengar Gmax' }, { name: 'Gigantamax Gengar' }, { id: 110202 },
+    { name: 'Eternatus-Eternamax' }, { name: 'Shiny Eternatus Eternamax' }, { formSlug: 'eternatus-eternamax' },
+    { id: 110190 }, { name: 'Charizard Gmax' }, { name: 'Other Boss' },
+  ]) {
+    assert.equal(ctx.isWorldBossMoveAllowed('Perish Song', boss), false);
+    assert.equal(ctx.isWorldBossMoveAllowed('Substitute', boss), false);
+    assert.equal(ctx.isWorldBossMoveAllowed('Protect', boss), true);
+  }
+  assert.equal(ctx.isWorldBossMoveAllowed('Perish Song'), true);
+  assert.equal(ctx.isWorldBossMoveAllowed('Substitute'), true);
+  assert.equal(ctx.isWorldBossMoveAllowed('Tackle'), true);
+
+  const learnset = ['fissure', 'guillotine', 'horn-drill', 'sheer-cold', 'tackle', 'shadow-ball', 'substitute', 'perish-song'];
+  const moveData = Object.fromEntries(learnset.map((name) => [name, { name, power: name === 'tackle' ? 40 : 0 }]));
+  const pokemon = { id: 1, moves: JSON.stringify(learnset.slice(0, 4)) };
+  Object.assign(ctx, {
+    restrictStyleExclusiveMoves: (moves) => moves, getSpeciesLearnset: () => learnset,
+    getAdditionalPokemonMoves: () => [], getGigantamaxMoves: () => [], getPokemonMove: (name) => moveData[name],
+  });
+  vm.runInContext(extract('function getEquippedBattleMovesBase(', '\nconst GAUNTLET_POKEMON_IDS'), ctx);
+  assert.deepEqual(Array.from(ctx.getEquippedBattleMovesBase(pokemon, 1), (entry) => entry.name), learnset.slice(0, 4));
+  assert.deepEqual(Array.from(ctx.getEquippedBattleMovesBase(pokemon, 1, null, ctx.isWorldBossMoveAllowed),
+    (entry) => entry.name), ['tackle', 'shadow-ball', 'substitute', 'perish-song']);
+});
+
+test('all World Boss move generation filters banned moves before selecting the raid set', () => {
+  const ctx = vm.createContext({
+    battleFx: battle, WORLD_BOSS_POOL: [
+      { id: 1, name: 'Gengar Gmax', formId: 10202 },
+      { id: 2, name: 'Eternatus-Eternamax', formId: 10190 },
+      { id: 3, name: 'Charizard Gmax', formId: 10196 },
+    ],
+    db: { prepare: () => ({ get: (id) => ({ id, species_id: id }) }) },
+    getSpeciesLearnset: () => ['fissure', 'tackle', 'shadow-ball', 'flamethrower', 'perish-song', 'substitute', 'protect'],
+    getPokemonMove: (name) => ({
+      name: { fissure: 'Fissure', tackle: 'Tackle', 'shadow-ball': 'Shadow Ball', flamethrower: 'Flamethrower',
+        'perish-song': 'Perish Song', substitute: 'Substitute', protect: 'Protect' }[name],
+      power: ['tackle', 'shadow-ball', 'flamethrower'].includes(name) ? 80 : 0,
+    }),
+    buildEnemyMoves: battle.buildEnemyMoves, getWorldBossMoveRoll: () => 0,
+  });
+  vm.runInContext(extract('const WORLD_BOSS_OHKO_MOVES =', '\nfunction getWorldBossTeamMoves('), ctx);
+  const block = extract('    if (!bs.boss.moves) {', '\n    if (!bs.boss.moves.length)');
+  vm.runInContext(`function roll(bs, playerState, currentBoss) { ${block} return bs.boss.moves; }`, ctx);
+  for (const name of ['Gengar Gmax', 'Eternatus-Eternamax', 'Charizard Gmax']) {
+    const sharedBoss = {};
+    const boss = { name, id: 1 };
+    const moves = ctx.roll({ boss: {} }, { teamStates: { sharedBoss } }, boss);
+    assert.deepEqual(Array.from(moves, (move) => move.name), ['Tackle', 'Shadow Ball', 'Flamethrower', 'Protect'], name);
+    assert.equal(sharedBoss.moves, moves);
+  }
+});
+
 function raidContext(extra = {}) {
   const math = Object.create(Math);
   math.random = () => 0.5;
@@ -240,13 +304,14 @@ test('World Boss moves stay fixed across switches, trainers, and forfeits, and o
     chooseEnemyMove: (boss) => boss.moves.find((entry) => entry.name === ctx.selectedMove) || boss.moves[0],
     typeEffectiveness: () => 1, calculateMoveDamage: () => 10, getActiveWorldBoss: () => null,
   });
+  vm.runInContext(extract('const WORLD_BOSS_OHKO_MOVES =', '\nfunction getWorldBossTeamMoves('), ctx);
   vm.runInContext(extract('function getWorldBossBattle(', '\nfunction worldBossCtx('), ctx);
   vm.runInContext(extract('function getWorldBossMoveRoll(', '\nconst WORLD_BOSS_PROGRESS_INTERVAL_MS'), ctx);
   const findRaid = (name, status) => {
     const id = pool.find((entry) => entry.name === name).id;
     const statusMoves = learnsets[id].map((entry) => moves[entry]).filter((move) => move && !move.power
       && battle.EFFECTS[battle.slug(move.name)] && !battle.EFFECTS[battle.slug(move.name)].nothing
-      && !battle.EFFECTS[battle.slug(move.name)].baton);
+      && !battle.EFFECTS[battle.slug(move.name)].baton && ctx.isWorldBossMoveAllowed(move, { name }));
     const index = statusMoves.findIndex((entry) => entry.name === status);
     assert.notEqual(index, -1, status);
     for (let id = 1; id < 1000; id += 1) {

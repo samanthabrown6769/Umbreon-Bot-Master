@@ -222,9 +222,13 @@ test('World Boss team move setup uses form data loaded with the registered team'
   let formQueries = 0;
   const ctx = vm.createContext({
     db: { prepare: () => { formQueries += 1; throw new Error('Form data should already be loaded.'); } },
-    getEquippedBattleMoves: () => ['Tackle'],
+    getEquippedBattleMoves: (_pokemon, _speciesId, _formId, filter) => {
+      assert.equal(filter('Fissure'), false);
+      return ['Tackle'];
+    },
     getBattleTypes: (_pokemon, form) => [form.species_id],
   });
+  vm.runInContext(extract(indexSource, 'const WORLD_BOSS_OHKO_MOVES =', '\nfunction getWorldBossTeamMoves('), ctx);
   vm.runInContext(
     extract(indexSource, 'function getWorldBossTeamMoves(', '\n// Re-reads the Pokémon'),
     ctx
@@ -3409,6 +3413,51 @@ test('challenger invitation odds use the boosted 1-in-100 rate', async () => {
   await ctx.maybeSendChallengerInvite(message, 'user');
   assert.equal(sent.length, 1);
   assert.match(sent[0].embeds[0].toJSON().title, /Trainer wants to battle/);
+});
+
+test('successful Explore catches do not schedule challenger invitations', async () => {
+  for (const [counterSource, isExplore, isFishing, expected] of [
+    ['explore', true, false, false],
+    ['explore', false, false, false],
+    [null, true, false, false],
+    ['pokemon', false, false, true],
+    ['fishing', false, true, true],
+    [null, false, false, true],
+  ]) {
+    const timers = [];
+    const invitations = [];
+    const message = { channel: {} };
+    const catcher = { id: 'trainer' };
+    const ctx = vm.createContext({
+      counterSource, target: { isExplore }, isFishing, message, catcher, inline: null,
+      experienceMessage: '', levelUpMessage: '', successEmbed: {}, buildCatchOutcomeComponents: () => [],
+      editEncounter: async () => {}, getActivePromos: () => [],
+      setTimeout: (callback, delay) => timers.push({ callback, delay }),
+      maybeSendChallengerInvite: (actualMessage, userId) => invitations.push([actualMessage, userId]),
+    });
+    vm.runInContext(`async function run() { ${extract(indexSource,
+      '    if (inline?.onCatch) inline.onCatch(', '\n    return true;')} return true; }`, ctx);
+    assert.equal(await ctx.run(), true);
+    assert.equal(timers.length, expected ? 1 : 0, `${counterSource}: ${isExplore}`);
+    if (expected) {
+      assert.equal(timers[0].delay, 3000);
+      timers[0].callback();
+      assert.deepEqual(invitations, [[message, catcher.id]]);
+    } else {
+      assert.equal(invitations.length, 0);
+    }
+  }
+});
+
+test('challenger list explains that Explore catches do not trigger invitations', () => {
+  const ctx = vm.createContext({
+    getChallengerInvites: () => [], CHALLENGER_DEFINITION_LIST: [], CHALLENGER_TIERS: {},
+    EMOJIS: { golden: 'golden' }, GOLDEN_TIMBURR_EMOJI: 'timburr', PREFIX: '.', EmbedBuilder,
+  });
+  vm.runInContext(extract(indexSource, 'function buildChallengerListEmbed(', '\nasync function sendLeagueHub('), ctx);
+  const embed = ctx.buildChallengerListEmbed({ username: 'Trainer' }, 'trainer').toJSON();
+  assert.match(embed.description, /Pokémon or fishing catch has a 1-in-100 chance/);
+  assert.match(embed.description, /Explore catches do not/);
 });
 
 test('challenger quest wins count only their specified invited NPC tiers', () => {
@@ -10668,23 +10717,76 @@ test('completed Daily Hunts cannot be rerolled into an extra hunt', async () => 
   assert.equal(updated, false);
 });
 
-test('hourly World Bosses queue instead of replacing a user-spawned boss', () => {
+test('hourly World Bosses queue behind any active boss instead of replacing it', () => {
   const queue = [];
   const savedQueues = [];
   let queueChecks = 0;
   const ctx = vm.createContext({
     getHourlyBossQueue: () => queue,
-    saveHourlyBossQueue: (nextQueue) => savedQueues.push([...nextQueue]),
+    saveHourlyBossQueue: (nextQueue) => { queue.splice(0, queue.length, ...nextQueue); savedQueues.push([...nextQueue]); },
     scheduleHourlyBossQueueCheck: () => { queueChecks++; },
     console: { log: () => {} },
   });
-  const branch = extract(indexSource, 'if (previousBoss?.spawned_by) {', '\n        if (previousBoss) {');
-  vm.runInContext(`function handleHourlyBoss(previousBoss, template) { ${branch} return 'replace'; }`, ctx);
+  const branch = extract(indexSource, 'if (previousBoss) {', '\n        const boss = db.transaction');
+  vm.runInContext(`function handleHourlyBoss(previousBoss, template) { ${branch} return 'spawn'; }`, ctx);
 
   assert.equal(ctx.handleHourlyBoss({ spawned_by: 'trainer', name: 'User Boss' }, { id: 12, name: 'Hourly Boss' }), undefined);
   assert.deepEqual(savedQueues, [[12]]);
   assert.equal(queueChecks, 1);
-  assert.equal(ctx.handleHourlyBoss({ spawned_by: null, name: 'Hourly Boss' }, { id: 13 }), 'replace');
+  assert.equal(ctx.handleHourlyBoss({ spawned_by: null, name: 'Hourly Boss' }, { id: 13, name: 'Next Boss' }), undefined);
+  assert.deepEqual(savedQueues, [[12], [12, 13]]);
+  assert.equal(queueChecks, 2);
+  assert.equal(ctx.handleHourlyBoss(null, { id: 14 }), 'spawn');
+});
+
+test('queued hourly World Bosses wait for defeat and spawn in order', async () => {
+  const queue = [1, 2];
+  const timers = [];
+  const spawned = [];
+  const announced = [];
+  let active = { id: 99, name: 'Current Boss' };
+  const ctx = vm.createContext({
+    hourlyBossQueueTimer: null,
+    getHourlyBossQueue: () => queue,
+    saveHourlyBossQueue: (next) => queue.splice(0, queue.length, ...next),
+    getActiveWorldBoss: () => active,
+    WORLD_BOSS_POOL: [{ id: 1, name: 'First' }, { id: 2, name: 'Second' }],
+    db: { transaction: (callback) => ({ immediate: callback }) },
+    spawnWorldBoss: (template) => { active = template; spawned.push(template.name); return template; },
+    scheduleWorldBossRegistrationClose: () => {},
+    announceWorldBossEverywhere: async (boss) => announced.push(boss.name),
+    isEternamaxWorldBoss: () => false,
+    console: { log: () => {}, error: () => {} },
+    setTimeout: (callback, delay) => {
+      assert.equal(delay, 15000);
+      const timer = { callback, unref() {} };
+      timers.push(timer);
+      return timer;
+    },
+  });
+  const branch = extract(indexSource, 'const scheduleHourlyBossQueueCheck =', '\n  scheduleHourlyBossQueueCheck();');
+  vm.runInContext(`${branch}\nthis.scheduleHourlyBossQueueCheck = scheduleHourlyBossQueueCheck;`, ctx);
+  ctx.scheduleHourlyBossQueueCheck();
+  await timers.shift().callback();
+  assert.equal(active.name, 'Current Boss');
+  assert.deepEqual(queue, [1, 2]);
+  assert.deepEqual(spawned, []);
+  assert.equal(timers.length, 1);
+  active = null;
+  await timers.shift().callback();
+  assert.deepEqual(queue, [2]);
+  assert.deepEqual(spawned, ['First']);
+  assert.deepEqual(announced, ['First']);
+  assert.equal(timers.length, 1);
+  await timers.shift().callback();
+  assert.equal(active.name, 'First');
+  assert.deepEqual(queue, [2]);
+  active = null;
+  await timers.shift().callback();
+  assert.deepEqual(queue, []);
+  assert.deepEqual(spawned, ['First', 'Second']);
+  assert.deepEqual(announced, ['First', 'Second']);
+  assert.equal(timers.length, 0);
 });
 
 test('team give and take select the requested Smeargle variant without equipping its shiny copy', async () => {

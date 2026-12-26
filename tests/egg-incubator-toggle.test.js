@@ -521,10 +521,16 @@ test('held and incubated hatches record active event checklist progress atomical
       ctx
     );
     const pokemon = { id: 1, name: 'Floette Eternal' };
-    ctx.hatchEgg('trainer', pokemon);
+    const first = ctx.hatchEgg('trainer', pokemon);
+    assert.equal(first.eventCatch.added, true);
+    assert.equal(first.eventCatch.progressCount, 1);
+    assert.equal(first.eventCatch.totalCount, 1);
+    assert.equal(first.eventCatch.matches[0].name, 'Floette Eternal');
     assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 1);
     db.prepare("INSERT INTO egg_incubators VALUES ('trainer', 'incubator', 1, 100, 100)").run();
-    ctx.hatchEggFromIncubator('trainer', 'incubator', 1, pokemon);
+    const duplicate = ctx.hatchEggFromIncubator('trainer', 'incubator', 1, pokemon);
+    assert.equal(duplicate.eventCatch.added, false);
+    assert.equal(duplicate.eventCatch.progressCount, 1);
     assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 2);
 
     for (const [time, ticket, variant] of [
@@ -536,7 +542,7 @@ test('held and incubated hatches record active event checklist progress atomical
     ]) {
       now = time;
       db.prepare('UPDATE users SET event_ticket = ?, held_egg_target = 100, held_egg_progress = 100').run(ticket);
-      ctx.hatchEgg('trainer', pokemon, variant);
+      assert.equal(ctx.hatchEgg('trainer', pokemon, variant).eventCatch, null);
     }
     assert.equal(db.prepare('SELECT catch_count FROM event_catches').get().catch_count, 2);
     db.prepare('UPDATE users SET held_egg_target = 100, held_egg_progress = 0').run();
@@ -549,6 +555,106 @@ test('held and incubated hatches record active event checklist progress atomical
   } finally {
     db.close();
   }
+});
+
+test('all Egg hatch paths forward first checklist hatches to event and rare-spawn channels', async () => {
+  for (const mode of ['held', 'incubator', 'menu-held', 'menu-incubator', 'auto-held', 'auto-incubator']) {
+    const { context, user, incubators, press } = makeContext();
+    const guild = { id: 'guild' };
+    const author = { id: 'trainer', username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
+    const channel = { guild, guildId: guild.id, send: async () => {} };
+    const pokemon = { id: 8191, name: 'Floette Eternal', slug: 'floette-eternal', rarity: 'Super Rare' };
+    const eventCatch = { added: true, matches: [{ name: pokemon.name }], progressCount: 1, totalCount: 14 };
+    const reports = [];
+    user.egg_auto_equip = 0;
+    user.has_patreon = 1;
+    if (mode.endsWith('held')) {
+      user.held_egg_target = 100;
+      user.held_egg_progress = 100;
+    } else {
+      incubators.push({ incubator_type: 'incubator', slot: 1, target: 100, progress: 100 });
+    }
+    Object.assign(context.message, { guild, author, channel });
+    Object.assign(context, {
+      client: { users: { fetch: async () => author } },
+      getEggHatchRarityEmoji: () => '',
+      getEggHatchColor: () => 0,
+      getCatchExperienceReward: () => 2500,
+      awardCatchExperience: () => ({ awarded: false }),
+      rollActivityPromoDrops: () => {},
+      rollEggHatch: () => ({ pokemon }),
+      getPokemonShowdownSprite: () => null,
+      hatchEgg: () => {
+        user.held_egg_target = 0;
+        return { isShiny: false, isGolden: false, eventCatch };
+      },
+      hatchEggFromIncubator: () => {
+        incubators.splice(0);
+        return { isShiny: false, isGolden: false, eventCatch };
+      },
+      announceEventCatch: async (actualGuild, actualUser, actualPokemon, actualCatch, activity) => {
+        assert.equal(actualGuild, guild);
+        assert.equal(actualUser, author);
+        assert.equal(actualPokemon.name, pokemon.name);
+        assert.equal(actualPokemon.isShiny, false);
+        assert.equal(actualCatch, eventCatch);
+        assert.equal(activity, 'hatched');
+        reports.push('event');
+      },
+      announceRareSpawn: async (actualGuild, actualUser, actualPokemon, source, options) => {
+        assert.equal(actualGuild, guild);
+        assert.equal(actualUser, author);
+        assert.equal(actualPokemon.name, pokemon.name);
+        assert.equal(options.activity, 'egg');
+        reports.push(source);
+      },
+    });
+    if (mode.startsWith('auto')) {
+      vm.runInContext(extract(source, 'async function autoHatchReadyEggs(', '\nasync function handleEggsReady('), context);
+      await context.autoHatchReadyEggs('trainer', channel);
+    } else if (mode.startsWith('menu')) {
+      await context.run();
+      const interaction = await press('egg:hatch-all');
+      assert.equal(interaction.followups.length, 1);
+    } else {
+      context.args = mode === 'held' ? ['hatch'] : ['hatch-incubator', 'i', '1'];
+      await context.run();
+    }
+    const sourceName = mode.startsWith('auto') ? '.egg auto-hatch'
+      : mode.startsWith('menu') ? '.egg menu hatch'
+        : mode === 'held' ? '.egg hatch' : '.egg hatch-incubator';
+    assert.deepEqual(reports.sort(), ['event', sourceName].sort(), mode);
+    reports.length = 0;
+    await context.announceEggHatch(guild, author, pokemon, sourceName, { added: false });
+    await context.announceEggHatch(guild, author, pokemon, sourceName, null);
+    assert.deepEqual(reports, [sourceName, sourceName], mode);
+  }
+});
+
+test('event channel embeds distinguish first Egg hatches from ordinary catches', async () => {
+  const messages = [];
+  const context = vm.createContext({
+    EmbedBuilder, EVENT_EMBED_COLOR: 1,
+    halloweenEvent: { id: 'winter', emojis: { announcementCatch: '!', announcementProgress: '+' },
+      announcementFooter: 'Winter' },
+    getAllEventAnnouncementChannels: () => [{ channel_id: 'event' }],
+    resolveAnnouncementChannels: async (rows) => rows,
+    sendToChannels: async (_channels, payload) => messages.push(payload.embeds[0].toJSON()),
+    getPokemonShowdownSprite: () => 'https://example.com/floette.png',
+  });
+  vm.runInContext(extract(source, 'async function announceEventCatch(', '\nasync function announceEventChecklistCompletion('), context);
+  const guild = { id: 'guild' };
+  const user = { username: 'Trainer' };
+  const pokemon = { name: 'Floette Eternal', slug: 'floette-eternal' };
+  const eventCatch = { added: true, matches: [{ name: pokemon.name }], progressCount: 1, totalCount: 14 };
+  await context.announceEventCatch(guild, user, pokemon, eventCatch, 'hatched');
+  assert.match(messages[0].title, /Floette Eternal was just hatched by Trainer/);
+  assert.match(messages[0].description, /1\/14 Event Pokémon/);
+  assert.equal(messages[0].thumbnail.url, 'https://example.com/floette.png');
+  await context.announceEventCatch(guild, user, pokemon, eventCatch);
+  assert.match(messages[1].title, /was just caught by Trainer/);
+  await context.announceEventCatch(guild, user, pokemon, { ...eventCatch, added: false }, 'hatched');
+  assert.equal(messages.length, 2);
 });
 
 test('Egg hatches skip removed choices without repeatedly selecting the same one', () => {

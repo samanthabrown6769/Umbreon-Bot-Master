@@ -35,6 +35,7 @@ function setup() {
   const ctx = vm.createContext({
     db, Date,
     auctions: { settle() {}, cancelLeadingBids() {}, getEligibility: () => ({}), confiscate: () => 0 },
+    reindexClanIds: () => {},
   });
   for (const [start, end] of [
     ['function getClanCoLeaderIds(', '\n// targetUserId null'],

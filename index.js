@@ -538,6 +538,7 @@ const {
 const { getGoldenSpriteUrl } = require('./golden-pokemon');
 const { getExclusiveEvolutionSpecies } = require('./exclusive-evolutions');
 const { CHEST_EMOJI, CHEST_SPAWN_CHANCE, EXPLORE_ITEMS, spawnExploreChest, chooseExploreChestReward } = require('./exploreChests');
+const { getGameItemInfo } = require('./item-info');
 const { getCurrentPromo, getActivePromos, getActiveEggHatchPromos, getDexPromos, getPastPromos, findPromoByItemName, isPromoActive, rollPromoItemDrop } = require('./promo');
 const { EVOLUTION_ITEMS, findEvolutionItem } = require('./evolution-items');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findBox, findVoteBox } = require('./boxes');
@@ -997,6 +998,13 @@ function autoEquipEggs(userId) {
   return lines;
 }
 
+async function announceEggHatch(guild, user, pokemon, source, eventCatch) {
+  await Promise.all([
+    ...(eventCatch?.added ? [announceEventCatch(guild, user, pokemon, eventCatch, 'hatched')] : []),
+    announceRareSpawn(guild, user, pokemon, source, { activity: 'egg' }),
+  ]);
+}
+
 async function autoHatchReadyEggs(userId, channel) {
   const user = getUser(userId);
   const hatched = [];
@@ -1010,7 +1018,9 @@ async function autoHatchReadyEggs(userId, channel) {
     const variant = result.isGolden ? 'Golden ' : result.isShiny ? 'Shiny ' : '';
     const variantEmoji = getEggHatchRarityEmoji(hatch.pokemon, result);
     hatched.push(`${label}: ${variantEmoji}**${variant}${hatch.pokemon.name}**`);
-    hatchedPokemon.push({ ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden });
+    hatchedPokemon.push({
+      ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden, eventCatch: result.eventCatch,
+    });
   };
   if (user.held_egg_target > 0 && user.held_egg_progress >= user.held_egg_target) {
     const hatch = rollEggHatch(user.held_egg_target, Boolean(user.has_patreon), userId);
@@ -1045,7 +1055,7 @@ async function autoHatchReadyEggs(userId, channel) {
   });
   if (channel.guild) {
     for (const pokemon of hatchedPokemon) {
-      await announceRareSpawn(channel.guild, discordUser, pokemon, `${PREFIX}egg auto-hatch`, { activity: 'egg' });
+      await announceEggHatch(channel.guild, discordUser, pokemon, `${PREFIX}egg auto-hatch`, pokemon.eventCatch);
     }
   }
 }
@@ -7052,9 +7062,11 @@ function findAdminWorldBossTemplate(query) {
     || null;
 }
 
+const WORLD_BOSS_SHINY_CHANCE = 0.3;
+
 // Falls back to the normal boss when no shiny version exists.
 function rollBossCoinVariant(template) {
-  if (Math.random() >= 0.5) return template;
+  if (Math.random() >= WORLD_BOSS_SHINY_CHANCE) return template;
   return WORLD_BOSS_POOL.find((entry) => entry.isShiny && entry.name.replace(/^Shiny\s+/i, '') === template.name) || template;
 }
 
@@ -7065,7 +7077,7 @@ async function spawnWorldBossForUser(message, userId, requestedName = '') {
   const staffRoles = await getWorldBossStaffRoles(userId);
   const activeBoss = getActiveWorldBoss();
   if (activeBoss) {
-    return message.reply(`❌ **${activeBoss.name}** is already active. Wait until it's defeated or replaced before spawning another.`);
+    return message.reply(`❌ **${activeBoss.name}** is already active. Wait until it's defeated or an admin replaces it before spawning another.`);
   }
   let template;
   if (requestedName.trim()) {
@@ -7103,7 +7115,7 @@ async function spawnWorldBossForUser(message, userId, requestedName = '') {
     };
   }).immediate();
   if (result.status === 'active') {
-    return message.reply(`❌ **${result.boss.name}** is already active. Wait until it's defeated or replaced before spawning another.`);
+    return message.reply(`❌ **${result.boss.name}** is already active. Wait until it's defeated or an admin replaces it before spawning another.`);
   }
   if (result.status === 'daily_limit') {
     return message.reply('❌ Eternamax Eternatus can only be spawned once per UTC day with a Boss Coin.');
@@ -7432,6 +7444,16 @@ function createWorldBossAttackResult(attack, rewards = null) {
     );
 }
 
+const WORLD_BOSS_OHKO_MOVES = new Set(['fissure', 'guillotine', 'horn-drill', 'sheer-cold']);
+
+function isWorldBossMoveAllowed(move, boss = null) {
+  const name = String(typeof move === 'string' ? move : move?.name || move?.slug || '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (WORLD_BOSS_OHKO_MOVES.has(name) || move?.ohko) return false;
+  if (boss && (name === 'perish-song' || name === 'substitute')) return false;
+  return true;
+}
+
 function getWorldBossTeamMoves(team) {
   return team.map((pokemon, teamIndex) => {
     const form = pokemon.form_species_id && pokemon.form_types
@@ -7443,7 +7465,7 @@ function getWorldBossTeamMoves(team) {
       : db.prepare('SELECT id, species_id, types FROM pokemon_forms WHERE id = ?')
         .get(pokemon.pokemon_id);
     if (!form) throw new Error(`Missing catalog form ${pokemon.pokemon_id} for team catch ${pokemon.id}.`);
-    const moves = getEquippedBattleMoves(pokemon, form.species_id, form.id);
+    const moves = getEquippedBattleMoves(pokemon, form.species_id, form.id, isWorldBossMoveAllowed);
     return {
       pokemon,
       types: getBattleTypes(pokemon, form),
@@ -7902,6 +7924,7 @@ function runWorldBossCounterattack(bs, playerState, currentBoss, attack, playerI
         getSpeciesLearnset(bossForm.species_id, bossForm.id)
           .map((name) => getPokemonMove(name))
           .filter(Boolean)
+          .filter((move) => isWorldBossMoveAllowed(move, template))
           // The boss must never wipe, copy, reverse or swap the raider's stat stages (Haze, Psych Up...).
           .filter((move) => {
             const effect = battleFx.EFFECTS[battleFx.slug(move.name)];
@@ -9126,7 +9149,7 @@ async function sendEventChecklistAnnouncements() {
   }
 }
 
-async function announceEventCatch(guild, user, pokemon, eventCatch) {
+async function announceEventCatch(guild, user, pokemon, eventCatch, activity = 'caught') {
   if (!guild || !eventCatch?.added) return;
   const channels = await resolveAnnouncementChannels(getAllEventAnnouncementChannels(halloweenEvent.id));
   if (!channels.length) return;
@@ -9136,7 +9159,7 @@ async function announceEventCatch(guild, user, pokemon, eventCatch) {
     const embed = new EmbedBuilder()
       .setColor(EVENT_EMBED_COLOR)
       .setTitle(
-        `${halloweenEvent.emojis.announcementCatch} ${caughtNames} was just caught by ${user.username}! ` +
+        `${halloweenEvent.emojis.announcementCatch} ${caughtNames} was just ${activity} by ${user.username}! ` +
         halloweenEvent.emojis.announcementCatch
       )
       .setDescription(
@@ -10741,7 +10764,9 @@ async function askForBall(
       embeds: [successEmbed],
       components: buildCatchOutcomeComponents(true),
     });
-    setTimeout(() => maybeSendChallengerInvite(message, catcher.id), 3000);
+    if (counterSource !== 'explore' && !target.isExplore) {
+      setTimeout(() => maybeSendChallengerInvite(message, catcher.id), 3000);
+    }
     for (const promo of getActivePromos()) {
       if (!rollPromoItemDrop(promo, isFishing ? 'fish' : 'catch', getPromoChanceMultiplier(userId, target.incenseActive))) continue;
       addUserItem(userId, promo.itemName, 1);
@@ -10892,8 +10917,8 @@ function describeBattleField(field) {
   return parts.length ? `**Field:** ${parts.join(' · ')}\n` : '';
 }
 
-function getEquippedBattleMoves(pokemon, speciesId, formId = null) {
-  return getEquippedBattleMovesBase(pokemon, speciesId, formId)
+function getEquippedBattleMoves(pokemon, speciesId, formId = null, isMoveAllowed = () => true) {
+  return getEquippedBattleMovesBase(pokemon, speciesId, formId, isMoveAllowed)
     .map((move) => {
       const type = getHeldItemMoveType(move.name, move.type, pokemon.held_item, pokemon.name);
       return type === move.type ? move : { ...move, type };
@@ -10908,7 +10933,7 @@ function getBattleTypes(pokemon, form) {
     : types;
 }
 
-function getEquippedBattleMovesBase(pokemon, speciesId, formId = null) {
+function getEquippedBattleMovesBase(pokemon, speciesId, formId = null, isMoveAllowed = () => true) {
   let equipped = [];
   try {
     equipped = JSON.parse(pokemon.moves || '[]');
@@ -10924,11 +10949,11 @@ function getEquippedBattleMovesBase(pokemon, speciesId, formId = null) {
     ...getGigantamaxMoves(speciesId, formId),
     ...sketched,
   ])], formId);
-  const selected = equipped.filter((name) => learnset.includes(name)).slice(0, 4);
-  if (!equipped.includes(null)) {
+  const selected = equipped.filter((name) => learnset.includes(name) && isMoveAllowed(name)).slice(0, 4);
+  if (!equipped.includes(null) || equipped.some((name) => name && !isMoveAllowed(name))) {
     for (const moveName of learnset) {
       if (selected.length >= 4) break;
-      if (!selected.includes(moveName)) selected.push(moveName);
+      if (!selected.includes(moveName) && isMoveAllowed(moveName)) selected.push(moveName);
     }
   }
   return selected.map((name) => getPokemonMove(name)).filter(Boolean);
@@ -11100,7 +11125,7 @@ function buildChallengerListEmbed(user, userId) {
     .setColor(0x5865f2)
     .setTitle(`📨 ${user.username}'s Battle Invitations`)
     .setDescription(
-      `Each successful catch has a 1-in-100 chance to trigger a challenger invitation.\n\n` +
+      `Each successful Pokémon or fishing catch has a 1-in-100 chance to trigger a challenger invitation. Explore catches do not.\n\n` +
       `Type \`${PREFIX}ch <name/id>\` to start the battle.\n\n` +
       `All challenges have a *chance* to drop a special battle-exclusive ${EMOJIS.golden} Pokémon and their trainer battle icon.\n\n` +
       sections.join('\n\n') +
@@ -16532,7 +16557,7 @@ async function handleMessageCreate(message) {
           `${page.emoji} **${page.name} Patreon Benefits**\n` +
           (lower ? '• ✅ Includes all lower-tier benefits\n' : '') +
           `\n✨ **Key Benefits**\n${page.benefits.map((line) => `• ${line}`).join('\n')}\n\n` +
-          `🗺️ **Explore:** ${perks.exploreSteps.toLocaleString()} steps per 24 hours, ${perks.exploreSeconds} seconds per session\n\n` +
+          `🗺️ **Explore:** ${perks.exploreSteps.toLocaleString()} steps per day, ${perks.exploreSeconds} seconds per session\n\n` +
           `📅 **Daily Rewards**\n• ${PT} ${perks.dailyTokens.toLocaleString()} Patreon Tokens\n` +
           `• ${EMOJIS.pokecoin} ${perks.dailyCoins.toLocaleString()} PokeCoins\n\n` +
           `💰 **Monthly Rewards**\n${monthlyText(tierKey)}\n\n` +
@@ -16954,7 +16979,9 @@ async function handleMessageCreate(message) {
           experienceAwarded = experienceAwarded || experience.awarded;
           const variant = result.isGolden ? 'Golden ' : result.isShiny ? 'Shiny ' : '';
           const variantEmoji = getEggHatchRarityEmoji(hatch.pokemon, result);
-          hatchedPokemon.push({ ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden });
+          hatchedPokemon.push({
+            ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden, eventCatch: result.eventCatch,
+          });
           const emoji = type === 'incubator' ? EMOJIS.incubator : EMOJIS.superIncubator;
           hatched.push(`${emoji} Slot ${incubator.slot}: ${variantEmoji}**${variant}${hatch.pokemon.name}**`);
         }
@@ -16978,7 +17005,7 @@ async function handleMessageCreate(message) {
           );
         await message.reply({ embeds: [embed] });
         for (const pokemon of hatchedPokemon) {
-          await announceRareSpawn(message.guild, message.author, pokemon, `${PREFIX}egg hatch-incubator`, { activity: 'egg' });
+          await announceEggHatch(message.guild, message.author, pokemon, `${PREFIX}egg hatch-incubator`, pokemon.eventCatch);
         }
         return;
       }
@@ -17051,11 +17078,11 @@ async function handleMessageCreate(message) {
           );
         if (hatchSprite) embed.setImage(hatchSprite);
         await message.reply({ embeds: [embed] });
-        await announceRareSpawn(message.guild, message.author, {
+        await announceEggHatch(message.guild, message.author, {
           ...hatch.pokemon,
           isShiny: result.isShiny,
           isGolden: result.isGolden,
-        }, `${PREFIX}egg hatch`, { activity: 'egg' });
+        }, `${PREFIX}egg hatch`, result.eventCatch);
         return;
       }
       if (subcommand || args.length) {
@@ -17235,7 +17262,9 @@ async function handleMessageCreate(message) {
                 const variant = result.isGolden ? 'Golden ' : result.isShiny ? 'Shiny ' : '';
                 const variantEmoji = getEggHatchRarityEmoji(hatch.pokemon, result);
                 hatched.push(`${variantEmoji}Held Egg: **${variant}${hatch.pokemon.name}**`);
-                hatchedPokemon.push({ ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden });
+                hatchedPokemon.push({
+                  ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden, eventCatch: result.eventCatch,
+                });
               }
             }
 
@@ -17256,7 +17285,9 @@ async function handleMessageCreate(message) {
                 const variantEmoji = getEggHatchRarityEmoji(hatch.pokemon, result);
                 const emoji = type === 'incubator' ? EMOJIS.incubator : EMOJIS.superIncubator;
                 hatched.push(`${emoji} Slot ${incubator.slot}: ${variantEmoji}**${variant}${hatch.pokemon.name}**`);
-                hatchedPokemon.push({ ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden });
+                hatchedPokemon.push({
+                  ...hatch.pokemon, isShiny: result.isShiny, isGolden: result.isGolden, eventCatch: result.eventCatch,
+                });
               }
             }
 
@@ -17290,7 +17321,7 @@ async function handleMessageCreate(message) {
             await interaction.update({ embeds: [buildEggEmbed()], components: [buildEggButtons()] });
             await interaction.followUp({ embeds: [resultEmbed] });
             for (const pokemon of hatchedPokemon) {
-              await announceRareSpawn(message.guild, message.author, pokemon, `${PREFIX}egg menu hatch`, { activity: 'egg' });
+              await announceEggHatch(message.guild, message.author, pokemon, `${PREFIX}egg menu hatch`, pokemon.eventCatch);
             }
           }
         } catch (error) {
@@ -21388,7 +21419,10 @@ async function handleMessageCreate(message) {
               return;
             }
 
-            const result = joinClan(target.id, playerClan.id);
+            const currentClan = getClanByName(playerClan.name);
+            const result = currentClan && (playerClan.created_at === undefined || currentClan.created_at === playerClan.created_at)
+              ? joinClan(target.id, currentClan.id)
+              : { error: 'not_found' };
             if (result.error === 'already_member') {
               await inviteMessage.edit({
                 content: '',
@@ -25230,7 +25264,7 @@ async function handleMessageCreate(message) {
       ).limit;
       if (!getStepLimit()) return message.reply('Explore requires an active Patreon tier.');
       const sessionSeconds = getPatreonPerks(userId).exploreSeconds;
-      const { MAP_THEMES, TRAINER_WIDTH, TRAINER_HEIGHT, getExploreMapSize, getExploreViewport, getExploreMoveBlockReason, isExploreMoveBlocked, renderExploreMap } = require('./exploreRenderer');
+      const { MAP_THEMES, TRAINER_WIDTH, TRAINER_HEIGHT, getExploreMapSize, getExploreViewport, getExploreMovePosition, getExploreMoveBlockReason, isExploreMoveBlocked, renderExploreMap } = require('./exploreRenderer');
       const SEARCH_LOOT = [
         { field: 'coins', label: 'PokéCoins', emoji: EMOJIS.pokecoin, min: 500, max: 5000 },
         { field: 'pokeballs', label: 'Poké Balls', emoji: EMOJIS.pokeball, min: 3, max: 10 },
@@ -25393,6 +25427,11 @@ async function handleMessageCreate(message) {
           collector.stop('run');
           return;
         }
+        if (Date.now() >= sessionEndsAt) {
+          await interaction.reply({ content: 'Your Explore session has ended.', ephemeral: true });
+          collector.stop('time');
+          return;
+        }
         if (interaction.customId.startsWith('exp_ball:')) {
           if (!catchHandler || !activeWild) {
             return interaction.reply({ content: 'There is no wild Pokémon to catch right now. Keep exploring!', ephemeral: true });
@@ -25411,8 +25450,9 @@ async function handleMessageCreate(message) {
             ephemeral: true,
           });
         }
-        const nextX = Math.max(0, Math.min(mapWidth - TRAINER_WIDTH, x + move[0] * STEP));
-        const nextY = Math.max(0, Math.min(mapHeight - TRAINER_HEIGHT, y + move[1] * STEP));
+        const { x: nextX, y: nextY } = getExploreMovePosition(
+          mapKey, backgroundIndex, x, y, move[0] * STEP, move[1] * STEP
+        );
         if (!isSearch && nextX === x && nextY === y) {
           return interaction.reply({ content: 'You cannot move beyond the edge of the map.', ephemeral: true });
         }
@@ -25487,7 +25527,7 @@ async function handleMessageCreate(message) {
               : null;
             const viewport = getExploreViewport(mapKey, x, y, backgroundIndex);
             chest = spawnExploreChest(
-              x, y, mapWidth - TRAINER_WIDTH, mapHeight - TRAINER_HEIGHT, STEP, Math.random, isMoveAllowed, viewport
+              x, y, mapWidth - TRAINER_WIDTH, mapHeight - TRAINER_HEIGHT, STEP, Math.random, isMoveAllowed, viewport, mapKey === 'world'
             );
             if (getUser(userId).explore_large_pack) chest.stepsRemaining += 5;
             if (getUser(userId).explore_dowsing_machine) {
@@ -27405,7 +27445,7 @@ async function handleMessageCreate(message) {
               .setColor(0x0099ff)
               .setAuthor({ name: `${exploreItem.name} — Item information` })
               .setDescription(
-                `${exploreItem.description}\n\n` +
+                `**Effect**\n${exploreItem.description}\n\n` +
                 `**You currently own:** ${exploreItem.emoji} **${owned}x ${exploreItem.name}**\n\n` +
                 `**Usage**\nAutomatically active once obtained.\n\n` +
                 `**Method to obtain**\n• ${CHEST_EMOJI} Explore chests (1% chance, one-time unlock)\n\n` +
@@ -27486,7 +27526,11 @@ async function handleMessageCreate(message) {
                 `\`${PREFIX}team give ${commandItem} {mon}\`.\n\n` +
                 `**Method to obtain**\n${['Metronome', 'Loaded Dice', 'Choice Cloak'].includes(battleItemName)
                   ? '• 🌺 World Boss reward (Mega rare item drop)'
-                  : '• Not yet obtainable'}\n\n` +
+                  : battleItemName === 'Sitrus Berry'
+                    ? `• Buy for 2,500 PokéCoins with \`${PREFIX}shop buy 23\`.\n• Selected quests.`
+                    : ['Focus Sash', 'Luck Incense'].includes(battleItemName)
+                      ? '• Unlock a battle icon quest reward.'
+                      : '• Not yet obtainable'}\n\n` +
                 `**Can be held by Pokémon?** ✅ Yes\n• \`${PREFIX}team give ${commandItem} {mon}\``
               )
               .setFooter({ text: `Item info: ${PREFIX}item info <item>` })],
@@ -27567,9 +27611,49 @@ async function handleMessageCreate(message) {
               .setFooter({ text: `Item info: ${PREFIX}item info <item>` })],
           });
         }
+        const gameItem = getGameItemInfo(query);
+        const promoItem = !gameItem
+          ? getDexPromos().find((promo) =>
+            promo.itemName.toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedResearchQuery)
+          : null;
+        if (gameItem || promoItem) {
+          const item = gameItem || {
+            name: promoItem.itemName,
+            emoji: promoItem.itemEmoji,
+            effect: `Collect ${promoItem.costItems.toLocaleString()} ${promoItem.itemName} and ${promoItem.costCoins.toLocaleString()} PokéCoins to claim ${promoItem.name}.`,
+            usage: `Use \`{prefix}promo claim ${promoItem.name}\` while the promo is active.`,
+            obtain: Object.entries(promoItem.drops)
+              .filter(([, drop]) => drop.enabled !== false && Number.isSafeInteger(Number(drop.oneIn)) && Number(drop.oneIn) > 0)
+              .map(([source, drop]) => `${({ catch: 'Pokémon catches', fish: 'Fishing', battle: 'Battles', egg: 'Egg hatches' })[source] || source}: 1/${Number(drop.oneIn).toLocaleString()}`)
+              .join('; ') || 'Check `{prefix}promo` for this item’s configured sources.',
+            held: false,
+          };
+          const wildItem = item.wild && WILD_HELD_ITEM_GROUPS.find((entry) => entry.name === item.name);
+          const inventory = getUserItems(userId);
+          const owned = item.field ? (getUser(userId)[item.field] || 0)
+            : inventory.find((entry) => entry.item_name === item.name)?.amount || 0;
+          const format = (text) => text.replaceAll('{prefix}', PREFIX);
+          return message.reply({
+            embeds: [new EmbedBuilder()
+              .setColor(0x0099ff)
+              .setAuthor({ name: `${item.name} — Item information` })
+              .setDescription(
+                `**Effect**\n${format(item.effect)}\n\n` +
+                `**You currently own:** ${item.emoji || getItemEmoji(item.name)} **${owned.toLocaleString()}x ${item.name}**\n\n` +
+                `**Usage**\n${format(item.usage)}\n\n` +
+                `**Method to obtain**\n${format(item.obtain)}` +
+                (wildItem ? `\nHeld by: ${wildItem.species.join(', ')}.` : '') +
+                (item.held === undefined ? '' : `\n\n**Can be held by Pokémon?** ${item.held ? '✅ Yes' : '❌ No'}`)
+              )
+              .setFooter({ text: `Item info: ${PREFIX}item info <item>` })],
+          });
+        }
         let onlineItem;
         try {
-          onlineItem = await fetchPokemonItemDetails(query);
+          onlineItem = query.includes('lootbox') || query === 'lb' || findBox(query) || findVoteBox(query)
+            || findEvolutionItem(query) || MEGA_STONE_NAMES.some((name) =>
+              name.toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedResearchQuery)
+            ? null : await fetchPokemonItemDetails(query);
         } catch (error) {
           console.error(`Failed to load online item information for "${query}":`, error);
           const localKey = query.replace(/[^a-z0-9]/gi, '').toLowerCase();
@@ -27758,6 +27842,8 @@ async function handleMessageCreate(message) {
             .setDescription(
               `${box.description ? `${box.description}\n\n` : ''}` +
               `**You currently own:** ${box.emoji} **${ownedBoxes}x ${infoBox}**\n\n` +
+              `**Egg drop:** ${(box.eggs[0] * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}% chance ` +
+              `(${box.eggs[1]}${box.eggs[1] === box.eggs[2] ? '' : `–${box.eggs[2]}`} Eggs)\n\n` +
               `**Usage**\nOpen with \`${PREFIX}open ${box.aliases[0]} [amount|all]\`.\n\n` +
               '**How to obtain**\n• 🎉 Item giveaways\n• Special events\n\n' +
               `**Can be held by Pokémon?** ✅ Yes — \`${PREFIX}team give ${box.aliases[0]} <slot|name>\``
@@ -27783,14 +27869,17 @@ async function handleMessageCreate(message) {
             `• Golden Razz Berry: ${chanceText(0.12)} (1)\n` +
             `• Egg: ${chanceText(0.09)} (1)\n` +
             `• Quest Reset Scroll: ${chanceText(0.08)} (1)\n` +
-            `• Rare Candy: ${chanceText(0.01)} (1)\n\n` +
+            `• Rare Candy: ${chanceText(0.01)} (1)\n` +
+            `• Exp. Candy XS: ${chanceText(0.1)} (1)\n` +
+            `• Exp. Candy S: ${chanceText(0.04)} (1)\n` +
+            `• Exp. Candy M: ${chanceText(0.01)} (1)\n\n` +
             `**You currently own:** ${LOOTBOX_EMOJI} **${user.lootboxes}x Lootbox**\n\n` +
             `**Usage**\n` +
             `Open lootboxes with \`${PREFIX}lootbox open [amount|all]\` or \`${PREFIX}lb [amount|all]\`.\n\n` +
             `**How to obtain**\n` +
             `• Complete quests that offer Lootboxes as a reward.\n` +
             `• Earn them from World Boss and other event rewards.\n\n` +
-            `**Can be held by Pokémon?** ✅ Yes — \`${PREFIX}team give ${box.aliases[0]} <slot|name>\``
+            `**Can be held by Pokémon?** ✅ Yes — \`${PREFIX}team give lootbox <slot|name>\``
           )
           .setThumbnail('https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/treasure-box.png')
           .setFooter({ text: `Item info: ${PREFIX}item info <item>` });
@@ -28151,7 +28240,8 @@ async function handleMessageCreate(message) {
           const description = megaStoneName
             ? `A Mega Stone consumed to Mega Evolve an eligible Pokémon. It requires the Mega Bracelet.`
             : evolutionItem
-              ? `Evolution item for: ${evolutionTargets.join(', ')}.`
+              ? `Evolution item for: ${evolutionTargets.join(', ')}.` +
+                (itemName === 'Razor Fang' ? ' In battle, damaging moves that do not already cause flinching have a 10% chance to make the target flinch.' : '')
               : TYPE_BOOSTING_HELD_ITEMS[itemName]
                 ? `Boosts the holder's ${TYPE_BOOSTING_HELD_ITEMS[itemName]}-type move damage by 20%.`
                 : 'A registered item in the game inventory.';
@@ -32918,26 +33008,17 @@ client.once('clientReady', () => {
         const eternamaxTemplate = WORLD_BOSS_POOL.find((entry) => !entry.isShiny && isEternamaxWorldBoss(entry));
         let template = eternamaxTemplate && nowDate.getUTCHours() === eternamaxHour
           ? eternamaxTemplate
-          : Math.random() < 0.5
+          : Math.random() < WORLD_BOSS_SHINY_CHANCE
             ? shinyBosses[Math.floor(Math.random() * shinyBosses.length)]
             : regularBosses[Math.floor(Math.random() * regularBosses.length)];
         const previousBoss = getActiveWorldBoss();
-        if (previousBoss?.spawned_by) {
+        if (previousBoss) {
           const queue = getHourlyBossQueue();
           queue.push(template.id);
           saveHourlyBossQueue(queue);
-          console.log(`Hourly World Boss ${template.name} queued behind user-spawned ${previousBoss.name}.`);
+          console.log(`Hourly World Boss ${template.name} queued behind active ${previousBoss.name}.`);
           scheduleHourlyBossQueueCheck();
           return;
-        }
-        if (previousBoss) {
-          await updateWorldBossAnnouncement(
-            previousBoss,
-            new EmbedBuilder()
-              .setColor(0x5865f2)
-              .setTitle(`World Boss Replaced: ${previousBoss.name}`)
-              .setDescription('The hourly raid has started. Use `.wb` to view the new World Boss.')
-          );
         }
         const boss = db.transaction(() => {
           if (isEternamaxWorldBoss(template)) {
@@ -32948,6 +33029,7 @@ client.once('clientReady', () => {
           }
           return spawnWorldBoss(template);
         }).immediate();
+        if (!boss) return;
         scheduleWorldBossRegistrationClose(boss);
         console.log(`Hourly World Boss spawned: ${boss.name}.`);
         await announceWorldBossEverywhere(boss);

@@ -194,6 +194,39 @@ test('World Boss spawns persist the staff marker for later announcement updates'
   } finally { db.close(); }
 });
 
+test('automatic World Boss spawns cannot replace an active raid but admins can', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE world_boss (id INTEGER PRIMARY KEY, name TEXT, current_hp INTEGER, max_hp INTEGER,
+        image_url TEXT, is_active INTEGER, spawned_by TEXT, spawned_by_name TEXT,
+        registration_ends_at INTEGER, spawned_by_staff INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE boss_damage (user_id TEXT);
+      CREATE TABLE world_boss_announcement_posts (boss_id INTEGER);
+      CREATE TABLE world_boss_registrations (boss_id INTEGER);
+    `);
+    const ctx = vm.createContext({
+      db, WORLD_BOSS_POOL: [{ id: 1, name: 'First', maxHp: 100, img: 'image' }, { id: 2, name: 'Second', maxHp: 100, img: 'image' }],
+      WORLD_BOSS_REGISTRATION_DURATION_MS: 120000, Date,
+    });
+    vm.runInContext(extract(dbSource, 'function spawnWorldBoss(', '\nfunction validateWorldBossTeamIds('), ctx);
+    const first = ctx.spawnWorldBoss(ctx.WORLD_BOSS_POOL[0]);
+    db.exec("INSERT INTO boss_damage VALUES ('trainer'); INSERT INTO world_boss_announcement_posts VALUES (1); INSERT INTO world_boss_registrations VALUES (1)");
+    assert.equal(ctx.spawnWorldBoss(ctx.WORLD_BOSS_POOL[1]), null);
+    assert.deepEqual(db.prepare('SELECT id, name, is_active FROM world_boss').all(), [{ id: first.id, name: 'First', is_active: 1 }]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM boss_damage').get().count, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM world_boss_announcement_posts').get().count, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM world_boss_registrations').get().count, 1);
+    const second = ctx.spawnWorldBoss(ctx.WORLD_BOSS_POOL[1], 'admin', 'Admin');
+    assert.equal(second.name, 'Second');
+    assert.deepEqual(db.prepare('SELECT id, is_active FROM world_boss ORDER BY id').all(), [{ id: first.id, is_active: 0 }, { id: second.id, is_active: 1 }]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM boss_damage').get().count, 0);
+    assert.equal(ctx.spawnWorldBoss(ctx.WORLD_BOSS_POOL[0]), null);
+    db.prepare('UPDATE world_boss SET is_active = 0, current_hp = 0 WHERE id = ?').run(second.id);
+    assert.equal(ctx.spawnWorldBoss(ctx.WORLD_BOSS_POOL[0]).name, 'First');
+  } finally { db.close(); }
+});
+
 test('staff spawns are free twice, preserve failed attempts, and show a persistent staff label', async () => {
   const roles = { staff: true, freeSpawns: true };
   let active = null;
@@ -254,7 +287,7 @@ test('staff spawns are free twice, preserve failed attempts, and show a persiste
   assert.equal(freeCount, 1);
 });
 
-test('hourly and Boss Coin World Bosses use a 50% shiny roll', () => {
+test('hourly and Boss Coin World Bosses use a 30% shiny roll', () => {
   const normal = { name: 'Charizard' };
   const shiny = { name: 'Shiny Charizard', isShiny: true };
   const eternamax = { name: 'Eternamax Eternatus' };
@@ -265,11 +298,11 @@ test('hourly and Boss Coin World Bosses use a 50% shiny roll', () => {
     regularBosses: [normal], shinyBosses: [shiny], eternamaxTemplate: eternamax,
     nowDate: { getUTCHours: () => 1 }, eternamaxHour: 2,
   });
-  vm.runInContext(extract(indexSource, 'function rollBossCoinVariant(', '\nconst isEternamaxWorldBoss'), ctx);
+  vm.runInContext(extract(indexSource, 'const WORLD_BOSS_SHINY_CHANCE =', '\nconst isEternamaxWorldBoss'), ctx);
   const selection = extract(indexSource, '        let template = eternamaxTemplate && nowDate.getUTCHours()',
     '\n        const previousBoss = getActiveWorldBoss()');
   vm.runInContext(`function hourly() { ${selection} return template; }`, ctx);
-  for (const [value, expected] of [[0, shiny], [0.499999, shiny], [0.5, normal], [0.999999, normal]]) {
+  for (const [value, expected] of [[0, shiny], [0.299999, shiny], [0.3, normal], [0.499999, normal], [0.999999, normal]]) {
     roll = value;
     assert.equal(ctx.rollBossCoinVariant(normal), expected);
     assert.equal(ctx.hourly(), expected);

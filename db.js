@@ -1669,47 +1669,36 @@ ensureColumns('clan_members', {
   catchbot: 'INTEGER NOT NULL DEFAULT 0',
   battles: 'INTEGER NOT NULL DEFAULT 0',
 });
-const desiredClanIds = new Map([
-  ['ascension', 1],
-  ['mewtwos multiverse', 2],
-  ['shadow garden', 3],
-  ['feral faeries', 4],
-]);
-const normalizeClanName = (name) => name.normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '')
-  .replace(/æ/gi, 'ae')
-  .replace(/['’]/g, '')
-  .trim()
-  .toLowerCase();
-const clansToRenumber = db.prepare('SELECT id, name FROM clans').all()
-  .map((clan) => ({
-    currentId: clan.id,
-    targetId: desiredClanIds.get(normalizeClanName(clan.name)),
-  }))
-  .filter((clan) => clan.targetId !== undefined && clan.currentId !== clan.targetId);
-if (clansToRenumber.length) {
-  const conflictingClan = db.prepare('SELECT id, name FROM clans WHERE id = ?');
-  for (const { targetId } of clansToRenumber) {
-    const conflict = conflictingClan.get(targetId);
-    if (conflict && !clansToRenumber.some(({ currentId }) => currentId === conflict.id)) {
-      throw new Error(`Cannot assign clan ID ${targetId}; it belongs to unrelated clan "${conflict.name}".`);
-    }
+function reindexClanIds() {
+  const creationTime = `CASE
+    WHEN typeof(created_at) IN ('integer', 'real')
+      OR (typeof(created_at) = 'text' AND created_at <> '' AND created_at NOT GLOB '*[^0-9]*')
+    THEN CASE
+      WHEN CAST(created_at AS REAL) > 100000000000 THEN julianday(CAST(created_at AS REAL) / 1000, 'unixepoch')
+      WHEN CAST(created_at AS REAL) > 1000000000 THEN julianday(CAST(created_at AS REAL), 'unixepoch')
+      ELSE julianday(CAST(created_at AS REAL))
+    END
+    ELSE julianday(created_at)
+  END`;
+  const clans = db.prepare(`
+    SELECT id FROM clans ORDER BY (${creationTime}) IS NULL, ${creationTime}, id
+  `).all();
+  const changes = clans.map(({ id }, index) => ({ currentId: id, targetId: index + 1 }))
+    .filter(({ currentId, targetId }) => currentId !== targetId);
+  const resetSequence = () => db.prepare(`
+    UPDATE sqlite_sequence SET seq = (SELECT COALESCE(MAX(id), 0) FROM clans) WHERE name = 'clans'
+  `).run();
+  if (!changes.length) {
+    resetSequence();
+    return;
   }
-  const clanIdChanges = clansToRenumber.map((clan, index) => ({
-    ...clan,
-    temporaryId: -1000000 - index,
-  }));
+  const lowestId = clans.reduce((lowest, { id }) => Math.min(lowest, id), 0);
+  const clanIdChanges = changes.map((clan, index) => ({ ...clan, temporaryId: lowestId - 1 - index }));
   db.pragma('defer_foreign_keys = ON');
   db.transaction(() => {
-    const updateActivityId = db.prepare(
-      'UPDATE clan_activity_periods SET clan_id = ? WHERE clan_id = ?'
-    );
-    const updateMemberId = db.prepare(
-      'UPDATE clan_members SET clan_id = ? WHERE clan_id = ?'
-    );
-    const updateClanId = db.prepare(
-      'UPDATE clans SET id = ? WHERE id = ?'
-    );
+    const updateActivityId = db.prepare('UPDATE clan_activity_periods SET clan_id = ? WHERE clan_id = ?');
+    const updateMemberId = db.prepare('UPDATE clan_members SET clan_id = ? WHERE clan_id = ?');
+    const updateClanId = db.prepare('UPDATE clans SET id = ? WHERE id = ?');
     for (const { currentId, temporaryId } of clanIdChanges) {
       updateActivityId.run(temporaryId, currentId);
       updateMemberId.run(temporaryId, currentId);
@@ -1720,13 +1709,10 @@ if (clansToRenumber.length) {
       updateMemberId.run(targetId, temporaryId);
       updateClanId.run(targetId, temporaryId);
     }
-    db.prepare(`
-      UPDATE sqlite_sequence
-      SET seq = (SELECT COALESCE(MAX(id), 0) FROM clans)
-      WHERE name = 'clans'
-    `).run();
+    resetSequence();
   }).immediate();
 }
+reindexClanIds();
 ensureColumns('catchbot_data', {
   completion_notified_until: 'INTEGER NOT NULL DEFAULT 0',
   golden_caught: 'INTEGER NOT NULL DEFAULT 0',
@@ -4596,9 +4582,9 @@ function hatchEggFromIncubator(userId, incubatorType, slot, pokemon, { isShiny =
       true,
       isGolden
     );
-    recordEggEventCatch(userId, pokemon, isShiny, isGolden);
+    const eventCatch = recordEggEventCatch(userId, pokemon, isShiny, isGolden);
     trackClanActivity(userId, 'hatch');
-    return { catchId, pokemon, isShiny, isGolden };
+    return { catchId, pokemon, isShiny, isGolden, eventCatch };
   }).immediate();
 }
 
@@ -4654,9 +4640,9 @@ function hatchEgg(userId, pokemon, { isShiny = false, isGolden = false } = {}) {
       true,
       isGolden
     );
-    recordEggEventCatch(userId, pokemon, isShiny, isGolden);
+    const eventCatch = recordEggEventCatch(userId, pokemon, isShiny, isGolden);
     trackClanActivity(userId, 'hatch');
-    return { catchId, pokemon, isShiny, isGolden };
+    return { catchId, pokemon, isShiny, isGolden, eventCatch };
   }).immediate();
 }
 
@@ -8147,6 +8133,7 @@ function spawnWorldBoss(template, spawnedBy = null, spawnedByName = null, spawne
     throw new TypeError('spawnedByName must be a non-empty username or null.');
   }
   return db.transaction(() => {
+    if (spawnedBy === null && db.prepare('SELECT 1 FROM world_boss WHERE is_active = 1 LIMIT 1').get()) return null;
     db.prepare('UPDATE world_boss SET is_active = 0 WHERE is_active = 1').run();
     db.prepare('DELETE FROM boss_damage').run();
     db.prepare('DELETE FROM world_boss_announcement_posts').run();
@@ -10616,6 +10603,7 @@ function disbandClan(userId) {
     if (clan.leader_id !== userId) return { error: 'not_leader' };
     db.prepare('UPDATE users SET clan = ? WHERE clan = ?').run('None', clan.name);
     db.prepare('DELETE FROM clans WHERE id = ?').run(clan.id);
+    reindexClanIds();
     return { clan };
   }).immediate();
 }
@@ -10644,6 +10632,7 @@ function removeBannedClanMember(userId) {
   if (!members.length) {
     db.prepare("UPDATE users SET clan = 'None' WHERE clan = ?").run(clan.name);
     db.prepare('DELETE FROM clans WHERE id = ?').run(clan.id);
+    reindexClanIds();
     return;
   }
   let coLeaders = getClanCoLeaderIds(clan).filter((id) => id !== userId && !isUserBanned(id));
@@ -10806,6 +10795,7 @@ function deleteClanByName(name) {
       db.prepare(`DELETE FROM ${table} WHERE clan_id = ?`).run(clan.id);
     }
     db.prepare('DELETE FROM clans WHERE id = ?').run(clan.id);
+    reindexClanIds();
     return clan;
   }).immediate();
 }

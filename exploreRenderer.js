@@ -1,6 +1,6 @@
 const path = require('node:path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
-const { EXPLORE_MAPS: MAP_THEMES, EXPLORE_WORLD, EXPLORE_WORLD_OBSTACLES } = require('./exploreData');
+const { EXPLORE_MAPS: MAP_THEMES, EXPLORE_WORLD, EXPLORE_WORLD_OBSTACLES, wrapExploreCoordinate } = require('./exploreData');
 const { CHEST_IMAGE_URL } = require('./exploreChests');
 
 const MAP_WIDTH = 640;
@@ -60,14 +60,42 @@ function getExploreViewport(mapType, posX, posY, variant = 0) {
   const zoom = mapType === 'water' && variant === 1 ? WATER_MAP_2_ZOOM : MAP_ZOOM;
   const viewWidth = MAP_WIDTH / zoom;
   const viewHeight = VIEW_HEIGHT / zoom;
-  const x = Math.max(0, Math.min(width - viewWidth, posX + TRAINER_WIDTH / 2 - viewWidth / 2));
-  const y = Math.max(0, Math.min(height - viewHeight, posY + TRAINER_HEIGHT / 2 - viewHeight / 2));
-  return { x, y, width: viewWidth, height: viewHeight };
+  const x = posX + TRAINER_WIDTH / 2 - viewWidth / 2;
+  const y = posY + TRAINER_HEIGHT / 2 - viewHeight / 2;
+  if (mapType === 'world') return { x, y, width: viewWidth, height: viewHeight };
+  return {
+    x: Math.max(0, Math.min(width - viewWidth, x)),
+    y: Math.max(0, Math.min(height - viewHeight, y)),
+    width: viewWidth, height: viewHeight,
+  };
+}
+
+function getExploreMovePosition(mapType, variant, x, y, dx, dy) {
+  const { width, height } = getExploreMapSize(mapType, variant);
+  if (mapType === 'world') {
+    return { x: wrapExploreCoordinate(x + dx, width), y: wrapExploreCoordinate(y + dy, height) };
+  }
+  return {
+    x: Math.max(0, Math.min(width - TRAINER_WIDTH, x + dx)),
+    y: Math.max(0, Math.min(height - TRAINER_HEIGHT, y + dy)),
+  };
+}
+
+function getVisibleExploreCoordinate(value, start, size) {
+  return start + wrapExploreCoordinate(value - start, size);
 }
 
 function getExploreMoveBlockReason(mapType, variant, x, y, nextX, nextY) {
   const map = getExploreMap(mapType, variant);
   if (mapType === 'world') {
+    if (nextX < 0 || nextX >= EXPLORE_WORLD.width || Math.abs(nextX - x) > EXPLORE_WORLD.width / 2
+        || nextY < 0 || nextY >= EXPLORE_WORLD.height || Math.abs(nextY - y) > EXPLORE_WORLD.height / 2) {
+      const targetX = wrapExploreCoordinate(nextX, EXPLORE_WORLD.width);
+      const targetY = wrapExploreCoordinate(nextY, EXPLORE_WORLD.height);
+      const obstacles = [...getWorldObstacles(targetX, targetY, targetX + TRAINER_WIDTH, targetY + TRAINER_HEIGHT)]
+        .map((obstacle) => ({ area: [obstacle.x, obstacle.y, obstacle.x + obstacle.width, obstacle.y + obstacle.height], reason: obstacle.kind }));
+      return getMoveBlockReason(obstacles, targetX, targetY, targetX, targetY);
+    }
     const left = Math.min(x, nextX);
     const top = Math.min(y, nextY);
     const right = Math.max(x, nextX) + TRAINER_WIDTH;
@@ -396,6 +424,26 @@ function drawWorldBackground(ctx, viewport) {
   }
 }
 
+function drawWrappedWorldBackground(ctx, viewport) {
+  const { width, height } = EXPLORE_WORLD;
+  for (const offsetX of [-width, 0, width]) {
+    for (const offsetY of [-height, 0, height]) {
+      const left = Math.max(0, viewport.x - offsetX);
+      const top = Math.max(0, viewport.y - offsetY);
+      const right = Math.min(width, viewport.x + viewport.width - offsetX);
+      const bottom = Math.min(height, viewport.y + viewport.height - offsetY);
+      if (left >= right || top >= bottom) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(viewport.x, viewport.y, viewport.width, viewport.height);
+      ctx.clip();
+      ctx.translate(offsetX, offsetY);
+      drawWorldBackground(ctx, { x: left, y: top, width: right - left, height: bottom - top });
+      ctx.restore();
+    }
+  }
+}
+
 function sharpenTrainerIcon(image, width, height) {
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -456,7 +504,7 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
   ctx.imageSmoothingEnabled = false;
   ctx.scale(zoom, zoom);
   ctx.translate(-viewport.x, -viewport.y);
-  if (mapType === 'world') drawWorldBackground(ctx, viewport);
+  if (mapType === 'world') drawWrappedWorldBackground(ctx, viewport);
   else ctx.drawImage(background, 0, 0);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
@@ -466,8 +514,12 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
     const chestScale = Math.min(chestSize / chestIcon.width, chestSize / chestIcon.height);
     const chestWidth = chestIcon.width * chestScale;
     const chestHeight = chestIcon.height * chestScale;
-    const chestX = Math.max(0, Math.min(width - chestWidth, chest.x + (TRAINER_WIDTH - chestWidth) / 2));
-    const chestY = Math.max(0, Math.min(height - chestHeight, chest.y + TRAINER_HEIGHT - chestHeight));
+    const chestX = mapType === 'world'
+      ? getVisibleExploreCoordinate(chest.x, viewport.x, width) + (TRAINER_WIDTH - chestWidth) / 2
+      : Math.max(0, Math.min(width - chestWidth, chest.x + (TRAINER_WIDTH - chestWidth) / 2));
+    const chestY = mapType === 'world'
+      ? getVisibleExploreCoordinate(chest.y, viewport.y, height) + TRAINER_HEIGHT - chestHeight
+      : Math.max(0, Math.min(height - chestHeight, chest.y + TRAINER_HEIGHT - chestHeight));
     drawExploreSprite(ctx, chestIcon, chestX, chestY, chestWidth, chestHeight, zoom, viewport);
   }
   const scale = Math.min(spriteSize / trainer.width, spriteSize / trainer.height);
@@ -481,5 +533,5 @@ async function renderExploreMap(mapType, posX, posY, trainerUrl, variant = 0, ch
 
 module.exports = {
   MAP_THEMES, TRAINER_WIDTH, TRAINER_HEIGHT, getExploreMapSize,
-  getExploreViewport, getExploreMoveBlockReason, isExploreMoveBlocked, renderExploreMap,
+  getExploreViewport, getExploreMovePosition, getExploreMoveBlockReason, isExploreMoveBlocked, renderExploreMap,
 };

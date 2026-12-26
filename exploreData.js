@@ -23,10 +23,16 @@ const EXPLORE_WORLD = {
   width: 9600, height: 4800, obstacleCellSize: 160,
 };
 
+function wrapExploreCoordinate(value, size) {
+  return ((value % size) + size) % size;
+}
+
 function getExploreSector(mapType, variant, x, y) {
   if (mapType !== 'world' || variant !== 0) return null;
-  const column = Math.max(0, Math.min(EXPLORE_WORLD.columns - 1, Math.floor((x + EXPLORE_WORLD.tileSize / 2) / EXPLORE_WORLD.sectorWidth)));
-  const row = Math.max(0, Math.min(EXPLORE_WORLD.rows - 1, Math.floor((y + EXPLORE_WORLD.tileSize / 2) / EXPLORE_WORLD.sectorHeight)));
+  const column = Math.floor(Math.min(EXPLORE_WORLD.width - 1,
+    wrapExploreCoordinate(x, EXPLORE_WORLD.width) + EXPLORE_WORLD.tileSize / 2) / EXPLORE_WORLD.sectorWidth);
+  const row = Math.floor(Math.min(EXPLORE_WORLD.height - 1,
+    wrapExploreCoordinate(y, EXPLORE_WORLD.height) + EXPLORE_WORLD.tileSize / 2) / EXPLORE_WORLD.sectorHeight);
   return EXPLORE_SECTORS[row * EXPLORE_WORLD.columns + column];
 }
 
@@ -52,10 +58,10 @@ function getExploreSectorNeighbors(type) {
   const column = index % EXPLORE_WORLD.columns;
   const row = Math.floor(index / EXPLORE_WORLD.columns);
   return {
-    up: row > 0 ? EXPLORE_SECTORS[index - EXPLORE_WORLD.columns] : null,
-    down: row < EXPLORE_WORLD.rows - 1 ? EXPLORE_SECTORS[index + EXPLORE_WORLD.columns] : null,
-    left: column > 0 ? EXPLORE_SECTORS[index - 1] : null,
-    right: column < EXPLORE_WORLD.columns - 1 ? EXPLORE_SECTORS[index + 1] : null,
+    up: EXPLORE_SECTORS[wrapExploreCoordinate(row - 1, EXPLORE_WORLD.rows) * EXPLORE_WORLD.columns + column],
+    down: EXPLORE_SECTORS[wrapExploreCoordinate(row + 1, EXPLORE_WORLD.rows) * EXPLORE_WORLD.columns + column],
+    left: EXPLORE_SECTORS[row * EXPLORE_WORLD.columns + wrapExploreCoordinate(column - 1, EXPLORE_WORLD.columns)],
+    right: EXPLORE_SECTORS[row * EXPLORE_WORLD.columns + wrapExploreCoordinate(column + 1, EXPLORE_WORLD.columns)],
   };
 }
 
@@ -230,7 +236,7 @@ function selectExploreMap(args) {
 }
 
 function getExploreStepStatus(user, perks, now, getDailyResetDay, getNextDailyReset) {
-  const limit = user.has_patreon && perks.exploreSteps !== 0 ? Infinity : 0;
+  const limit = user.has_patreon && perks.exploreSteps > 0 ? perks.exploreSteps : 0;
   const expired = !user.last_explore_reset
     || getDailyResetDay(user.last_explore_reset) !== getDailyResetDay(now);
   return {
@@ -265,6 +271,7 @@ module.exports = {
   EXPLORE_SECTORS,
   EXPLORE_WORLD,
   EXPLORE_WORLD_OBSTACLES,
+  wrapExploreCoordinate,
   getExploreSector,
   getExploreSectorStart,
   getNextExploreSector,
