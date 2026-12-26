@@ -4690,13 +4690,18 @@ test('requested user cooldown exemption does not grant guaranteed catch rates', 
   assert.equal(context.cooldownExemptions.catchRate.has('378623134816927745'), false);
 });
 
-test('admin command classification remains available while channel logging is disabled', async () => {
+test('admin command attempts DM the designated user even when channel logging is disabled', async () => {
   const sent = [];
   const context = vm.createContext({
-    client: { channels: { fetch: async (id) => ({
-      isTextBased: () => true,
-      send: async (payload) => sent.push({ id, payload }),
-    }) } },
+    client: {
+      channels: { fetch: async (id) => ({
+        isTextBased: () => true,
+        send: async (payload) => sent.push({ id, payload }),
+      }) },
+      users: { fetch: async (id) => ({
+        send: async (payload) => sent.push({ id, payload }),
+      }) },
+    },
     console,
   });
   vm.runInContext(
@@ -4713,12 +4718,95 @@ test('admin command classification remains available while channel logging is di
   assert.equal(context.isAdminCommand('p', []), false);
   assert.equal(context.isAdminCommand('autospawn', ['set']), false);
   assert.equal(context.isAdminCommand('lottery', ['buy']), false);
+  assert.equal(context.shouldLogAdminCommand({ author: { id: '1514082847609061541' } }, 'admin', ['pc']), true);
+  assert.equal(context.shouldLogAdminCommand({ author: { id: 'other' } }, 'admin', ['pc']), true);
+  assert.equal(context.shouldLogAdminCommand({ author: { id: 'other' } }, 'p', []), false);
   await context.sendAdminCommandLog({
     content: '.admin pokemon <@123> shiny Mew',
     author: { id: '123', username: 'Trainer' },
     guild: { id: '456', name: 'Server' },
   });
-  assert.deepEqual(sent, []);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, '1514082847609061541');
+  assert.equal(sent[0].payload.embeds[0].title, 'Admin command attempted');
+  assert.equal(sent[0].payload.embeds[0].description, '.admin pokemon <@123> shiny Mew');
+  assert.deepEqual(Array.from(sent[0].payload.allowedMentions.parse), []);
+  await context.sendAdminCommandLog({
+    content: '.admin pc',
+    author: { id: '1514082847609061541', username: 'Owner' },
+  });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].id, '1514082847609061541');
+  assert.equal(sent[1].payload.embeds[0].fields[1].value, 'Direct message');
+});
+
+test('admin DM failures do not prevent optional channel logging', async () => {
+  const sent = [];
+  const errors = [];
+  const ctx = vm.createContext({
+    BOT_LOG_CHANNEL_ID: 'channel', ADMIN_COMMAND_DM_USER_ID: '1514082847609061541',
+    client: {
+      users: { fetch: async () => { throw new Error('DM unavailable'); } },
+      channels: { fetch: async (id) => ({
+        isTextBased: () => true, send: async (payload) => sent.push({ id, payload }),
+      }) },
+    },
+    console: { error: (...args) => errors.push(args) },
+  });
+  vm.runInContext(extract(indexSource, 'async function sendAdminCommandLog(', '\nasync function notifyAdminOfRareSpawn('), ctx);
+  await ctx.sendAdminCommandLog({ content: '.admin pc', author: { id: 'trainer', username: 'Trainer' } });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, 'channel');
+  assert.match(errors[0][0], /Failed to DM admin command.*1514082847609061541/);
+});
+
+test('slash admin attempts are logged before validation and not duplicated by prefix routing', async () => {
+  const logged = [];
+  const routed = [];
+  const user = { id: 'trainer', username: 'Trainer' };
+  const ctx = vm.createContext({
+    PREFIX: '.', MessageFlags, Collection,
+    isUserBanned: () => false,
+    shouldLogAdminCommand: (_message, command) => command === 'admin',
+    sendAdminCommandLog: async (message) => logged.push(message),
+    handleMessageCreate: async (message) => routed.push(message),
+    client: { users: { fetch: async () => ({ id: 'other' }) } },
+    console,
+  });
+  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  const interaction = (commandName, args = '', channel = { send: async () => {} }) => ({
+    commandName, user, channel, guild: { id: 'guild', name: 'Server' },
+    options: { getString: () => args, getUser: () => null },
+    deferReply: async () => {}, editReply: async () => ({}), followUp: async () => ({}),
+    reply: async () => {},
+  });
+  await ctx.handleSlashCommand(interaction('admin', 'pc'));
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].content, '/admin pc');
+  assert.equal(routed.length, 1);
+  assert.equal(routed[0].adminCommandLogged, true);
+  await ctx.handleSlashCommand(interaction('admin', 'pc', null));
+  assert.equal(logged.length, 2);
+  assert.equal(routed.length, 1);
+  await ctx.handleSlashCommand(interaction('quest', 'status'));
+  assert.equal(logged.length, 2);
+  assert.equal(routed.length, 2);
+  assert.equal(routed[1].adminCommandLogged, false);
+});
+
+test('prefix admin attempts are logged independently of channel logging and slash deduplication', () => {
+  const logged = [];
+  const ctx = vm.createContext({
+    shouldLogAdminCommand: (_message, command) => ['admin', 'admingive', 'adminboss'].includes(command),
+    sendAdminCommandLog: (message) => logged.push(message),
+  });
+  const branch = extract(indexSource, '  if (!message.adminCommandLogged', '\n  if (isUserBanned');
+  vm.runInContext(`function log(message, command, args) { ${branch} }`, ctx);
+  const attempt = { content: '.admin pc' };
+  ctx.log(attempt, 'admin', ['pc']);
+  ctx.log({ content: '/admin pc', adminCommandLogged: true }, 'admin', ['pc']);
+  ctx.log({ content: '.quest' }, 'quest', []);
+  assert.deepEqual(logged, [attempt]);
 });
 
 test('automated command pattern logging does not send messages to a Discord channel', async () => {
@@ -6786,6 +6874,12 @@ test('ordinary Legendary and event rolls apply their own base thresholds and boo
   assert.equal(ctx.getEventSpawnChance(30000), 301 / 500);
   assert.equal(ctx.getEventSpawnChance(49900), 1);
   assert.equal(ctx.getEventSpawnChance(50000), 1);
+  assert.equal(ctx.getEventSpawnChance(0, 0, false, false, 1.1, 'water'), 1 / 750);
+  assert.equal(ctx.getEventSpawnChance(5, 0, false, false, 1.1, 'water'), 1.05 / 750);
+  assert.equal(ctx.getEventSpawnChance(0, 30, false, false, 1.1, 'water'), 1.3 / 750);
+  assert.equal(ctx.getEventSpawnChance(0, 0, true, true, 1.1, 'water'), 1.25 * 1.1 / 750);
+  assert.equal(ctx.getEventSpawnChance(5, 30, true, true, 1.1, 'water'), 1.05 * 1.3 * 1.25 * 1.1 / 750);
+  assert.equal(ctx.getEventSpawnChance(74900, 0, false, false, 1.1, 'water'), 1);
   const shinyRate = 0.001 * 1.5 * (1 / (1 - 1 / 100));
   assert.equal(ctx.getChanceFromFlooredOdds(shinyRate), 1 / 660);
 });
@@ -6800,6 +6894,21 @@ test('event shiny targets use a 1-in-500 base rate for all users', () => {
   const rates = JSON.parse(JSON.stringify(ctx.rates));
   assert.equal(rates.standard.event, 1 / 500);
   assert.equal(rates.patreon.event, 1 / 500);
+});
+
+test('event ticket help distinguishes the land and fishing spawn rates', async () => {
+  const ctx = vm.createContext({
+    user: { event_ticket: 1 }, eventOpen: true, EVENT_SPAWN_ODDS: 500, EVENT_FISH_SPAWN_ODDS: 750,
+    EVENT_EMBED_COLOR: 1, EmbedBuilder, eventLinkRow: null, eventLinkNotice: '',
+    halloweenEvent: { name: 'Event', endsAt: '2026-12-30T00:00:00Z', ticketPrice: 100, premierballPrice: 50,
+      emojis: { ticket: 'ticket', endDate: 'date', pokecoin: 'coin', premierball: 'ball' } },
+    message: { reply: async (payload) => payload },
+  });
+  const branch = extract(indexSource, 'const ticketStatus = user.event_ticket', '\nasync function getUsernameById');
+  vm.runInContext(`async function help() { ${branch.slice(0, branch.lastIndexOf('}'))} }`, ctx);
+  const embed = (await ctx.help()).embeds[0].toJSON();
+  assert.match(embed.description, /land encounters have a base \*\*1 in 500\*\* event spawn chance/);
+  assert.match(embed.description, /fishing encounters have a base \*\*1 in 750\*\* chance/);
 });
 
 test('specific help lookup matches command names, subcommands, and aliases', () => {
@@ -8370,21 +8479,26 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     rolls = [chance, 0.5, 0, 1];
     return ctx.rollSpawn(pool, 'user', pool === 'water' ? rod : null, options);
   };
-  rolls = [1 / 500 - 1e-10, 0];
+  const eventOdds = (pool) => pool === 'water' ? 750 : 500;
+  const eventChance = (pool, role = 0, patreon = 0, bonus = false, incense = false) =>
+    ctx.getEventSpawnChance(role, patreon, bonus, incense, ctx.INCENSE_BOOST, pool);
+  rolls = [1 / 750 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).id, 1);
+  rolls = [1 / 750, 0.5, 1];
+  assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, undefined);
   rolls = [1 / 500 - 1e-10, 0];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, true);
   rolls = [1 / 500, 0.5, 1];
   assert.equal(ctx.rollSpawn('land', 'user').isEventSpawn, undefined);
-  rolls = [ctx.getEventSpawnChance(5) - 1e-10, 0];
+  rolls = [eventChance('water', 5) - 1e-10, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 1);
-  rolls = [ctx.getEventSpawnChance(5), 0.5, 0.1, 0.001];
+  rolls = [eventChance('water', 5), 0.5, 0.1, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod, { roleChanceBoost: 5 }).id, 4);
   assert.equal(fishEvent(0.52).id, 2);
   assert.deepEqual(selectedWeights, [1 / 0.95, 1]);
   bonusActive = true;
-  assert.equal(eventAt(1.25 / 500 - 1e-12).isEventSpawn, true);
-  assert.equal(eventAt(1.25 / 500 + 1e-12).isEventSpawn, undefined);
+  assert.equal(eventAt(1.25 / 750 - 1e-12).isEventSpawn, true);
+  assert.equal(eventAt(1.25 / 750 + 1e-12).isEventSpawn, undefined);
   const boundary = 1.25 / (1.25 + 0.95);
   assert.equal(fishEvent(boundary - 1e-8).id, 1);
   assert.equal(fishEvent(boundary + 1e-8).id, 2);
@@ -8409,10 +8523,10 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     assert.equal(tierPerks.eventShinyPct, eventPct, `${tier} event perk`);
     assert.equal(tierPerks.shinyRatePct, ordinaryPct, `${tier} ordinary shiny perk`);
     assert.equal(tierPerks.shinyCharms, charm, `${tier} shiny charms`);
-    const eventChance = ctx.getEventSpawnChance(0, eventPct);
     for (const pool of ['land', 'water']) {
-      assert.equal(eventAt(eventChance - 1e-12, pool).isEventSpawn, true, `${tier} ${pool} event below threshold`);
-      assert.equal(eventAt(eventChance + 1e-12, pool).isEventSpawn, undefined, `${tier} ${pool} event above threshold`);
+      const threshold = eventChance(pool, 0, eventPct);
+      assert.equal(eventAt(threshold - 1e-12, pool).isEventSpawn, true, `${tier} ${pool} event below threshold`);
+      assert.equal(eventAt(threshold + 1e-12, pool).isEventSpawn, undefined, `${tier} ${pool} event above threshold`);
     }
     fishEvent(0);
     const weight = baseline * (tier ? 2 : 1) * (1 + eventPct / 100) / (1 - charm / 100);
@@ -8421,14 +8535,15 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
     const ordinaryChance = ctx.getChanceFromFlooredOdds(
       rod.baseShinyRate * (1 + ordinaryPct / 100) / (1 - charm / 100)
     );
-    rolls = [eventChance, 0.5, ordinaryChance - 1e-10];
+    const fishEventChance = eventChance('water', 0, eventPct);
+    rolls = [fishEventChance, 0.5, ordinaryChance - 1e-10];
     assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, true, `${tier} ordinary shiny below threshold`);
-    rolls = [eventChance, 0.5, ordinaryChance + 1e-10];
+    rolls = [fishEventChance, 0.5, ordinaryChance + 1e-10];
     assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false, `${tier} ordinary shiny above threshold`);
   }
   tierPerks = configuredPerks.tiers.legendary;
   bonusActive = true;
-  const globalBoostEventChance = ctx.getEventSpawnChance(0, tierPerks.eventShinyPct, true);
+  const globalBoostEventChance = eventChance('water', 0, tierPerks.eventShinyPct, true);
   rolls = [globalBoostEventChance - 1e-12, 0];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isEventSpawn, true);
   rolls = [globalBoostEventChance + 1e-12, 0.5, 1];
@@ -8455,13 +8570,13 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   assert.ok(Math.abs(selectedWeights[0] - baseline * 1.05) < 1e-12);
   incense = true;
   for (const pool of ['land', 'water']) {
-    assert.equal(eventAt(1.1 / 500 - 1e-12, pool).isEventSpawn, true);
-    assert.equal(eventAt(1.1 / 500 + 1e-12, pool).isEventSpawn, undefined);
+    assert.equal(eventAt(1.1 / eventOdds(pool) - 1e-12, pool).isEventSpawn, true);
+    assert.equal(eventAt(1.1 / eventOdds(pool) + 1e-12, pool).isEventSpawn, undefined);
   }
   ctx.INCENSE_BOOST = 1.2;
-  assert.equal(eventAt(1.15 / 500).isEventSpawn, true);
+  assert.equal(eventAt(1.15 / 750).isEventSpawn, true);
   ctx.INCENSE_BOOST = 1.1;
-  assert.equal(eventAt(1.1 / 500 - 1e-12, 'water', { catchbot: true }).isEventSpawn, undefined);
+  assert.equal(eventAt(1.1 / 750 - 1e-12, 'water', { catchbot: true }).isEventSpawn, undefined);
   fishEvent(0);
   assert.ok(Math.abs(selectedWeights[0] - baseline * 1.1) < 1e-12);
   incense = false;
@@ -8476,8 +8591,8 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   incense = true;
   pokeradar = true;
   bonusActive = true;
-  const boostedChance = ctx.getEventSpawnChance(5, 30, true, true);
   for (const pool of ['land', 'water']) {
+    const boostedChance = eventChance(pool, 5, 30, true, true);
     assert.equal(eventAt(boostedChance - 1e-12, pool, { roleChanceBoost: 5 }).isEventSpawn, true);
     assert.equal(eventAt(boostedChance + 1e-12, pool, { roleChanceBoost: 5 }).isEventSpawn, undefined);
   }
@@ -8494,7 +8609,7 @@ test('checklist shiny bonus weights only eligible event spawns', () => {
   bonusActive = false;
 
   // A non-event encounter above the base event threshold stays non-shiny.
-  rolls = [1 / 500 + 1e-10, 0.5, 0.001];
+  rolls = [1 / 750 + 1e-10, 0.5, 0.001];
   assert.equal(ctx.rollSpawn('water', 'user', rod).isShiny, false);
   ticket = false;
   bonusActive = true;

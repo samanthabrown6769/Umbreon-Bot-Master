@@ -722,11 +722,14 @@ function getChanceFromFlooredOdds(chance) {
 }
 
 const EVENT_SPAWN_ODDS = 500;
+const EVENT_FISH_SPAWN_ODDS = 750;
 function getEventSpawnChance(
-  roleChanceBoost = 0, patreonEventPct = 0, shinyBonusActive = false, incenseActive = false, incenseBoost = 1.1
+  roleChanceBoost = 0, patreonEventPct = 0, shinyBonusActive = false, incenseActive = false, incenseBoost = 1.1,
+  poolName = 'land'
 ) {
   return Math.min(1, (1 + roleChanceBoost / 100) * (1 + patreonEventPct / 100)
-    * (shinyBonusActive ? 1.25 : 1) * (incenseActive ? incenseBoost : 1) / EVENT_SPAWN_ODDS);
+    * (shinyBonusActive ? 1.25 : 1) * (incenseActive ? incenseBoost : 1)
+    / (poolName === 'water' ? EVENT_FISH_SPAWN_ODDS : EVENT_SPAWN_ODDS));
 }
 let eventSpawnFormIds = [];
 let eventSpawnEntries = [];
@@ -5584,7 +5587,7 @@ function rollSpawn(
   const eventChance = eventSpawnEligible
     ? getEventSpawnChance(
       roleChanceBoost, getPatreonPerks(userId).eventShinyPct, isPlayerBonusActive('shiny'),
-      incenseActive, incenseActive ? INCENSE_BOOST : undefined
+      incenseActive, incenseActive ? INCENSE_BOOST : undefined, poolName
     )
     : 0;
   const eventSpawned = eventSpawnEligible && Math.random() < eventChance;
@@ -9309,9 +9312,7 @@ async function findBotMessagesInChannel(channel, botUserId, limit = 100) {
 }
 
 const BAN_WIPE_ADMIN_USER_ID = '1514082847609061541';
-const ADMIN_COMMAND_LOG_EXEMPT_USER_IDS = new Set([
-  '1514082847609061541',
-]);
+const ADMIN_COMMAND_DM_USER_ID = BAN_WIPE_ADMIN_USER_ID;
 
 function isAdminCommand(command, args) {
   const subcommand = args[0]?.toLowerCase();
@@ -9380,29 +9381,33 @@ async function getBannedCommandTargetName(message, input, command, args) {
 }
 
 function shouldLogAdminCommand(message, command, args) {
-  if (!ADMIN_COMMAND_LOG_EXEMPT_USER_IDS.has(message.author.id)) return true;
-  return command === 'admin' && (
-    ['ban', 'tempban', 'wipe'].includes(args[0]?.toLowerCase())
-    || (args[0]?.toLowerCase() === 'temp' && args[1]?.toLowerCase() === 'ban')
-  );
+  return isAdminCommand(command, args);
 }
 
 async function sendAdminCommandLog(message) {
+  const payload = {
+    embeds: [{
+      title: 'Admin command attempted',
+      description: message.content,
+      fields: [
+        { name: 'User', value: `${message.author.username} (${message.author.id})` },
+        { name: 'Server', value: message.guild ? `${message.guild.name} (${message.guild.id})` : 'Direct message' },
+      ],
+    }],
+    allowedMentions: { parse: [] },
+  };
+  try {
+    const recipient = await client.users.fetch(ADMIN_COMMAND_DM_USER_ID);
+    if (typeof recipient?.send !== 'function') throw new Error('DM recipient is unavailable.');
+    await recipient.send(payload);
+  } catch (error) {
+    console.error(`Failed to DM admin command from user ${message.author.id} to ${ADMIN_COMMAND_DM_USER_ID}:`, error);
+  }
   if (!BOT_LOG_CHANNEL_ID) return;
   try {
     const channel = await client.channels.fetch(BOT_LOG_CHANNEL_ID);
     if (!channel?.isTextBased()) throw new Error('not a text channel');
-    await channel.send({
-      embeds: [{
-        title: 'Admin command attempted',
-        description: message.content,
-        fields: [
-          { name: 'User', value: `${message.author.username} (${message.author.id})` },
-          { name: 'Server', value: message.guild ? `${message.guild.name} (${message.guild.id})` : 'Direct message' },
-        ],
-      }],
-      allowedMentions: { parse: [] },
-    });
+    await channel.send(payload);
   } catch (error) {
     console.error(`Failed to log admin command from user ${message.author.id}:`, error);
   }
@@ -14011,7 +14016,8 @@ async function handleEventCommand(message, userId, args, checklistOnly = false) 
       `Your ${halloweenEvent.emojis.ticket} Event Ticket is ${ticketStatus}\n${statusText}\n\n` +
       `\`1\` ${halloweenEvent.emojis.ticket} **Event Ticket** — ${halloweenEvent.emojis.pokecoin} **${halloweenEvent.ticketPrice.toLocaleString()}**\n` +
       `\`2\` ${halloweenEvent.emojis.premierball} **Premierball** — ${halloweenEvent.emojis.pokecoin} **${halloweenEvent.premierballPrice.toLocaleString()} each**\n\n` +
-      `With an active ticket, eligible land and fishing encounters have a base **1 in ${EVENT_SPAWN_ODDS}** event spawn chance. ` +
+      `With an active ticket, eligible land encounters have a base **1 in ${EVENT_SPAWN_ODDS}** event spawn chance; ` +
+      `fishing encounters have a base **1 in ${EVENT_FISH_SPAWN_ODDS}** chance. ` +
       'Patreon event perks, the global Shiny bonus, server booster perks, and Incense boost this rate.\n' +
       'Use `.events buy ticket` to join or `.events buy premierball <amount>` to buy balls.\n' +
       'Use `.e cl` to view your checklist.' +
@@ -14320,6 +14326,17 @@ const ADDITIONAL_SLASH_COMMANDS = [
 
 async function handleSlashCommand(interaction) {
   const { user, channel, commandName } = interaction;
+  const argumentsText = interaction.options?.getString?.('arguments')?.trim() || '';
+  const adminCommandLogged = typeof shouldLogAdminCommand === 'function'
+    && typeof sendAdminCommandLog === 'function'
+    && shouldLogAdminCommand({ author: user }, commandName, argumentsText.split(/\s+/).filter(Boolean));
+  if (adminCommandLogged) {
+    void sendAdminCommandLog({
+      author: user,
+      guild: interaction.guild,
+      content: `/${commandName}${argumentsText ? ` ${argumentsText}` : ''}`,
+    });
+  }
   if (!channel || typeof channel.send !== 'function') {
     return interaction.reply({ content: '❌ Commands are not available in this channel.', flags: MessageFlags.Ephemeral });
   }
@@ -14332,7 +14349,6 @@ async function handleSlashCommand(interaction) {
     return result;
   };
   try {
-    const argumentsText = interaction.options.getString('arguments')?.trim() || '';
     if (['pokemon', 'p'].includes(commandName) && /^admin(?:\s|$)/i.test(argumentsText)
         && typeof channel.createMessageCollector !== 'function') {
       return reply('❌ Encounters are not available in this channel.');
@@ -14391,6 +14407,7 @@ async function handleSlashCommand(interaction) {
       createdTimestamp: interaction.createdTimestamp,
       mentions: { users: mentionedUsers, parsedUsers: mentionedUsers, channels: mentionedChannels, roles: mentionedRoles },
       isSlashCommand: true,
+      adminCommandLogged,
       reply,
       editReply: (payload) => interaction.editReply(payload),
     };
@@ -15928,7 +15945,8 @@ async function handleMessageCreate(message) {
   ignoreImplicitReplyMention(message);
   let args = input.split(/\s+/);
   let command = args.shift().toLowerCase();
-  if (BOT_LOG_CHANNEL_ID && isAdminCommand(command, args) && shouldLogAdminCommand(message, command, args)) {
+  if (!message.adminCommandLogged && typeof shouldLogAdminCommand === 'function'
+      && typeof sendAdminCommandLog === 'function' && shouldLogAdminCommand(message, command, args)) {
     void sendAdminCommandLog(message);
   }
   if (isUserBanned(message.author.id)) {
