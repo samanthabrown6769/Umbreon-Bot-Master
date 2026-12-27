@@ -844,9 +844,6 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
   ],
   partials: [Partials.Channel],
-  rest: {
-    globalRequestsPerSecond: 5,
-  },
 });
 
 const USER_BUTTON_CLICK_GAP_MS = Number(process.env.USER_BUTTON_CLICK_GAP_MS) || 1000;
@@ -6146,10 +6143,13 @@ function getReleaseLockLimit(userId) {
   return BASE_RELEASE_LOCK_LIMIT + getPatreonPerks(userId).releaseLocks;
 }
 
-function getReleaseLockCount(userId) {
-  const speciesLockCount = getLockedReleaseCategories(userId)
+function getReleaseLockCount(userId, categories = getLockedReleaseCategories(userId), categoryIds = null) {
+  const speciesLockCount = categories
     .filter((category) => /^(species:\d+|exact:\d+:(base|shiny|golden))$/i.test(category)).length;
-  const categoryIds = getCategoryLockedCatchIds(userId);
+  if (!categories.length) {
+    return db.prepare('SELECT COUNT(*) AS count FROM catches WHERE user_id = ? AND is_locked = 1').get(userId).count;
+  }
+  categoryIds ||= getCategoryLockedCatchIds(userId, categories);
   const individualLockCount = db.prepare('SELECT id FROM catches WHERE user_id = ? AND is_locked = 1').all(userId)
     .filter((row) => !categoryIds.has(row.id)).length;
   return speciesLockCount + individualLockCount;
@@ -6178,9 +6178,8 @@ function getLockedReleaseCategories(userId) {
     .all(userId).map((row) => row.category);
 }
 
-function getCategoryLockedCatchIds(userId) {
+function getCategoryLockedCatchIds(userId, categories = getLockedReleaseCategories(userId)) {
   const ids = new Set();
-  const categories = getLockedReleaseCategories(userId);
   if (!categories.length) return ids;
   const catches = getReleaseLockCatches(userId);
   for (const category of categories) {
@@ -6191,14 +6190,17 @@ function getCategoryLockedCatchIds(userId) {
 
 // Keeps newly caught Pokémon of a locked category protected from release.
 function syncReleaseCategoryLocks(userId) {
-  const ids = [...getCategoryLockedCatchIds(userId)];
-  if (!ids.length) return;
+  const categories = getLockedReleaseCategories(userId);
+  const categoryIds = getCategoryLockedCatchIds(userId, categories);
+  const ids = [...categoryIds];
+  if (!ids.length) return { categories, ids: categoryIds };
   for (let offset = 0; offset < ids.length; offset += 500) {
     const chunk = ids.slice(offset, offset + 500);
     db.prepare(
       `UPDATE catches SET is_locked = 1 WHERE user_id = ? AND is_locked = 0 AND id IN (${chunk.map(() => '?').join(', ')})`
     ).run(userId, ...chunk);
   }
+  return { categories, ids: categoryIds };
 }
 
 function getReleaseProtectionReason(pokemon, { manual = false } = {}) {
@@ -12006,9 +12008,10 @@ async function runMegaChamberGauntlet(message, userId, config) {
             `and ${EMOJIS.pokecoin} **${reward.coins.toLocaleString()} PokéCoins**! ` +
             `${formatMegaChamberSacrifices(reward.remainingSacrifices, getChamberRequirement(config, userId))} remain.`
           );
+          const rewardStone = [MEGA_STONE_EMOJIS[reward.stone], reward.stone].filter(Boolean).join(' ');
           resultSummary =
-            `🎉 **Victory!**\n` +
-            `Earned **1x ${stoneLabel(reward.stone)}** and ${EMOJIS.pokecoin} **${reward.coins.toLocaleString()} PokéCoins**.\n` +
+            `🎉 Victory!\n` +
+            `Earned **1x ${rewardStone}** and **${EMOJIS.pokecoin} ${reward.coins.toLocaleString()} PokéCoins.**\n` +
             `${formatMegaChamberSacrifices(reward.remainingSacrifices, getChamberRequirement(config, userId))} remain.`;
           resultSummary += collectScatteredBattleCoins(userId, field, log);
         }
@@ -14293,7 +14296,11 @@ async function handleSlashEncounter(interaction) {
       }
     }
     if (Date.now() - (patreonTierSyncedAt.get(user.id) || 0) > 600000) {
-      await getPatreonTier(user.id);
+      try {
+        await getPatreonTier(user.id);
+      } catch (error) {
+        console.error(`Failed to sync Patreon role before /${commandName} for user ${user.id}:`, error);
+      }
     }
     const sendSpawn = (payload) => interaction.editReply(payload);
     return await (commandName === 'pokemon' || commandName === 'p'
@@ -14747,7 +14754,22 @@ function syncPatreonTier(userId, roles) {
   return tier;
 }
 
-async function getPatreonTier(userId, user = getUser(userId)) {
+async function getPatreonTier(userId, user = getUser(userId), force = false) {
+  const key = `${userId}:${force}`;
+  const pending = patreonTierSyncs.get(key);
+  if (pending) return pending;
+  const sync = fetchPatreonTier(userId, user, force);
+  patreonTierSyncs.set(key, sync);
+  try {
+    return await sync;
+  } finally {
+    if (patreonTierSyncs.get(key) === sync) patreonTierSyncs.delete(key);
+  }
+}
+
+const patreonTierSyncs = new Map();
+
+async function fetchPatreonTier(userId, user, force) {
   const override = user.patreon_granted_tier || PATREON_TIER_OVERRIDES[userId];
   if (override) {
     const tier = syncPatreonTier(userId, new Set());
@@ -14763,7 +14785,7 @@ async function getPatreonTier(userId, user = getUser(userId)) {
       : fallback;
   }
   try {
-    const member = await guild.members.fetch({ user: userId, force: true });
+    const member = await guild.members.fetch({ user: userId, force });
     const tier = syncPatreonTier(userId, member.roles.cache);
     return tier
       ? { key: tier.key, name: `${EMOJIS[tier.key]} ${tier.name} Patron` }
@@ -15809,11 +15831,12 @@ async function announceMarketListings(message, listings) {
   }
   return { configured: true, failures };
 }
-const USER_COMMAND_GAP_MS = Number(process.env.USER_COMMAND_GAP_MS) || 1000;
-const GLOBAL_COMMANDS_PER_10S = Number(process.env.GLOBAL_COMMANDS_PER_10S) || 40;
+const USER_COMMAND_GAP_MS = Number(process.env.USER_COMMAND_GAP_MS) || 250;
+const GLOBAL_COMMANDS_PER_10S = Number(process.env.GLOBAL_COMMANDS_PER_10S) || 100;
 const COMMAND_CADENCE_WINDOW_MS = 5 * 60 * 1000;
 const COMMAND_CADENCE_TOLERANCE_MS = 10;
 const lastCommandAt = new Map();
+const lastCommandThrottleNoticeAt = new Map();
 const commandCadenceByUser = new Map();
 let globalWindowStart = 0;
 let globalWindowCount = 0;
@@ -15899,8 +15922,9 @@ function isCommandThrottled(userId) {
     globalWindowStart = now;
     globalWindowCount = 0;
   }
-  if (++globalWindowCount > GLOBAL_COMMANDS_PER_10S) return true;
   if (now - (lastCommandAt.get(userId) || 0) < USER_COMMAND_GAP_MS) return true;
+  if (globalWindowCount >= GLOBAL_COMMANDS_PER_10S) return true;
+  globalWindowCount += 1;
   lastCommandAt.set(userId, now);
   if (lastCommandAt.size > 5000) {
     for (const [id, at] of lastCommandAt) if (now - at > 60000) lastCommandAt.delete(id);
@@ -16024,8 +16048,7 @@ async function handleMessageCreate(message) {
     return message.reply(`${message.author.username} is permanently banned from the game`);
   }
   if (isCommandThrottled(message.author.id)) {
-    if (message.isSlashCommand) return message.reply('⏳ Please wait before using another command.');
-    return;
+    return replyCommandThrottle(message);
   }
   const bannedTargetName = await getBannedCommandTargetName(message, input, command, args);
   if (bannedTargetName) {
@@ -16135,7 +16158,11 @@ async function handleMessageCreate(message) {
   try {
     // Keep the stored Patreon tier fresh (at most every 10 minutes per user).
     if (Date.now() - (patreonTierSyncedAt.get(userId) || 0) > 600000) {
-      await getPatreonTier(userId);
+      try {
+        await getPatreonTier(userId);
+      } catch (error) {
+        console.error(`Failed to sync Patreon role before command "${command}" for user ${userId}:`, error);
+      }
     }
 
     if (command === 'research') {
@@ -16518,7 +16545,7 @@ async function handleMessageCreate(message) {
 
       const targetUser = message.mentions.users.first() || message.author;
       const targetId = targetUser.id;
-      const userTier = (await getPatreonTier(targetId, getUser(targetId))).name;
+      const userTier = (await getPatreonTier(targetId, getUser(targetId), true)).name;
       const user = getUser(targetId);
       const PT = '<:patreontoken:1581300228869333003>';
       const baseEmbed = (color) => new EmbedBuilder().setColor(color).setAuthor({
@@ -18521,7 +18548,7 @@ async function handleMessageCreate(message) {
       }
       // Re-sync the Patreon role from the main server so the check works in any server.
       try {
-        await getPatreonTier(userId);
+        await getPatreonTier(userId, getUser(userId), true);
       } catch (error) {
         console.error(`Could not refresh Patreon tier for channel boost check (user ${userId}):`, error);
       }
@@ -19565,7 +19592,7 @@ async function handleMessageCreate(message) {
           throw error;
         }
         const targetData = getUser(targetId);
-        const tier = await getPatreonTier(targetId, targetData);
+        const tier = await getPatreonTier(targetId, targetData, true);
         const perks = getPatreonPerks(targetId);
         const monthly = tier.key ? PATREON_TIER_PERKS[tier.key].monthly : null;
         const monthlyEmojis = {
@@ -23667,8 +23694,7 @@ async function handleMessageCreate(message) {
         const wantsShiny = variantMatch?.[1].toLowerCase() === 'shiny';
         const wantsGolden = Boolean(variantMatch) && !wantsShiny;
         const baseQuery = variantMatch ? variantMatch[2].trim() : query;
-        const buddyMatches = findUserPokemonMatches(buddyProfileOwnerId, baseQuery)
-          .filter((pokemon) => pokemon.ever_buddy);
+        const buddyMatches = findUserPokemonMatches(buddyProfileOwnerId, baseQuery, { everBuddy: true });
         const buddyMatch = variantMatch
           ? buddyMatches.find((pokemon) => wantsShiny ? pokemon.is_shiny && !pokemon.is_golden : pokemon.is_golden)
           : buddyMatches.find((pokemon) => !pokemon.is_shiny && !pokemon.is_golden) || buddyMatches[0];
@@ -23683,15 +23709,6 @@ async function handleMessageCreate(message) {
         if (!pokemon) {
           return message.reply(`The buddy profile for **${query}** is no longer available.`);
         }
-        let abilities;
-        try {
-          abilities = await fetchPokemonAbilities(pokemon.form_id || pokemon.pokemon_id);
-        } catch (error) {
-          console.error(`Failed to load ability data for catch ${pokemon.id}:`, error);
-          return message.reply('❌ Ability data could not be loaded right now. Please try again later.');
-        }
-        const standardAbilities = abilities.filter((ability) => !ability.hidden);
-        const currentAbility = pokemon.ability || standardAbilities[0]?.name;
         const levelStart = pokemon.level === 1 ? 0 : pokemon.level ** 2 * 75;
         const nextLevelAt = experienceForNextLevel(pokemon.level);
         const expProgress = pokemon.level >= 100
@@ -23730,37 +23747,41 @@ async function handleMessageCreate(message) {
           ? getGoldenSpriteUrl(pokemon.species_id, pokemon.slug)
           : getPokemonShowdownSprite(pokemon.slug, Boolean(pokemon.is_shiny), null)
             || (pokemon.is_shiny ? pokemon.shiny_sprite || pokemon.sprite : pokemon.sprite);
-        const profileEmbed = new EmbedBuilder()
-          .setColor(0x3498db)
-          .setTitle(
-            `${getRarityEmojis(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny), Boolean(pokemon.is_golden))} ` +
-            `${buddyProfileAdminView ? `<@${buddyProfileOwnerId}>'s` : `${message.author.username}'s`} ` +
-            `${pokemon.display_name || pokemon.name}`
-          )
-          .setDescription(
-            `**Level:** ${pokemon.level}\n` +
-            `**Held Item:** ${pokemon.held_item ? `${itemEmoji} **${pokemon.held_item}**` : 'None'}\n` +
-            `**Friendship:** 💖 ${pokemon.friendship ?? 0}/255\n` +
-            (evolutionRoute.length ? `**Evolves:** ${evolutionRoute.join(' • ')}\n` : '') + '\n' +
-            `**Ability**\nCurrent: **${currentAbility || 'Unknown'}**\n\n` +
-            `**Type**\n${typeLabel}\n\n` +
-            `**${expProgress}**\n${expBar}\n\n` +
-            `**Pokémon IVs**\n` +
-            `\`ATK\` ${ivValue(pokemon.atk_iv)}  \`DEF\` ${ivValue(pokemon.def_iv)}\n` +
-            `\`SPA\` ${ivValue(pokemon.spa_iv)}  \`SPD\` ${ivValue(pokemon.spdef_iv)}\n` +
-            `\`HP\` ${ivValue(pokemon.hp_iv)}  \`SPE\` ${ivValue(pokemon.spd_iv)}\n\n` +
-            `**Pokémon EVs [${EV_STATS.reduce((sum, stat) => sum + (pokemon[`ev_${stat}`] || 0), 0)}/${EV_TOTAL_LIMIT}]**\n` +
-            `\`ATK\` ${pokemon.ev_atk || 0}  \`DEF\` ${pokemon.ev_def || 0}  \`HP\` ${pokemon.ev_hp || 0}  ` +
-            `\`SPA\` ${pokemon.ev_spa || 0}  \`SPD\` ${pokemon.ev_spdef || 0}  \`SPE\` ${pokemon.ev_spe || 0}\n\n` +
-            `**Pokémon Stats**\n` +
-            `⚔️ \`Atk\` **${pokemon.atk}**  🛡️ \`Def\` **${pokemon.def}**\n` +
-            `✨ \`SpA\` **${pokemon.spa}**  🛡️ \`SpD\` **${pokemon.spdef}**\n` +
-            `❤️ \`HP\` **${pokemon.max_hp}**  ⚡ \`Spe\` **${pokemon.spd}**`
-          )
-          .setFooter({
-            text: `${pokemon.display_name || pokemon.name} Level: ${pokemon.level} • Total EXP: ${pokemon.experience.toLocaleString()}`,
-          });
-        if (profileImage) profileEmbed.setImage(profileImage);
+        const buildProfileEmbed = (currentAbility) => {
+          const embed = new EmbedBuilder()
+            .setColor(0x3498db)
+            .setTitle(
+              `${getRarityEmojis(pokemon.rarity, pokemon.name, Boolean(pokemon.is_shiny), Boolean(pokemon.is_golden))} ` +
+              `${buddyProfileAdminView ? `<@${buddyProfileOwnerId}>'s` : `${message.author.username}'s`} ` +
+              `${pokemon.display_name || pokemon.name}`
+            )
+            .setDescription(
+              `**Level:** ${pokemon.level}\n` +
+              `**Held Item:** ${pokemon.held_item ? `${itemEmoji} **${pokemon.held_item}**` : 'None'}\n` +
+              `**Friendship:** 💖 ${pokemon.friendship ?? 0}/255\n` +
+              (evolutionRoute.length ? `**Evolves:** ${evolutionRoute.join(' • ')}\n` : '') + '\n' +
+              `**Ability**\nCurrent: **${currentAbility}**\n\n` +
+              `**Type**\n${typeLabel}\n\n` +
+              `**${expProgress}**\n${expBar}\n\n` +
+              `**Pokémon IVs**\n` +
+              `\`ATK\` ${ivValue(pokemon.atk_iv)}  \`DEF\` ${ivValue(pokemon.def_iv)}\n` +
+              `\`SPA\` ${ivValue(pokemon.spa_iv)}  \`SPD\` ${ivValue(pokemon.spdef_iv)}\n` +
+              `\`HP\` ${ivValue(pokemon.hp_iv)}  \`SPE\` ${ivValue(pokemon.spd_iv)}\n\n` +
+              `**Pokémon EVs [${EV_STATS.reduce((sum, stat) => sum + (pokemon[`ev_${stat}`] || 0), 0)}/${EV_TOTAL_LIMIT}]**\n` +
+              `\`ATK\` ${pokemon.ev_atk || 0}  \`DEF\` ${pokemon.ev_def || 0}  \`HP\` ${pokemon.ev_hp || 0}  ` +
+              `\`SPA\` ${pokemon.ev_spa || 0}  \`SPD\` ${pokemon.ev_spdef || 0}  \`SPE\` ${pokemon.ev_spe || 0}\n\n` +
+              `**Pokémon Stats**\n` +
+              `⚔️ \`Atk\` **${pokemon.atk}**  🛡️ \`Def\` **${pokemon.def}**\n` +
+              `✨ \`SpA\` **${pokemon.spa}**  🛡️ \`SpD\` **${pokemon.spdef}**\n` +
+              `❤️ \`HP\` **${pokemon.max_hp}**  ⚡ \`Spe\` **${pokemon.spd}**`
+            )
+            .setFooter({
+              text: `${pokemon.display_name || pokemon.name} Level: ${pokemon.level} • Total EXP: ${pokemon.experience.toLocaleString()}`,
+            });
+          if (profileImage) embed.setImage(profileImage);
+          return embed;
+        };
+        const profileEmbed = buildProfileEmbed(pokemon.ability || 'Loading...');
         const profileButtons = new ActionRowBuilder().addComponents(
           new ButtonBuilder()
             .setCustomId('buddy-info:view-moves')
@@ -23779,6 +23800,19 @@ async function handleMessageCreate(message) {
           embeds: [profileEmbed],
           components: [profileButtons],
         });
+        let abilityChanged = false;
+        if (!pokemon.ability) {
+          void fetchPokemonAbilities(pokemon.form_id || pokemon.pokemon_id).then((abilities) => {
+            if (abilityChanged) return;
+            const currentAbility = abilities.find((ability) => !ability.hidden)?.name || 'Unknown';
+            return infoMessage.edit({ embeds: [buildProfileEmbed(currentAbility)] });
+          }, (error) => {
+            console.error(`Failed to load ability data for catch ${pokemon.id}:`, error);
+            if (!abilityChanged) return infoMessage.edit({ embeds: [buildProfileEmbed('Unknown')] });
+          }).catch((error) => {
+            console.error(`Failed to update ability data for buddy profile catch ${pokemon.id}:`, error);
+          });
+        }
         const collector = infoMessage.createMessageComponentCollector({
           componentType: ComponentType.Button,
           time: 60_000,
@@ -23919,6 +23953,7 @@ async function handleMessageCreate(message) {
                 : result.error === 'pokemon_not_found'
                   ? 'This Pokémon is no longer in your storage.'
                   : `✅ **${pokemon.name}** now has **${result.ability}**. Used 1 ${choice.emoji} ${choice.itemName}.`;
+            if (!result.error) abilityChanged = true;
             await selection.update({ content: response, components: [] });
             abilityCollector.stop('changed');
           });
@@ -29451,7 +29486,7 @@ async function handleMessageCreate(message) {
     }
 
     if (command === 'release') {
-      syncReleaseCategoryLocks(userId);
+      const releaseLocks = syncReleaseCategoryLocks(userId);
       const subcommand = args[0]?.toLowerCase();
       if (subcommand === 'lock' || subcommand === 'unlock') {
         const query = args.slice(1).join(' ').trim();
@@ -29555,7 +29590,7 @@ async function handleMessageCreate(message) {
 
       if (subcommand === 'view-locks') {
         if (args.length !== 1) return message.reply(`Usage: \`${PREFIX}release view-locks\`.`);
-        const lockedCategories = getLockedReleaseCategories(userId);
+        const lockedCategories = releaseLocks.categories;
         const locked = db.prepare(`
           SELECT catches.id, catches.pokemon_id, catches.name, catches.rarity,
             catches.is_shiny, catches.is_golden, pokemon_forms.species_id
@@ -29565,7 +29600,7 @@ async function handleMessageCreate(message) {
           ORDER BY catches.id DESC
         `).all(userId);
         if (!locked.length && !lockedCategories.length) return message.reply('🔓 You do not have any locked Pokémon.');
-        const categoryIds = getCategoryLockedCatchIds(userId);
+        const categoryIds = releaseLocks.ids;
         const entries = lockedCategories.map((category) =>
           `${releaseCategoryEmoji(category)}\`${getReleaseLockCategoryLabel(category)}\``
         );
@@ -29579,7 +29614,7 @@ async function handleMessageCreate(message) {
         const lines = entries.slice(0, 20).map((entry, index) => `${String(index + 1).padStart(2, '0')}.) ${entry}`);
         const remaining = entries.length - lines.length;
         return message.reply(
-          `🔒 **Your release locks (${getReleaseLockCount(userId)}/${getReleaseLockLimit(userId)} slots used):**\n${lines.join('\n')}` +
+          `🔒 **Your release locks (${getReleaseLockCount(userId, lockedCategories, categoryIds)}/${getReleaseLockLimit(userId)} slots used):**\n${lines.join('\n')}` +
           (remaining ? `\n…and ${remaining} more.` : '')
         );
       }
@@ -29998,9 +30033,9 @@ async function handleMessageCreate(message) {
       }
 
       if (!args.length) {
-        const lockCount = getReleaseLockCount(userId);
+        const lockCount = getReleaseLockCount(userId, releaseLocks.categories, releaseLocks.ids);
         const lockLimit = getReleaseLockLimit(userId);
-        const lockedCategoryLabels = getLockedReleaseCategories(userId)
+        const lockedCategoryLabels = releaseLocks.categories
           .map((category) =>
             `${releaseCategoryEmoji(category)}\`${getReleaseLockCategoryLabel(category)}\``
           );
@@ -32790,6 +32825,21 @@ async function handleMessageCreate(message) {
     console.error(`Command "${command}" failed:`, error);
     await message.reply('❌ Something went wrong while processing that command.').catch(() => {});
   }
+}
+
+function replyCommandThrottle(message) {
+  if (message.isSlashCommand) return message.reply('⏳ Please wait before using another command.');
+  const userId = message.author.id;
+  const now = Date.now();
+  if (now - (lastCommandThrottleNoticeAt.get(userId) || 0) < 1000) return;
+  lastCommandThrottleNoticeAt.set(userId, now);
+  if (lastCommandThrottleNoticeAt.size > 5000) {
+    for (const [id, at] of lastCommandThrottleNoticeAt) if (now - at > 60000) lastCommandThrottleNoticeAt.delete(id);
+    while (lastCommandThrottleNoticeAt.size > 5000) {
+      lastCommandThrottleNoticeAt.delete(lastCommandThrottleNoticeAt.keys().next().value);
+    }
+  }
+  return message.reply('⏳ Please wait before using another command.');
 }
 
 client.on('messageCreate', handleMessageCreate);

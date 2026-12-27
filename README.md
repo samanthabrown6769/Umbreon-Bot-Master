@@ -38,6 +38,8 @@ ADMIN_IDS=your_discord_user_id
 
 `ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs, including `426946381098254336`, also have access independently of these settings. Discord server administrator permissions alone do not grant bot-admin access.
 
+Commands use a 250 ms per-user gap and a global limit of 100 commands per 10 seconds by default. Override them with `USER_COMMAND_GAP_MS` and `GLOBAL_COMMANDS_PER_10S` if needed. Throttled commands notify the user rather than silently disappearing; repeated prefix notifications are limited to once per second per user.
+
 The bot registers these global slash commands on startup:
 
 - Encounters and trainer: `/pokemon`, `/fish`, `/balance`, `/bag`, `/daily`, `/profile`, `/stats`, `/dex`, `/pc`, `/team`, `/shop`, `/battle`, `/quest`, `/explore`
@@ -212,7 +214,7 @@ November Part 2 runs from November 25 to December 16, 2026 at 05:00 UTC. Its che
 - NPC victories grant faction members 1,000–5,000 base faction points; faction NPC Grunts grant 1,000–2,500, Admins 2,500–5,000, and Leaders 5,000–10,000. World Boss participants receive 5,000–7,500 base points on victory. Faction bonuses apply afterward.
 - `.buddy` / `.bud` / `.buddy set [shiny] <Pokémon form name|Pokédex number>` / `.buddy clear` — inspect, select any owned form by name or Pokédex number, select its shiny variant with the `shiny` prefix, or clear your buddy; the buddy card and set confirmation show its held item, stats, and IVs. Higher-rarity catches grant more EXP. Copies of the same form and variant share IVs, level, EXP, stats, HP, moves, and held item; setting one as buddy synchronizes its copies.
 - `.buddy list [exp|ivs|stats|num]` — view buddy history with one entry per form and variant, sorted by EXP by default.
-- `.buddy info <Pokémon name|Pokédex number>` — view the full profile of a Pokémon that has previously been set as a buddy, including its held item; use the Ability button to use an Ability Capsule or Ability Patch.
+- `.buddy info <Pokémon name|Pokédex number>` — view the full profile of a Pokémon that has previously been set as a buddy, including its held item; use the Ability button to use an Ability Capsule or Ability Patch. The profile is sent immediately; if the current ability is not stored, it is filled in when available.
 - Replying to a message does not select its author as a command target; explicitly mention a user or provide their ID when targeting them.
 - `.ability` / `.ab` — browse all abilities; `.ability <Pokémon name|Pokédex number>` lists that Pokémon's abilities, and `.ability <ability name>` shows its effect and an inline list of Pokémon that can have it, with sprite emojis where available.
 - `.buddy nickname <name|reset>` — set or clear the nickname on your current buddy; the nickname appears on its Buddy card and moves embed.

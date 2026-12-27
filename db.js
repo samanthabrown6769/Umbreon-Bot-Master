@@ -2176,6 +2176,7 @@ const getExistingPokemonFormName = db.prepare('SELECT name FROM pokemon_forms WH
 db.exec(`
   CREATE INDEX IF NOT EXISTS catches_pokemon_id_idx ON catches(pokemon_id);
   CREATE INDEX IF NOT EXISTS catches_user_pokemon_idx ON catches(user_id, pokemon_id, is_shiny, is_golden);
+  CREATE INDEX IF NOT EXISTS catches_user_buddy_idx ON catches(user_id, ever_buddy, id DESC);
 `);
 const renameExistingCatch = db.prepare('UPDATE catches SET name = ? WHERE pokemon_id = ? AND name = ?');
 const renameExistingMarketListing = db.prepare('UPDATE market SET name = ? WHERE pokemon_id = ? AND name = ?');
@@ -6244,13 +6245,14 @@ function findOwnedPokemonRows(userId, query, { newestNonTeam = false, teamFirst 
   const requestedVariant = variantMatch?.[1] || null;
   const needle = (variantMatch ? variantMatch[2] : rawQuery).trim();
   const numericDex = /^\d+$/.test(needle) ? Number(needle) : null;
+  const nameFilter = numericDex === null ? getOwnedPokemonNameFilter(needle) : { clause: '', values: [] };
   const ownedQuery = db.prepare(`
     SELECT catches.*, pokemon_forms.species_id AS form_species, pokemon_forms.slug AS form_slug,
       pokemon_forms.name AS form_name, pokemon_forms.species_name AS form_species_name,
       pokemon_forms.is_default AS form_default, pokemon_forms.rarity AS form_rarity
     FROM catches
     JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
-    WHERE catches.user_id = ? ${newestNonTeam ? 'AND catches.in_team = 0' : ''}
+    WHERE catches.user_id = ? ${newestNonTeam ? 'AND catches.in_team = 0' : ''} ${nameFilter.clause}
     ORDER BY ${newestNonTeam
       ? 'catches.id DESC'
       : teamFirst
@@ -6292,14 +6294,25 @@ function findOwnedPokemonRows(userId, query, { newestNonTeam = false, teamFirst 
         || (needleWords.includes(' ') && sortedNameWords(name) === needleWords));
     };
   }
-  if (!newestNonTeam) return ownedQuery.all(userId).filter(matches);
-  for (const row of ownedQuery.iterate(userId)) {
+  if (!newestNonTeam) return ownedQuery.all(userId, ...nameFilter.values).filter(matches);
+  for (const row of ownedQuery.iterate(userId, ...nameFilter.values)) {
     if (matches(row)) return [row];
   }
   return [];
 }
 
-function findUserPokemonMatches(userId, query) {
+function getOwnedPokemonNameFilter(query) {
+  const tokens = query.toLowerCase().match(/[a-z0-9]+/g) || [];
+  const token = tokens.sort((first, second) => second.length - first.length)[0];
+  if (!token) return { clause: '', values: [] };
+  return {
+    clause: `AND (lower(catches.name) LIKE ? OR lower(pokemon_forms.name) LIKE ?
+      OR lower(pokemon_forms.species_name) LIKE ? OR lower(pokemon_forms.slug) LIKE ?)`,
+    values: Array(4).fill(`%${token}%`),
+  };
+}
+
+function findUserPokemonMatches(userId, query, { everBuddy = false } = {}) {
   assertUserId(userId);
   if (typeof query !== 'string' || !query.trim()) {
     throw new TypeError('Pokémon name or Pokédex number is required.');
@@ -6308,15 +6321,16 @@ function findUserPokemonMatches(userId, query) {
   const dexQuery = /^\d+$/.test(normalizedQuery) ? Number(normalizedQuery) : null;
   const normalizeName = (value) => `${value || ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
   const normalizedName = normalizeName(normalizedQuery);
+  const nameFilter = dexQuery === null ? getOwnedPokemonNameFilter(normalizedQuery) : { clause: '', values: [] };
   const catches = db.prepare(`
     SELECT catches.*, pokemon_forms.species_id AS form_species,
       pokemon_forms.name AS form_name, pokemon_forms.species_name AS form_species_name,
       pokemon_forms.slug AS form_slug, pokemon_forms.is_default AS form_default
     FROM catches
     LEFT JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
-    WHERE catches.user_id = ?
+    WHERE catches.user_id = ? ${everBuddy ? 'AND catches.ever_buddy = 1' : ''} ${nameFilter.clause}
     ORDER BY catches.id DESC
-  `).all(userId);
+  `).all(userId, ...nameFilter.values);
 
   if (dexQuery !== null) {
     if (!Number.isSafeInteger(dexQuery) || dexQuery <= 0) return [];

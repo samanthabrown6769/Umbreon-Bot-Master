@@ -67,6 +67,12 @@ function setup() {
     runTurn: (context) => turn(context), runSwitchTurn: () => {},
     applyGuaranteedPveBattleWin: () => {}, getChamberIconIndex: () => 0,
     recordBattleIconTrainerWin: (_id, index) => wins.push(index),
+    completeMegaChamber: () => ({ stone: 'Gardevoirite', coins: 27750, remainingSacrifices: 63 }),
+    getChamberRequirement: () => 7, incrementUser: () => {}, recordBattleIconBattle: () => {},
+    CHAMBER_ICON_DROP_CHANCE: 0, unlockBattleIcon: () => false, advanceQuestProgress: () => [],
+    announceQuestCompletions: () => {}, trackClanActivity: () => {}, rollActivityPromoDrops: () => {},
+    collectScatteredBattleCoins: () => '', stoneLabel: (name) => `:gardevoirite: **${name}**`,
+    MEGA_STONE_EMOJIS: { Gardevoirite: ':gardevoirite:' }, EMOJIS: { pokecoin: ':pokecoin:' },
     isTransientDiscordInteractionError: (error) => error.status >= 500 || error.code === 10062,
     replyToInteractionFailure: async (_interaction, text) => failures.push(text),
     activeBattleMessage: () => 'active',
@@ -79,8 +85,9 @@ function setup() {
     ButtonStyle: { Success: 1, Danger: 2 },
   });
   vm.runInContext(extract('function reserveUserBattle(', '\nfunction activeBattleMessage('), ctx);
+  vm.runInContext(extract('function formatMegaChamberSacrifices(', '\nfunction makeMegaChamberButtons('), ctx);
   vm.runInContext(extract('async function runMegaChamberGauntlet(', '\nfunction combatStats('), ctx);
-  const start = () => ctx.runMegaChamberGauntlet({ channel: {}, reply: async () => message }, 'trainer', { key: 'test', name: 'Test' });
+  const start = (config = { key: 'test', name: 'Test' }) => ctx.runMegaChamberGauntlet({ channel: {}, reply: async () => message }, 'trainer', config);
   const click = (customId = 'chamber:move:0', { defer, edit } = {}) => {
     const interaction = {
       customId, user: { id: 'trainer' }, deferred: false,
@@ -118,6 +125,27 @@ test('Mega Chamber transitions between battles without losing the battle lock or
   assert.match(state.edits.at(-1).embeds[0].toJSON().description, /Battle 2\/3/);
   assert.equal(state.users.has('trainer'), true);
   await state.active.get('battle')(state.click());
+});
+
+test('Mega Chamber victory shows the requested reward and remaining run summary', async () => {
+  const state = setup();
+  await state.start({ key: 'gardevoir', name: 'Mega Gardevoir' });
+  for (let battle = 0; battle < 3; battle += 1) {
+    for (let opponent = 0; opponent < 3; opponent += 1) {
+      await state.active.get('battle')(state.click());
+    }
+    if (battle < 2) await state.active.get('battle')(state.click('chamber:continue'));
+  }
+  const embed = state.edits.at(-1).embeds[0].toJSON();
+  assert.equal(embed.title, 'Mega Chamber Gauntlet: Mega Gardevoir');
+  assert.equal(embed.description,
+    '🎉 Victory!\n' +
+    'Earned **1x :gardevoirite: Gardevoirite** and **:pokecoin: 27,750 PokéCoins.**\n' +
+    '63/7 sacrifices — **9 runs ready** remain.');
+  assert.equal(embed.footer.text, 'Mega Chamber cleared!');
+  assert.equal(state.edits.at(-1).components.length, 0);
+  assert.equal(state.active.has('battle'), false);
+  assert.equal(state.users.has('trainer'), false);
 });
 
 test('Mega Chamber processing errors release the user and transient Discord errors keep the battle retryable', async () => {

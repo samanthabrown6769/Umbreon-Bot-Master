@@ -817,7 +817,7 @@ test('admin buddy info dispatches to the requested user profile', async () => {
     isBotAdmin: () => true, PREFIX: '.', console, EmbedBuilder, ActionRowBuilder,
     ButtonBuilder, ButtonStyle, ComponentType, EMOJIS: {}, EV_STATS: [], EV_TOTAL_LIMIT: 510,
     db: { prepare: () => ({ get: (id) => id === targetId }) },
-    findUserPokemonMatches: (owner, query) => { lookups.push([owner, query]); return [pokemon]; },
+    findUserPokemonMatches: (owner, query, options) => { lookups.push([owner, query, options.everBuddy]); return [pokemon]; },
     getUserBuddy: (owner, id) => owner === targetId && id === pokemon.id ? pokemon : null,
     fetchPokemonAbilities: async () => [], experienceForNextLevel: () => 0,
     getPatreonPerks: () => ({}), getEvolutionRoute: () => [], getPokemonShowdownSprite: () => null,
@@ -825,7 +825,7 @@ test('admin buddy info dispatches to the requested user profile', async () => {
     message: { author: { id: 'admin', username: 'Admin' }, mentions: { users: new Collection() },
       reply: async (payload) => {
         replies.push(payload);
-        return { createMessageComponentCollector: () => ({ on: () => {} }) };
+        return { createMessageComponentCollector: () => ({ on: () => {} }), edit: async () => {} };
       } },
   });
   const admin = extract(indexSource, '    adminCommands: if (command', "\n    if (command === 'worldboss'");
@@ -833,7 +833,7 @@ test('admin buddy info dispatches to the requested user profile', async () => {
     "\n    if (command === 'faction'");
   vm.runInContext(`async function run() { ${admin}\n${buddy}\n}`, ctx);
   await ctx.run();
-  assert.deepEqual(lookups, [[targetId, 'mega-mewtwo-y']]);
+  assert.deepEqual(lookups, [[targetId, 'mega-mewtwo-y', true]]);
   assert.match(replies[0].embeds[0].toJSON().title, /1258056251967930409.*Mega Mewtwo Y/);
   assert.deepEqual(replies[0].components[0].toJSON().components.map((button) => button.custom_id),
     ['buddy-info:view-moves']);
@@ -841,7 +841,7 @@ test('admin buddy info dispatches to the requested user profile', async () => {
   ctx.command = 'admin';
   ctx.args = ['buddy', 'info', `<@${targetId}>`, 'mega-mewtwo-y'];
   await ctx.run();
-  assert.deepEqual(lookups.at(-1), [targetId, 'mega-mewtwo-y']);
+  assert.deepEqual(lookups.at(-1), [targetId, 'mega-mewtwo-y', true]);
   assert.equal(replies.length, 2);
 
   ctx.command = 'admin';
@@ -1101,8 +1101,10 @@ test('slash encounters use the shared locks, cooldowns and interaction response'
   ctx.isCommandThrottled = () => false;
   ctx.getPatreonTier = async () => { throw new Error('sync failed'); };
   ctx.console = { error: () => {} };
+  encounters[1].options.onEnd();
+  ctx.fishCooldowns.clear();
   await ctx.handleSlashEncounter(makeInteraction('fish'));
-  assert.match(sent.at(-1), /could not be started/);
+  assert.deepEqual(sent.at(-1), { content: 'water' });
 });
 
 test('slash registration adds the selected commands without replacing other commands', async () => {
