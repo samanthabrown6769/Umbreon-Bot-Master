@@ -5926,12 +5926,13 @@ const PLAYER_BONUSES = Object.freeze({
   fish: { label: 'Golden Fishing spawns', emoji: '<:goldenrod:1558856912655876246>', short: 'Golden Fishing' },
   hatch: { label: '2x Egg Hatch rate', emoji: '<:pokeegg:1581300234447753338>', short: 'Egg Hatch rate' },
   icon: { label: '+25% Trainer Icon rates', emoji: '⚔️', short: 'Trainer Icon rates' },
+  promo: { label: '+25% Promo item drop & Promo Egg rates', emoji: '<:promo:1586769662530551899>', short: 'Promo' },
 });
 const PLAYER_BONUS_ALIASES = Object.freeze({
   swap: 'swap', swaps: 'swap', shiny: 'shiny', checklist: 'shiny', cl: 'shiny',
   wb: 'wb', boss: 'wb', worldboss: 'wb', dxp: 'dxp', exp: 'dxp', xp: 'dxp', doubleexp: 'dxp',
   fish: 'fish', fishing: 'fish', golden: 'fish', hatch: 'hatch', egg: 'hatch', eggs: 'hatch',
-  icon: 'icon', icons: 'icon', trainer: 'icon',
+  icon: 'icon', icons: 'icon', trainer: 'icon', promo: 'promo',
 });
 const EVENT_VOUCHER_ITEM = 'Event Voucher';
 const VOUCHER_BONUS_MS = 20 * 60 * 1000;

@@ -116,6 +116,8 @@ All `.excl` views show Pokémon sprites inline when usable, or names otherwise; 
 
 A buddy with Flame Body or Magma Armor doubles Egg catch progress. With the global hatch bonus active, this becomes 4× progress per catch and other hatch perks cannot add further progress; team members that are not the buddy do not provide this ability boost. Every active Egg-hatch promo automatically enables the global 2× Egg Hatch rate and 2× EXP bonus, shown in `.bo` without spending Event Vouchers. The EXP bonus applies to catches and Egg hatches and takes priority over personal Double XP Tickets, which are not consumed while it is active.
 
+The global Promo bonus adds 25% to promo item drop odds from catches, fishing, battles, and Egg hatches, and to the Golden promo Pokémon's Egg hatch odds (1-in-1,000 becomes 1-in-800). It does not boost ordinary Golden Egg hatches or change Egg catch progress. Use `.bo a promo` to activate it for two hours with five Event Vouchers; it can also be selected by the random 20-minute activation. Promo item boosts stack multiplicatively with Incense, Golden Patreon, and clan Promo Rate perks.
+
 `.excl fish` lists the Fishing-exclusive Shiny and Golden Pokémon. `.excl catchbot` lists CatchBot-exclusive Golden Aron and Swablu, with a 1-in-250,000 base chance per CatchBot encounter, increased by 2.5% per Luck level up to 25%.
 
 Use `.unlock` to check special catch and Egg-hatch Pokémon requirements: Keldeo requires Cobalion, Terrakion, and Virizion in your box; Genesect requires an Ancient Fossil. Phione and Manaphy are Egg-exclusive.

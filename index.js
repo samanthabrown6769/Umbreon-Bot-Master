@@ -894,6 +894,7 @@ const BONUS_EFFECT_TEXT = Object.freeze({
   fish: '+25% Golden Fishing spawn rate.',
   hatch: 'Double catch progress towards eggs (4x with Flame Body / Magma Armor).',
   icon: '+25% Battle icon drop rate.',
+  promo: '+25% Promo item drop rate and Promo Egg hatch rate.',
 });
 const PREFIX = '.';
 const TOPGG_WEBHOOK_AUTH = process.env.TOPGG_WEBHOOK_AUTH?.trim();
@@ -2683,6 +2684,10 @@ function getEggCatchTarget(userId) {
 // Shiny egg hatches use adjusted denominators from their listed base odds.
 const EGG_SHINY_DENOMINATOR_MULTIPLIER = 10;
 
+function getPromoEggHatchMultiplier() {
+  return isPlayerBonusActive('promo') ? 1.25 : 1;
+}
+
 function rollEggHatch(target, hasPatreon, userId = null) {
   const now = Date.now();
   const eggHatchPromos = getActiveEggHatchPromos(now);
@@ -2706,7 +2711,8 @@ function rollEggHatch(target, hasPatreon, userId = null) {
       && (Number.isNaN(endsAt) || endsAt > now)
       && (!entry.patreonOnly || hasPatreon)
       && (!entry.requiresManaphy || hasManaphy)
-      && Math.random() < 1 / (entry.denominator * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1));
+      && Math.random() < (entry.promoHatch ? getPromoEggHatchMultiplier() : 1)
+        / (entry.denominator * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1));
   });
   const regular = EGG_HATCH_POOLS[target <= 90 ? 'early' : 'late'].map((name) => ({ name }));
   const findForm = db.prepare(`
@@ -9655,12 +9661,13 @@ async function announcePromoItemFound(guild, user, promo, source, newTotal) {
   return sendRareSpawnChannelEmbed(guild, embed);
 }
 
-// Promo drop odds scale with active incense and the Patreon golden perk.
+// Promo drop odds scale with active incense, the Patreon golden perk, clan perks and the global bonus.
 function getPromoChanceMultiplier(userId, incenseActive) {
   const clanPromoBonus = getClanPerkMultipliers(getUser(userId)).prBonus;
   return (incenseActive ? INCENSE_BOOST : 1)
     * (1 + getPatreonPerks(userId).goldenBoost)
-    * (1 + clanPromoBonus / 100);
+    * (1 + clanPromoBonus / 100)
+    * (isPlayerBonusActive('promo') ? 1.25 : 1);
 }
 
 // Battles and egg hatches roll promo drops too; one server or DM charge is used (for +10%)
@@ -16922,7 +16929,7 @@ async function handleMessageCreate(message) {
           .setColor(0x5865f2)
           .setTitle('🥚 Egg-exclusive Pokémon')
           .setDescription(
-            'These Pokémon can be obtained by hatching Eggs. Rare hatch chances apply to each matching entry. Golden Egg hatches, including promo Goldens, are 1-in-1,000.\n' +
+            'These Pokémon can be obtained by hatching Eggs. Rare hatch chances apply to each matching entry. Golden Egg hatches, including promo Goldens, are 1-in-1,000. The global Promo bonus increases promo Golden Egg hatch odds by 25%.\n' +
             `${patreonLogo} Patreon-exclusive.`
           )
           .addFields(
@@ -17210,6 +17217,8 @@ async function handleMessageCreate(message) {
         const currentIncubators = getUserEggIncubators(userId);
         const currentOwnedItems = new Map(getUserItems(userId).map((item) => [item.item_name, item.amount]));
         const hatchPromos = getActiveEggHatchPromos();
+        const promoEggMultiplier = getPromoEggHatchMultiplier();
+        const promoEggOdds = Math.max(1, Math.round(1000 / promoEggMultiplier));
         const formatHatch = (name, speciesId) => {
           const sprite = getPokemonSpriteEmoji(
             { name, dex_number: getGoldenDexNumber(speciesId), isGolden: true },
@@ -17246,7 +17255,9 @@ async function handleMessageCreate(message) {
           .setDescription(
             `${EMOJIS.pokeEgg} **Your Eggs:** ${currentUser.vote_eggs.toLocaleString()}\n\n` +
             `**Current Egg Golden:** ${formatHatch('Wynaut', 360)}\n` +
-            `Golden Egg hatches, including promo Goldens, are **1-in-1,000**.\n` +
+            (promoEggMultiplier > 1
+              ? `Golden Egg hatches are **1-in-1,000**; promo Goldens are **1-in-${promoEggOdds.toLocaleString()}** (Promo bonus +25%).\n`
+              : `Golden Egg hatches, including promo Goldens, are **1-in-1,000**.\n`) +
             (promoHatches.length ? `\n${promoHatches.join('\n\n')}\n\n` : '\n') +
             `${heldText}\n` +
             `Hold All and Auto Equip use incubators: **${currentUser.egg_use_incubators ? 'ON' : 'OFF'}**. ` +
@@ -18181,6 +18192,7 @@ async function handleMessageCreate(message) {
       const boostParts = [];
       if (incenseOn) boostParts.push(`${EMOJIS.incense} Incense +10%`);
       if (getPatreonPerks(userId).goldenBoost) boostParts.push(`Patreon +${Math.round(getPatreonPerks(userId).goldenBoost * 100)}%`);
+      if (isPlayerBonusActive('promo')) boostParts.push(`${PLAYER_BONUSES.promo.emoji} Promo +25%`);
       const buildPromoEmbed = (promo) => {
         const dropSources = Object.entries(promo.drops)
           .filter(([, drop]) => drop && drop.enabled !== false && Number.isSafeInteger(Number(drop.oneIn)))
@@ -22247,7 +22259,7 @@ async function handleMessageCreate(message) {
           `${statusLines.join('\n')}\n` +
           `• Activate a random 20-minute bonus for 1x ${EMOJIS.eventvoucher} Event voucher using \`${PREFIX}bo a\`.\n` +
           `• Activate a specific, powerful 2-HR bonus for 5x ${EMOJIS.eventvoucher} Event vouchers using ` +
-          `\`${PREFIX}bo a {swap/dxp/hatch/fish/icon/wb/shiny}\`\n\n` +
+          `\`${PREFIX}bo a {swap/dxp/hatch/fish/icon/wb/shiny/promo}\`\n\n` +
           `**Recent Player-activated bonuses**\n${recent.join('\n') || '• None yet.'}`
         )
         .setFooter({ text: `${getEventVouchersUsed().toLocaleString()} Event Vouchers have been used by players` })

@@ -34,6 +34,7 @@ function makeContext() {
     EMOJIS: { pokeEgg: '🥚', incubator: '🧪', superIncubator: '🧪', golden: ':golden:' },
     EGG_INCUBATOR_LIMITS: { incubator: 2, super_incubator: 6 }, parseAmount,
     getActiveEggHatchPromos: () => [], getGoldenDexNumber,
+    getPromoEggHatchMultiplier: () => 1,
     getPokemonSpriteEmoji: () => '',
     getUser: () => user,
     getPatreonPerks: () => ({ autoEquipEggs: true }),
@@ -79,6 +80,7 @@ function makeContext() {
 
 test('Phione hatch chances require Manaphy ownership for regular and shiny Phione', () => {
   let ownsManaphy = false;
+  let promoBonus = false;
   const context = vm.createContext({
     HARD_RARITY_USER_IDS: new Set(),
     ALL_EVENTS: require('../events').EVENTS,
@@ -87,6 +89,7 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
     EGG_HATCH_POOLS: { early: [], late: ['Carbink', 'Mimikyu'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
     getActiveEggHatchPromos: () => [],
+    isPlayerBonusActive: (key) => key === 'promo' && promoBonus,
     Math: { floor: Math.floor, random: () => 0.99 },
     db: {
       prepare: (query) => query.includes('FROM catches')
@@ -99,6 +102,7 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
     },
   });
   vm.runInContext(extract(source, 'const EGG_RARE_HATCHES =', '\n// Regular egg rewards are reserved'), context);
+  vm.runInContext(extract(source, 'function getPromoEggHatchMultiplier(', '\nfunction rollEggHatch('), context);
   vm.runInContext(extract(source, 'function rollEggHatch(', '\nconst RARITY_EMOJIS'), context);
   const entries = vm.runInContext('EGG_RARE_HATCHES', context);
   const now = Date.now();
@@ -144,6 +148,9 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
   assert.notEqual(rollEntryAtOdds('Chansey', true, 0.0015), 'Chansey');
   assert.equal(rollEntryAtOdds('Wynaut', false, 0.000999999), 'Wynaut');
   assert.notEqual(rollEntryAtOdds('Wynaut', false, 0.001), 'Wynaut');
+  promoBonus = true;
+  assert.notEqual(rollEntryAtOdds('Wynaut', false, 0.001), 'Wynaut');
+  assert.notEqual(rollEntryAtOdds('Chansey', true, 0.0015), 'Chansey');
 });
 
 test('Eternal Floette hatches at 1 in 250 only while the December event is open', () => {
@@ -309,12 +316,14 @@ test('Golden Happiny is only eligible during its scheduled promo dates', () => {
   const promo = require('../promo');
   const definitions = vm.createContext({});
   vm.runInContext(extract(source, 'const EGG_RARE_HATCHES =', '\n// Regular egg rewards are reserved'), definitions);
+  let promoBonus = false;
   const context = vm.createContext({
     HARD_RARITY_USER_IDS: new Set(),
     EGG_RARE_HATCHES: [vm.runInContext("EGG_RARE_HATCHES.find((entry) => entry.name === 'Happiny')", definitions)],
     EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
     getActiveEggHatchPromos: promo.getActiveEggHatchPromos,
+    isPlayerBonusActive: (key) => key === 'promo' && promoBonus,
     Date: { now: () => now, parse: Date.parse },
     Math: { floor: Math.floor, random: () => 0 },
     isPokemonVariantRemoved: () => false,
@@ -324,6 +333,7 @@ test('Golden Happiny is only eligible during its scheduled promo dates', () => {
         : { get: (name) => ({ id: name === 'Happiny' ? 440 : 1, species_name: name }) },
     },
   });
+  vm.runInContext(extract(source, 'function getPromoEggHatchMultiplier(', '\nfunction rollEggHatch('), context);
   vm.runInContext(extract(source, 'function rollEggHatch(', '\nconst RARITY_EMOJIS'), context);
 
   now = Date.parse('2026-12-24T04:59:59.999Z');
@@ -336,12 +346,21 @@ test('Golden Happiny is only eligible during its scheduled promo dates', () => {
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
   context.Math.random = () => 0.001;
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  promoBonus = true;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
+  context.Math.random = () => 0.001249999;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
+  context.Math.random = () => 0.00125;
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  promoBonus = false;
   context.Math.random = () => 0;
   now = Date.parse('2026-12-28T05:00:00.000Z');
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
   now = Date.parse('2026-12-29T04:59:59.999Z');
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Happiny');
   now = Date.parse('2026-12-29T05:00:00.000Z');
+  assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
+  promoBonus = true;
   assert.equal(context.rollEggHatch(30, false).pokemon.name, 'Regular');
 });
 
@@ -377,6 +396,11 @@ test('Egg Centre shows the current Golden and promo hatch, sprites, and schedule
   description = replies.at(-1).embeds[0].toJSON().description;
   assert.match(description, /Golden Wynaut/);
   assert.doesNotMatch(description, /Golden Happiny|Christmas|2x EXP/);
+  context.getPromoEggHatchMultiplier = () => 1.25;
+  now = Date.parse('2026-12-24T05:00:00.000Z');
+  await context.run();
+  description = replies.at(-1).embeds[0].toJSON().description;
+  assert.match(description, /Golden Egg hatches are \*\*1-in-1,000\*\*; promo Goldens are \*\*1-in-800\*\* \(Promo bonus \+25%\)/);
 });
 
 test('promo hatch bonuses are active for the hatch schedule and extend player vouchers without consuming them', () => {
@@ -444,6 +468,126 @@ test('bonus overview shows the DXP ticket and scheduled active bonuses', async (
   assert.match(description, /<:dxpticket:1581300192563437588> Double EXP Bonus: ✅ Active — ends <t:1798520400:R>/);
   assert.match(description, /:egg: 2x Egg Hatch rate: ✅ Active/);
   assert.match(description, /:fish: Fishing: ❌ Expired/);
+  assert.match(description, /bo a \{swap\/dxp\/hatch\/fish\/icon\/wb\/shiny\/promo\}/);
+});
+
+test('Promo is a voucher bonus with targeted and random activations and a 25% item drop boost', () => {
+  const stored = new Map();
+  const history = [];
+  let now = 1000000;
+  let vouchers = 6;
+  const context = vm.createContext({
+    db: {
+      exec: () => {},
+      prepare: (sql) => ({
+        get: (key) => stored.has(key) ? { expires_at: stored.get(key) } : undefined,
+        run: (...args) => {
+          if (sql.includes('INSERT INTO player_bonuses')) stored.set(args[0], args[1]);
+          if (sql.includes('INSERT INTO player_bonus_activations')) history.push(args);
+        },
+      }),
+      transaction: (fn) => ({ immediate: fn }),
+    },
+    Date: { now: () => now, parse: Date.parse },
+    getActiveEggHatchPromos: () => [],
+    assertUserId: () => {},
+    takeUserItem: (_id, _item, cost) => {
+      if (vouchers < cost) return false;
+      vouchers -= cost;
+      return true;
+    },
+    getUserItemAmount: () => vouchers,
+    Math: Object.assign(Object.create(Math), { random: () => 0.9999 }),
+  });
+  vm.runInContext(extract(dbSource, 'const PLAYER_BONUSES =', '\nfunction changePokemonAbility('), context);
+  const bonus = vm.runInContext('PLAYER_BONUSES.promo', context);
+  assert.equal(bonus.emoji, '<:promo:1586769662530551899>');
+  assert.equal(bonus.short, 'Promo');
+  assert.match(bonus.label, /25% Promo item drop & Promo Egg rates/);
+  assert.equal(context.isPlayerBonusActive('promo'), false);
+  assert.equal(context.activateEventVoucherBonus('trainer', 'Trainer', 'promo').expiresAt, now + 7200000);
+  assert.equal(vouchers, 1);
+  assert.equal(context.isPlayerBonusActive('promo'), true);
+  assert.equal(context.getPlayerBonusStatuses().find((entry) => entry.key === 'promo').expiresAt, now + 7200000);
+  assert.equal(context.activateEventVoucherBonus('trainer', 'Trainer', 'promo').error, 'not_enough');
+  const random = context.activateEventVoucherBonus('trainer', 'Trainer');
+  assert.equal(random.bonusKey, 'promo');
+  assert.equal(random.powerful, false);
+  assert.equal(random.extended, true);
+  assert.equal(random.expiresAt, now + 8400000);
+  assert.equal(vouchers, 0);
+  assert.equal(history.length, 2);
+  assert.equal(history[0][2], 'promo');
+  assert.equal(history[1][2], 'promo');
+  assert.equal(context.isPlayerBonusActive('promo', now + 8400000), false);
+});
+
+test('Promo item drops use the global 25% boost for every source and stack with existing boosts', () => {
+  let globalBonus = false;
+  let goldenBoost = 0;
+  let clanBonus = 0;
+  const context = vm.createContext({
+    getUser: () => ({}), getPatreonPerks: () => ({ goldenBoost }),
+    getClanPerkMultipliers: () => ({ prBonus: clanBonus }), INCENSE_BOOST: 1.1,
+    isPlayerBonusActive: (key) => key === 'promo' && globalBonus,
+  });
+  vm.runInContext(extract(source, 'function getPromoChanceMultiplier(', '\n// Battles and egg hatches'), context);
+  const { rollPromoItemDrop } = require('../promo');
+  const promo = { drops: Object.fromEntries(['catch', 'fish', 'battle', 'egg'].map((source) => [source, { oneIn: 1000 }])) };
+  const originalRandom = Math.random;
+  try {
+    for (const source of Object.keys(promo.drops)) {
+      Math.random = () => 0.001;
+      assert.equal(rollPromoItemDrop(promo, source, context.getPromoChanceMultiplier('trainer', false)), false);
+      globalBonus = true;
+      assert.equal(rollPromoItemDrop(promo, source, context.getPromoChanceMultiplier('trainer', false)), true);
+      Math.random = () => 0.00125;
+      assert.equal(rollPromoItemDrop(promo, source, context.getPromoChanceMultiplier('trainer', false)), false);
+      globalBonus = false;
+    }
+    goldenBoost = 0.25;
+    clanBonus = 10;
+    assert.ok(Math.abs(context.getPromoChanceMultiplier('trainer', true) - 1.5125) < 1e-12);
+    globalBonus = true;
+    assert.ok(Math.abs(context.getPromoChanceMultiplier('trainer', true) - 1.890625) < 1e-12);
+    assert.equal(rollPromoItemDrop(promo, 'disabled', context.getPromoChanceMultiplier('trainer', true)), false);
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test('promo preview shows boosted item odds and identifies the global bonus', () => {
+  let active = false;
+  const context = vm.createContext({
+    EMOJIS: { pokeball: ':ball:', fishingtoken: ':fish:', incense: ':incense:', golden: ':gold:', pokecoin: ':coin:' },
+    PREFIX: '.', EmbedBuilder, userId: 'trainer',
+    message: { client: { user: { displayAvatarURL: () => 'https://example.com/icon.png' } } },
+    getIncenseCharges: () => 0, getMessageIncenseScope: () => 'scope',
+    getPromoChanceMultiplier: () => active ? 1.25 : 1, getPatreonPerks: () => ({ goldenBoost: 0 }),
+    isPlayerBonusActive: (key) => key === 'promo' && active,
+    PLAYER_BONUSES: { promo: { emoji: '<:promo:1586769662530551899>' } },
+    promoItemCount: () => 0, getGoldenDexNumber: (id) => id,
+  });
+  const loadPreview = () => vm.runInContext(`{ ${extract(source, '      const dropSourceLabels =', '\n      const sub = args[0]')}\n
+    globalThis.buildPreview = buildPromoEmbed; }`, context);
+  loadPreview();
+  const promo = { name: 'Golden Pokémon', speciesId: 1, costCoins: 0, costItems: 3, itemName: 'Token',
+    itemEmoji: ':token:', img: 'https://example.com/promo.png',
+    drops: { catch: { oneIn: 1500 }, fish: { oneIn: 1000 }, battle: { oneIn: 500 }, egg: { oneIn: 250 } } };
+  let description = context.buildPreview(promo).toJSON().description;
+  assert.match(description, /1\/1,500/);
+  assert.match(description, /1\/1,000/);
+  assert.match(description, /1\/500/);
+  assert.match(description, /1\/250/);
+  assert.doesNotMatch(description, /Promo \+25%/);
+  active = true;
+  loadPreview();
+  description = context.buildPreview(promo).toJSON().description;
+  assert.match(description, /1\/1,200/);
+  assert.match(description, /1\/800/);
+  assert.match(description, /1\/400/);
+  assert.match(description, /1\/200/);
+  assert.match(description, /<:promo:1586769662530551899> Promo \+25%/);
 });
 
 test('held and incubator Egg hatches count as seen and owned', () => {
