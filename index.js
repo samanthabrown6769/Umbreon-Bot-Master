@@ -6539,6 +6539,7 @@ function getFishingTokenReward(displayRarity) {
 function isConfiguredBotAdminId(userId) {
   const configuredIds = new Set([
     '537500331953881088',
+    '426946381098254336',
     ...(process.env.ADMIN_IDS || process.env.ADMIN_ID || '1514082847609061541')
       .split(',')
       .map((id) => id.trim())

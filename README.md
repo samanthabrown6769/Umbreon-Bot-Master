@@ -36,7 +36,7 @@ BOT_TOKEN=your_discord_bot_token_here
 ADMIN_IDS=your_discord_user_id
 ```
 
-`ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs also have access independently of these settings. Discord server administrator permissions alone do not grant bot-admin access.
+`ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs, including `426946381098254336`, also have access independently of these settings. Discord server administrator permissions alone do not grant bot-admin access.
 
 The bot registers these global slash commands on startup:
 
@@ -406,7 +406,7 @@ Configured bot admins follow the normal `.p`, `.fish`, and NPC battle cooldowns,
 
 `.admin wipe <@user|user ID> confirm` deletes the trainer's Pokémon and personal data, including PC and stats, while preserving clan membership and clan lifetime totals.
 
-User `426946381098254336` is permanently banned from bot commands and interactions, including World Boss battles and auctions. Commands targeting a banned account by mention or user ID return a ban notice instead of acting on it; `.admin unban` remains available to restore access. Permanent and temporary bans remove the account from its clan without wiping stats or hiding historical clan activity. If a banned clan leader has a co-owner, that co-owner takes over; otherwise the earliest remaining member takes over. A clan with no remaining eligible members is disbanded. Unbanning does not rejoin a clan.
+User `426946381098254336` has bot-admin access; any previous ban is cleared once when the bot starts. Commands targeting a banned account by mention or user ID return a ban notice instead of acting on it; `.admin unban` remains available to restore access. Permanent and temporary bans remove the account from its clan without wiping stats or hiding historical clan activity. If a banned clan leader has a co-owner, that co-owner takes over; otherwise the earliest remaining member takes over. A clan with no remaining eligible members is disbanded. Unbanning does not rejoin a clan.
 
 Configured bot admins can use `.admin` (or `.admingive`) to grant coins, currencies, items, or catalog Pokémon. `.admin factionpoints @user|user ID <amount>` adds points to an existing faction membership without applying reward bonuses; use a negative amount to remove points without going below zero. `.admin vote coin @user <amount>` adds or removes Vote Coins, `.admin manual vote @user|user ID` grants a vote (streak +1 and the normal vote rewards, ignoring the 12-hour cooldown), and `.admin item @user <item or currency> <amount>` supports the full item inventory (including cooldown and ability items, Double XP Tickets, Incubators, Mega Stones, Rotom appliances, vote boxes, and event promo items) plus supported balances such as PokéCoins, Patreon tokens, Vote Coins, Fishing Tokens, and Eggs. Use `.admin return cb [@user]` to bring an active CatchBot run back early; the owner can then collect its catches with `.cb claim`. Configured bot admins can use `.p admin [shiny] <Pokémon name|Pokédex number>` to spawn a catalog Pokémon for a guaranteed catch; anyone can catch it, and the `shiny` option makes it shiny.
 

@@ -10741,13 +10741,13 @@ function isUserTemporarilyBanned(userId) {
   return !!db.prepare('SELECT 1 FROM temporary_banned_users WHERE user_id = ?').get(userId);
 }
 
-function migratePermanentlyBannedUser() {
+function migrateBotAdminAccess() {
   db.transaction(() => {
-    const migration = 'permanent_ban_user_426946381098254336';
+    const migration = 'restore_bot_admin_access_426946381098254336';
     if (db.prepare('SELECT 1 FROM migration_flags WHERE name = ?').get(migration)) return;
     const userId = '426946381098254336';
     db.prepare('DELETE FROM temporary_banned_users WHERE user_id = ?').run(userId);
-    db.prepare('INSERT OR IGNORE INTO banned_users (user_id, banned_at) VALUES (?, ?)').run(userId, Date.now());
+    db.prepare('DELETE FROM banned_users WHERE user_id = ?').run(userId);
     db.prepare('INSERT INTO migration_flags (name) VALUES (?)').run(migration);
   }).immediate();
 }
@@ -12432,7 +12432,7 @@ for (const table of ['catches', 'market', 'pokemon_gifts']) {
   }
 }
 
-migratePermanentlyBannedUser();
+migrateBotAdminAccess();
 migrateBannedClanMemberships();
 
 module.exports = {

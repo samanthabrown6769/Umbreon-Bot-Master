@@ -64,6 +64,7 @@ test('only the granted trainer and bot admins can run the admin World Boss spawn
     const granted = await ctx.run(command, args, grantedUser);
     assert.match(granted, /spawned/);
     assert.match(await ctx.run(command, args, 'configured-admin'), /spawned/);
+    assert.match(await ctx.run(command, args, '426946381098254336'), /spawned/);
     assert.match(await ctx.run(command, args, 'other-user'), /Only a configured bot admin/);
   }
   assert.match(await ctx.run('admin', ['boss', 'shiny', 'gengar'], grantedUser), /Shiny Gengar Gmax.*spawned/);

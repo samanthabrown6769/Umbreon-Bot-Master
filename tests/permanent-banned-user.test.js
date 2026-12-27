@@ -15,7 +15,7 @@ function extract(source, start, end) {
   return source.slice(from, to);
 }
 
-test('the permanent ban migration supersedes the old unban and preserves other bans and player data', () => {
+test('the bot admin migration clears the old ban once and preserves other bans and player data', () => {
   const db = new Database(':memory:');
   try {
     db.exec(`
@@ -23,24 +23,28 @@ test('the permanent ban migration supersedes the old unban and preserves other b
       CREATE TABLE temporary_banned_users (user_id TEXT PRIMARY KEY, banned_at INTEGER);
       CREATE TABLE migration_flags (name TEXT PRIMARY KEY);
       CREATE TABLE catches (user_id TEXT, name TEXT);
-      INSERT INTO migration_flags VALUES ('unban_quiet_spawn_user_426946381098254336');
+      INSERT INTO migration_flags VALUES ('permanent_ban_user_426946381098254336');
       INSERT INTO temporary_banned_users VALUES ('426946381098254336', 1);
-      INSERT INTO banned_users VALUES ('other', 2);
+      INSERT INTO banned_users VALUES ('426946381098254336', 1), ('other', 2);
+      INSERT INTO temporary_banned_users VALUES ('temporary-other', 3);
       INSERT INTO catches VALUES ('426946381098254336', 'Pikachu');
     `);
     const ctx = vm.createContext({ db, Date });
     vm.runInContext(extract(dbSource, 'function unbanUser(', '\nfunction wipeUserData('), ctx);
-    ctx.migratePermanentlyBannedUser();
-    assert.equal(ctx.isUserBanned(userId), true);
+    ctx.migrateBotAdminAccess();
+    assert.equal(ctx.isUserBanned(userId), false);
     assert.equal(ctx.isUserTemporarilyBanned(userId), false);
     assert.equal(ctx.isUserBanned('other'), true);
+    assert.equal(ctx.isUserTemporarilyBanned('temporary-other'), true);
     assert.equal(db.prepare('SELECT name FROM catches').get().name, 'Pikachu');
-    const timestamp = db.prepare('SELECT banned_at FROM banned_users WHERE user_id = ?').get(userId).banned_at;
-    assert.ok(timestamp > 2);
-    ctx.migratePermanentlyBannedUser();
-    assert.equal(db.prepare('SELECT banned_at FROM banned_users WHERE user_id = ?').get(userId).banned_at, timestamp);
-    db.prepare('DELETE FROM banned_users WHERE user_id = ?').run(userId);
-    ctx.migratePermanentlyBannedUser();
+    assert.equal(db.prepare("SELECT 1 FROM migration_flags WHERE name = 'restore_bot_admin_access_426946381098254336'").get()[1], 1);
+    db.prepare('INSERT INTO banned_users VALUES (?, ?)').run(userId, 4);
+    ctx.migrateBotAdminAccess();
+    assert.equal(ctx.isUserBanned(userId), true);
+    ctx.unbanUser(userId);
+    assert.equal(ctx.isUserBanned(userId), false);
+    db.prepare('DELETE FROM migration_flags').run();
+    ctx.migrateBotAdminAccess();
     assert.equal(ctx.isUserBanned(userId), false);
   } finally { db.close(); }
 });
