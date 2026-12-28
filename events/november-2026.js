@@ -10,8 +10,8 @@ const event = {
 
   emojis: {
     ...halloween.emojis,
-    event: '🍂',
-    announcementCatch: '🍂',
+    event: '✨',
+    announcementCatch: '✨',
   },
 
   // Only one reward: the full checklist. `regular: null` disables the partial reward.

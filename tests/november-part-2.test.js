@@ -92,6 +92,44 @@ test('Winter event checklist uses its custom title without changing other event 
   assert.equal(ctx.getEventChecklistTitle(event), 'November Part 2 Event Checklist');
 });
 
+test('event embeds use sparkles instead of leaves and say the trainer claimed a reward', async () => {
+  const messages = [];
+  const user = { username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const pokemon = { id: 1, name: 'Reward', slug: 'reward', isShiny: false };
+  const ctx = vm.createContext({
+    EmbedBuilder, EVENT_EMBED_COLOR: 0x123456, halloweenEvent: nextEvent, console,
+    getAllEventAnnouncementChannels: () => [{ channel_id: 'event' }],
+    resolveAnnouncementChannels: async (rows) => rows,
+    sendToChannels: async (_channels, payload) => messages.push(payload.embeds[0].toJSON()),
+    getPokemonShowdownSprite: () => 'https://example.com/reward.png',
+  });
+  vm.runInContext(extract(indexSource, 'async function announceEventCatch(', '\nconst BOT_LOG_CHANNEL_ID'), ctx);
+  assert.equal(require('../events/halloween-2026').emojis.event, '🎃');
+  for (const configuredEvent of [previousEvent, event, nextEvent]) {
+    assert.equal(configuredEvent.emojis.event, '✨');
+    assert.equal(configuredEvent.emojis.announcementCatch, '✨');
+  }
+
+  await ctx.announceEventCatch({ id: 'guild' }, user, pokemon, {
+    added: true, matches: [{ name: 'Shiny Cubone' }], progressCount: 1, totalCount: 14,
+  });
+  assert.equal(messages[0].title, '✨ Shiny Cubone was just caught by Trainer! ✨');
+  assert.ok(!messages[0].title.includes('🍂'));
+
+  await ctx.announceEventChecklistCompletion({ id: 'guild' }, user, pokemon, 10, null, 'regular');
+  assert.equal(messages[1].author.name, 'Trainer claimed a reward!');
+  assert.equal(messages[1].author.icon_url, 'https://example.com/avatar.png');
+  assert.equal(messages[1].title, 'Event checklist reward! (10/14 caught)');
+  assert.match(messages[1].description, /Trainer claimed a 🏆 \*\*Reward\*\*!/);
+  assert.doesNotMatch(messages[1].description, /Event completed/);
+
+  await ctx.announceEventChecklistCompletion({ id: 'guild' }, user, pokemon, 14);
+  assert.equal(messages[2].author.name, 'Trainer claimed a reward!');
+  assert.equal(messages[2].title, 'Event checklist reward! (14/14 caught)');
+  assert.match(messages[2].description, /• ✨ Event completed: Shiny Cubone/);
+  assert.ok(!messages[2].description.includes('🍂'));
+});
+
 test('missed Floette checklist credit is applied once without changing existing progress', () => {
   const db = new Database(':memory:');
   try {

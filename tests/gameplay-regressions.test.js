@@ -9696,6 +9696,10 @@ test('new event checklists post once per configured channel and retry failures',
     extract(indexSource, 'let eventChecklistAnnouncementInProgress =', '\nasync function announceEventCatch('),
     ctx
   );
+  vm.runInContext(
+    extract(indexSource, 'function getEventChecklistTitle(', '\nlet eventChecklistAnnouncementInProgress'),
+    ctx
+  );
   db.prepare('DELETE FROM event_checklist_announcement_events').run();
   eventOpen = true;
   await ctx.sendEventChecklistAnnouncements();
@@ -9745,6 +9749,7 @@ test('a completed event reward is granted once and announces the claim', async (
     getUserEventProgress: () => new Set(['one']), getUserEventCatchCounts: () => new Map(),
     isEventOpen: () => true, createEventLinkRow: () => null,
     getPokemonFormBySlug: () => ({ id: 1, name: 'Reward' }),
+    isPokemonVariantRemoved: () => false,
     updateUser: (id, fields) => db.prepare('UPDATE users SET event_gold_claimed=? WHERE id=?').run(fields.event_gold_claimed, id),
     saveCatch: (id, pokemon) => db.prepare('INSERT INTO rewards VALUES (?,?)').run(id, pokemon.name),
     announceEventChecklistCompletion: async () => { announcements += 1; },

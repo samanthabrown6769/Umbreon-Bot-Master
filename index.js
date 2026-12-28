@@ -9295,9 +9295,7 @@ async function announceEventChecklistCompletion(guild, user, rewardPokemon, prog
     const embed = new EmbedBuilder()
       .setColor(EVENT_EMBED_COLOR)
       .setAuthor({
-        name: rewardTier === 'full'
-          ? `${user.username} completed the ${halloweenEvent.emojis.event}`
-          : `${user.username} claimed an ${halloweenEvent.emojis.event} reward`,
+        name: `${user.username} claimed a reward!`,
         iconURL: user.displayAvatarURL(),
       })
       .setTitle(`Event checklist reward! (${progressCount}/${halloweenEvent.pokemon.length} caught)`)
