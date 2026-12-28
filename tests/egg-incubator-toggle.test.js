@@ -588,6 +588,13 @@ test('promo preview shows boosted item odds and identifies the global bonus', ()
   assert.match(description, /1\/400/);
   assert.match(description, /1\/200/);
   assert.match(description, /<:promo:1586769662530551899> Promo \+25%/);
+  const jirachi = require('../promo').getActivePromos(Date.parse('2026-12-30T05:00:00.000Z'))[0];
+  const preview = context.buildPreview(jirachi).toJSON();
+  assert.equal(preview.title, '✨ New Years Promo! ✨');
+  assert.match(preview.description, /<:9385:1587156042385588255> \*\*Golden Jirachi\*\*/);
+  assert.match(preview.description, /<:goldenstar:1581424865620135947> Golden Star/);
+  assert.match(preview.description, /January 5, 2027 at 05:00 UTC/);
+  assert.equal(preview.thumbnail.url, 'https://graphics.tppcrpg.net/xy/golden/385M.gif');
 });
 
 test('held and incubator Egg hatches count as seen and owned', () => {

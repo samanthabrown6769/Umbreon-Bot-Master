@@ -5,6 +5,7 @@ const { EventEmitter } = require('events');
 const path = require('path');
 const { execFile } = require('child_process');
 const { CLONE_FORM_IDS } = require('./remove-clone-pokemon');
+const { createDiscordRestMonitor } = require('./discord-rest-monitor');
 
 function rebuildPokemonDatabaseFiles() {
   execFile(process.execPath, [path.join(__dirname, 'scripts', 'build-pokemon-database.js')], (error) => {
@@ -89,6 +90,7 @@ function startTopggWebhook() {
 
 const {
   ActionRowBuilder,
+  ApplicationCommand,
   ApplicationCommandOptionType,
   ApplicationCommandType,
   AttachmentBuilder,
@@ -834,6 +836,15 @@ function refreshCurrentEvent() {
 }
 refreshCurrentEvent();
 
+function getDiscordRestRequestsPerSecond(value) {
+  if (value === undefined || value.trim() === '') return 8;
+  const limit = Number(value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 9) {
+    throw new TypeError('DISCORD_REST_REQUESTS_PER_SECOND must be an integer from 1 to 9.');
+  }
+  return limit;
+}
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -844,6 +855,7 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
   ],
   partials: [Partials.Channel],
+  rest: { globalRequestsPerSecond: getDiscordRestRequestsPerSecond(process.env.DISCORD_REST_REQUESTS_PER_SECOND) },
 });
 
 const USER_BUTTON_CLICK_GAP_MS = Number(process.env.USER_BUTTON_CLICK_GAP_MS) || 1000;
@@ -3023,6 +3035,7 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   jirachi: {
     normal: '<:385:1562188371575570532>',
     shiny: '<:1385:1562188369969291295>',
+    golden: '<:9385:1587156042385588255>',
   },
   keldeo: {
     normal: '<:647:1562188368207421610>',
@@ -6545,9 +6558,9 @@ function getFishingTokenReward(displayRarity) {
 }
 
 function isConfiguredBotAdminId(userId) {
+  if (userId === '426946381098254336') return false;
   const configuredIds = new Set([
     '537500331953881088',
-    '426946381098254336',
     ...(process.env.ADMIN_IDS || process.env.ADMIN_ID || '1514082847609061541')
       .split(',')
       .map((id) => id.trim())
@@ -9651,7 +9664,7 @@ async function announcePromoItemFound(guild, user, promo, source, newTotal) {
       `${promo.itemEmoji} **${name}** just found a ${promo.itemEmoji} **${promo.itemName}**!\n\n` +
       `• ${source === 'fish' ? EMOJIS.fishingtoken : EMOJIS.pokeball} Source: **${sourceLabel}**\n` +
       `• ${promo.itemEmoji} Current total: **${newTotal}x**\n` +
-      `• 🎁 Collect **${promo.costItems}** of them and type ${PREFIX}promo claim to redeem a ${EMOJIS.golden} **${promo.name}**!`
+      `• 🎁 Collect **${promo.costItems}** of them and type ${PREFIX}promo claim to redeem a ${promo.emoji || EMOJIS.golden} **${promo.name}**!`
     )
     .setThumbnail(promo.img)
     .setFooter({
@@ -9706,7 +9719,7 @@ async function announcePromoClaim(guild, user, promo) {
     })
     .setDescription(
       `**${name}** spent ${EMOJIS.pokecoin} **${promo.costCoins.toLocaleString()}** and **${promo.costItems}x ${promo.itemEmoji}**!\n` +
-      `**${name}** claimed a ${EMOJIS.golden} **${promo.name}**!`
+      `**${name}** claimed a ${promo.emoji || EMOJIS.golden} **${promo.name}**!`
     )
     .setImage(promo.img)
     .setFooter({ text: `Current Promo leaves on: ${promo.endsAtFooter}` })
@@ -15940,25 +15953,18 @@ function isCommandThrottled(userId) {
 }
 
 // Logs Discord REST usage per route every 30s to help find request floods.
-const restRouteCounts = new Map();
-client.rest.on('response', (request) => {
-  const key = `${request.method} ${request.route}`;
-  restRouteCounts.set(key, (restRouteCounts.get(key) || 0) + 1);
+const discordRestMonitor = createDiscordRestMonitor({
+  onRestartScheduled: () => {
+    void client.destroy().catch((error) => console.error('[rate] Failed to disconnect after rate limit:', error));
+  },
+  onRestart: () => {
+    console.warn('[rate] Exiting for the hosting provider to restart the bot.');
+    process.exit(1);
+  },
 });
-client.rest.on('rateLimited', (rateLimit) => {
-  console.warn(
-    `[rate] Discord REST rate limit: ${rateLimit.method} ${rateLimit.route}; ` +
-    `retrying in ${rateLimit.retryAfter}ms${rateLimit.global ? ' (global)' : ''}.`
-  );
-});
-setInterval(() => {
-  const total = [...restRouteCounts.values()].reduce((a, b) => a + b, 0);
-  if (total > 100) {
-    const top = [...restRouteCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-    console.warn(`[rate] ${total} Discord REST calls/30s. Top:`, top);
-  }
-  restRouteCounts.clear();
-}, 30000).unref();
+client.rest.on('response', discordRestMonitor.response);
+client.rest.on('rateLimited', discordRestMonitor.rateLimited);
+setInterval(discordRestMonitor.report, 30000).unref();
 
 function preventUnrequestedMentionNotifications(options) {
   if (!options || typeof options !== 'object' || options.keepMentions) return;
@@ -18174,7 +18180,7 @@ async function handleMessageCreate(message) {
         .setTitle(`🎉 Promo Claimed: ${promo.name}!`)
         .setDescription(
           `You exchanged **${promo.costCoins.toLocaleString()} PokéCoins** and ` +
-          `**${promo.costItems}x ${promo.itemEmoji} ${promo.itemName}** for a ${EMOJIS.golden} **${promo.name}**!\n\n` +
+          `**${promo.costItems}x ${promo.itemEmoji} ${promo.itemName}** for a ${promo.emoji || EMOJIS.golden} **${promo.name}**!\n\n` +
           `• Species: **${form.species_name}** [#${getGoldenDexNumber(form.species_id)}]\n` +
           '• Level: **1**\n' +
           `• Added directly to your ${PREFIX}box!`
@@ -18205,15 +18211,15 @@ async function handleMessageCreate(message) {
             name: 'Special Golden Promotionals',
             iconURL: message.client.user.displayAvatarURL(),
           })
-          .setTitle(`✨ ${promo.name} Promo! ✨`)
+          .setTitle(`✨ ${promo.promoName || `${promo.name} Promo`}! ✨`)
           .setDescription(
-            `**Current Promo:** ${EMOJIS.golden} **${promo.name}** [#${getGoldenDexNumber(promo.speciesId)}]\n` +
+            `**Current Promo:** ${promo.emoji || EMOJIS.golden} **${promo.name}** [#${getGoldenDexNumber(promo.speciesId)}]\n` +
             `**Cost:** ${EMOJIS.pokecoin} **${promo.costCoins.toLocaleString()}** & ` +
             `**${promo.costItems}x ${promo.itemEmoji} ${promo.itemName}**\n\n` +
             `You have **${promoItemCount(promo)}x ${promo.itemEmoji} ${promo.itemName}**. You can obtain them from:\n` +
             `${dropSources.join('\n')}\n` +
             (boostParts.length ? `*Your odds include: ${boostParts.join(' • ')}*\n` : '') + `\n` +
-            `🎁 **To purchase ${EMOJIS.golden} ${promo.name}**, press Claim below or type ${PREFIX}promo claim\n` +
+            `🎁 **To purchase ${promo.emoji || EMOJIS.golden} ${promo.name}**, press Claim below or type ${PREFIX}promo claim\n` +
             `• **Available until:** 📅 ${promo.endsAtText}`
           )
           .setThumbnail(promo.img)
@@ -32934,8 +32940,45 @@ function scheduleCatchbotReminder(userId, runningUntil) {
   catchbotReminderTimers.set(userId, timer);
 }
 
+function normalizeSlashCommandOptions(options) {
+  return (options || []).map((option) => ({
+    ...option,
+    autocomplete: option.autocomplete ?? false,
+    ...(option.options ? { options: normalizeSlashCommandOptions(option.options) } : {}),
+  }));
+}
+
+function slashCommandMatches(existing, command) {
+  if (existing.description !== command.description) return false;
+  if (!ApplicationCommand.optionsEqual(
+    normalizeSlashCommandOptions(existing.options), normalizeSlashCommandOptions(command.options), true
+  )) return false;
+  const rawPermissions = existing.defaultMemberPermissions?.bitfield
+    ?? existing.defaultMemberPermissions ?? existing.default_member_permissions;
+  const existingPermissions = rawPermissions == null ? null : String(rawPermissions);
+  const permissions = command.defaultMemberPermissions ?? null;
+  if (existingPermissions !== permissions) return false;
+  const contexts = existing.contexts ?? [];
+  if (command.contexts) return contexts.length === command.contexts.length
+    && command.contexts.every((context) => contexts.includes(context));
+  return !contexts.length || (contexts.length === 3
+    && [InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel]
+      .every((context) => contexts.includes(context)));
+}
+
 async function registerEncounterSlashCommands(application) {
   const registered = new Set();
+  let existingCommands;
+  try {
+    existingCommands = await application.commands.fetch();
+  } catch (error) {
+    console.error('Failed to fetch global slash commands; skipping registration to preserve existing commands:', error);
+    return;
+  }
+  const existingByName = new Map();
+  for (const command of existingCommands.values()) {
+    if (command.type === ApplicationCommandType.ChatInput) existingByName.set(command.name, command);
+  }
   for (const command of [
     {
       name: 'pokemon',
@@ -32993,30 +33036,39 @@ async function registerEncounterSlashCommands(application) {
     })),
   ]) {
     try {
-      const created = await application.commands.create(command);
+      const existing = existingByName.get(command.name);
+      let current = existing;
+      if (!existing) {
+        current = await application.commands.create(command);
+        console.log(`Registered global /${command.name}.`);
+      } else if (!slashCommandMatches(existing, command)) {
+        const updates = { ...command };
+        if (!command.contexts && existing.contexts?.length) {
+          updates.contexts = [
+            InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel,
+          ];
+        }
+        if (command.defaultMemberPermissions === undefined) updates.defaultMemberPermissions = null;
+        current = await application.commands.edit(existing.id, updates);
+        console.log(`Updated global /${command.name}.`);
+      }
       if (command.name === 'pokemon' || command.name === 'fish') {
-        slashEncounterCommandIds.set(command.name, created.id);
+        slashEncounterCommandIds.set(command.name, current.id);
       }
       registered.add(command.name);
-      console.log(`Registered global /${command.name}.`);
     } catch (error) {
       console.error(`Failed to register /${command.name}:`, error);
     }
   }
-  try {
-    const commands = await application.commands.fetch();
-    for (const command of commands.values()) {
-      const replacement = { p: 'pokemon', f: 'fish' }[command.name];
-      if (command.type !== ApplicationCommandType.ChatInput || !replacement || !registered.has(replacement)) continue;
-      try {
-        await application.commands.delete(command.id);
-        console.log(`Removed legacy global /${command.name}.`);
-      } catch (error) {
-        console.error(`Failed to remove legacy global /${command.name}:`, error);
-      }
+  for (const command of existingCommands.values()) {
+    const replacement = { p: 'pokemon', f: 'fish' }[command.name];
+    if (command.type !== ApplicationCommandType.ChatInput || !replacement || !registered.has(replacement)) continue;
+    try {
+      await application.commands.delete(command.id);
+      console.log(`Removed legacy global /${command.name}.`);
+    } catch (error) {
+      console.error(`Failed to remove legacy global /${command.name}:`, error);
     }
-  } catch (error) {
-    console.error('Failed to inspect legacy global slash commands:', error);
   }
 }
 

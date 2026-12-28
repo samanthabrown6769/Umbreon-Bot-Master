@@ -755,7 +755,7 @@ test('upcoming event Golden and Silver/Shadow rewards remain visible alongside n
 
 test('dex promos include configured promotions independently of their schedule', () => {
   const { getDexPromos } = require('../promo');
-  assert.deepEqual(getDexPromos().map((promo) => promo.name), ['Golden Groudon', 'Golden Delibird']);
+  assert.deepEqual(getDexPromos().map((promo) => promo.name), ['Golden Groudon', 'Golden Delibird', 'Golden Jirachi']);
 });
 
 test('dex search resolves upcoming Goldens and special forms by name and number', async () => {
@@ -798,6 +798,8 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
   for (const [slug, args] of [
     ['groudon', ['golden', 'groudon']],
     ['delibird', [String(getGoldenDexNumber(225))]],
+    ['jirachi', ['golden', 'jirachi']],
+    ['jirachi', [String(getGoldenDexNumber(385))]],
     ['happiny', ['golden', 'happiny']],
     ['timburr', ['golden', 'timburr']],
     ['timburr', [String(getGoldenDexNumber(532))]],
@@ -816,7 +818,7 @@ test('dex search resolves upcoming Goldens and special forms by name and number'
     context.args = args;
     const result = await context.search();
     assert.equal(result.selectedPokemon.slug, slug);
-    if (['groudon', 'delibird', 'happiny', 'timburr'].includes(slug)) assert.equal(result.goldenEntry, true);
+    if (['groudon', 'delibird', 'jirachi', 'happiny', 'timburr'].includes(slug)) assert.equal(result.goldenEntry, true);
     if (slug === 'greninja-ash') assert.equal(result.shinyEntry, true);
   }
   context.args = ['shiny', 'silver', 'lapras'];

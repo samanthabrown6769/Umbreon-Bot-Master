@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const Database = require('better-sqlite3');
 const {
-  ActionRowBuilder, ApplicationCommandManager, ApplicationCommandOptionType, ApplicationCommandType, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, EmbedBuilder, InteractionContextType, MessageFlags, MessageMentions, PermissionsBitField,
+  ActionRowBuilder, ApplicationCommand, ApplicationCommandManager, ApplicationCommandOptionType, ApplicationCommandType, ButtonBuilder, ButtonStyle, ChannelType, Collection, ComponentType, EmbedBuilder, InteractionContextType, MessageFlags, MessageMentions, PermissionsBitField,
 } = require('discord.js');
 const battle = require('../battle-effects');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI } = require('../boxes');
@@ -1111,9 +1111,9 @@ test('slash registration adds the selected commands without replacing other comm
   const commands = [];
   const removed = [];
   const ids = new Map();
-  const ctx = vm.createContext({ console, ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType, slashEncounterCommandIds: ids });
+  const ctx = vm.createContext({ console, ApplicationCommand, ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType, slashEncounterCommandIds: ids });
   vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
-  vm.runInContext(extract(indexSource, 'async function registerEncounterSlashCommands(', "\nclient.once('clientReady'"), ctx);
+  vm.runInContext(extract(indexSource, 'function normalizeSlashCommandOptions(', "\nclient.once('clientReady'"), ctx);
   await ctx.registerEncounterSlashCommands({
     commands: {
       create: async (command) => { commands.push(command); return { id: `${command.name}-id` }; },
@@ -1175,11 +1175,11 @@ test('failed slash registration keeps the corresponding old command', async () =
   const removed = [];
   const errors = [];
   const ctx = vm.createContext({
-    ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType, slashEncounterCommandIds: new Map(),
+    ApplicationCommand, ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType, slashEncounterCommandIds: new Map(),
     console: { log: () => {}, error: (...args) => errors.push(args) },
   });
   vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
-  vm.runInContext(extract(indexSource, 'async function registerEncounterSlashCommands(', "\nclient.once('clientReady'"), ctx);
+  vm.runInContext(extract(indexSource, 'function normalizeSlashCommandOptions(', "\nclient.once('clientReady'"), ctx);
   await ctx.registerEncounterSlashCommands({
     commands: {
       create: async (command) => {
@@ -1195,6 +1195,67 @@ test('failed slash registration keeps the corresponding old command', async () =
   });
   assert.deepEqual(removed, ['old-f']);
   assert.match(errors[0][0], /Failed to register \/pokemon/);
+});
+
+test('slash registration only fetches once and writes new or changed commands', async () => {
+  const calls = [];
+  const existing = new Map();
+  const ids = new Map();
+  const errors = [];
+  const ctx = vm.createContext({
+    ApplicationCommand, ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType,
+    slashEncounterCommandIds: ids, console: { log: () => {}, error: (...args) => errors.push(args) },
+  });
+  vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
+  vm.runInContext(extract(indexSource, 'function normalizeSlashCommandOptions(', "\nclient.once('clientReady'"), ctx);
+  const store = (command, id = command.name) => {
+    const saved = { ...command, id, type: ApplicationCommandType.ChatInput };
+    if (command.defaultMemberPermissions !== undefined) saved.defaultMemberPermissions = command.defaultMemberPermissions;
+    if (!command.contexts) saved.contexts = [InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel];
+    existing.set(id, saved);
+    return saved;
+  };
+  const commands = {
+    fetch: async () => { calls.push('fetch'); return existing; },
+    create: async (command) => { calls.push(`create:${command.name}`); return store(command); },
+    edit: async (id, command) => { calls.push(`edit:${id}`); return store(command, id); },
+    delete: async (id) => { calls.push(`delete:${id}`); existing.delete(id); },
+  };
+  await ctx.registerEncounterSlashCommands({ commands });
+  const initialCreates = calls.filter((call) => call.startsWith('create:')).length;
+  assert.ok(initialCreates > 50);
+  assert.equal(calls[0], 'fetch');
+  assert.equal(calls.filter((call) => call === 'fetch').length, 1);
+  assert.equal(ids.get('pokemon'), 'pokemon');
+  assert.equal(ids.get('fish'), 'fish');
+  calls.length = 0;
+  existing.get('pokemon').options[0].autocomplete = false;
+  await ctx.registerEncounterSlashCommands({ commands });
+  assert.deepEqual(calls, ['fetch']);
+
+  existing.get('pokemon').description = 'outdated';
+  existing.get('fish').options[0].description = 'outdated';
+  existing.get('admin').contexts = [InteractionContextType.Guild, InteractionContextType.BotDM];
+  existing.get('admin').defaultMemberPermissions = null;
+  existing.get('balance').defaultMemberPermissions = '0';
+  existing.get('balance').contexts = [InteractionContextType.Guild];
+  existing.set('old-p', { id: 'old-p', name: 'p', type: ApplicationCommandType.ChatInput });
+  existing.set('other', { id: 'other', name: 'other', type: ApplicationCommandType.ChatInput });
+  await ctx.registerEncounterSlashCommands({ commands });
+  assert.deepEqual(calls, ['fetch', 'fetch', 'edit:pokemon', 'edit:fish', 'edit:balance', 'edit:admin', 'delete:old-p']);
+  assert.equal(existing.get('admin').defaultMemberPermissions, '0');
+  assert.deepEqual(Array.from(existing.get('admin').contexts), [InteractionContextType.Guild]);
+  assert.equal(existing.get('balance').defaultMemberPermissions, null);
+  assert.deepEqual(Array.from(existing.get('balance').contexts), [
+    InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel,
+  ]);
+  assert.equal(existing.has('other'), true);
+  assert.deepEqual(errors, []);
+  calls.length = 0;
+  commands.fetch = async () => { throw new Error('Discord unavailable'); };
+  await ctx.registerEncounterSlashCommands({ commands });
+  assert.deepEqual(calls, []);
+  assert.match(errors[0][0], /skipping registration/);
 });
 
 test('slash dispatch only handles supported commands and respects bans', async () => {
@@ -4623,27 +4684,31 @@ test('vitamin use accepts multiword names and all, and the token market displays
   assert.match(embed.fields.at(-1).value, /<:patreontoken:1560376902374522980>/);
 });
 
-test('built-in and configured admins retain access and removed users have no World Boss spawn privilege', () => {
+test('built-in and configured admins retain access and the revoked user cannot regain admin access', () => {
   const context = vm.createContext({
     process: { env: { ADMIN_IDS: 'extra-admin' } },
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
   vm.runInContext('globalThis.worldBossSpawnAllowed = WORLD_BOSS_SPAWN_ALLOWED_USER_IDS;', context);
-  for (const id of ['183625933041827840', '1352997432929288194', '378623134816927745', 'other']) {
+  for (const id of ['183625933041827840', '1352997432929288194', '378623134816927745', '426946381098254336', 'other']) {
     assert.equal(context.isConfiguredBotAdmin({ author: { id } }), false);
     assert.equal(context.worldBossSpawnAllowed.has(id), false);
   }
   assert.equal(context.isConfiguredBotAdmin({ author: { id: 'extra-admin' } }), true);
   assert.equal(context.isConfiguredBotAdmin({ author: { id: '537500331953881088' } }), true);
-  assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), true);
-  assert.equal(context.worldBossSpawnAllowed.has('426946381098254336'), false);
   assert.equal(context.isConfiguredBotAdmin({ author: { id: '1514082847609061541' } }), false);
   context.process.env = {};
   assert.equal(context.isConfiguredBotAdmin({ author: { id: '1514082847609061541' } }), true);
-  assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), true);
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), false);
   context.process.env = { ADMIN_ID: 'legacy-admin' };
   assert.equal(context.isConfiguredBotAdmin({ author: { id: 'legacy-admin' } }), true);
-  assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), true);
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), false);
+  context.process.env = { ADMIN_IDS: 'extra-admin, 426946381098254336' };
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: '426946381098254336' } }), false);
+  assert.equal(context.isConfiguredBotAdmin({ author: { id: 'extra-admin' } }), true);
+  context.process.env = { ADMIN_ID: '426946381098254336' };
+  assert.equal(context.isConfiguredBotAdminId('426946381098254336'), false);
+  assert.equal(context.isConfiguredBotAdminId('537500331953881088'), true);
 });
 
 test('removed admins cannot use any of the admin World Boss spawn command aliases', async () => {
@@ -4661,7 +4726,7 @@ test('removed admins cannot use any of the admin World Boss spawn command aliase
     `async function runAdmin() { ${extract(indexSource, '    adminCommands: if (command', '\n      if (args[0]')} } }`,
     context,
   );
-  for (const id of ['183625933041827840', '1352997432929288194']) {
+  for (const id of ['183625933041827840', '1352997432929288194', '426946381098254336']) {
     context.userId = id;
     context.message.author.id = id;
     for (const command of ['admin', 'admingive']) {
@@ -4674,6 +4739,22 @@ test('removed admins cannot use any of the admin World Boss spawn command aliase
       context.args = args;
       assert.match(await context.run(), /Only a configured bot admin/);
     }
+  }
+  vm.runInContext(
+    `async function runAdminPc() { ${extract(indexSource, "  let adminPcLookup = false;", "\n  if (command === 'use' && args.length)")} }`,
+    context,
+  );
+  vm.runInContext(
+    `async function runAdminPokemon() { ${extract(indexSource, "    if (command === 'pokemon' || command === 'p') {", '\n        const heldItemSpawn =')} } } }`,
+    context,
+  );
+  context.command = 'admin';
+  context.args = ['pc', 'other'];
+  assert.match(await context.runAdminPc(), /You do not have permission to use admin commands/);
+  for (const command of ['p', 'pokemon']) {
+    context.command = command;
+    context.args = ['admin', 'Pikachu'];
+    assert.match(await context.runAdminPokemon(), /Only a configured bot admin/);
   }
 });
 
@@ -5649,6 +5730,36 @@ test('December promos activate and enter history at their exact 05:00 UTC bounda
   assert.deepEqual(ended.slice(0, 2).map((entry) => entry.name), ['Golden Delibird', 'Golden Groudon']);
   assert.equal(ended[0].end, 'December 28, 2026');
   assert.equal(ended.filter((entry) => entry.name === 'Golden Groudon').length, 1);
+});
+
+test('the New Years Promo schedules Golden Jirachi and Golden Stars at the exact UTC boundaries', () => {
+  const promo = require('../promo');
+  const before = Date.parse('2026-12-30T04:59:59.999Z');
+  const start = Date.parse('2026-12-30T05:00:00.000Z');
+  const last = Date.parse('2027-01-05T04:59:59.999Z');
+  const end = Date.parse('2027-01-05T05:00:00.000Z');
+  assert.equal(promo.getActivePromos(before).some((entry) => entry.speciesId === 385), false);
+  for (const time of [start, last]) {
+    const active = promo.getActivePromos(time);
+    assert.deepEqual(active.map((entry) => entry.name), ['Golden Jirachi']);
+    assert.equal(active[0].promoName, 'New Years Promo');
+    assert.equal(active[0].emoji, '<:9385:1587156042385588255>');
+    assert.equal(active[0].img, 'https://graphics.tppcrpg.net/xy/golden/385M.gif');
+    assert.equal(active[0].itemName, 'Golden Star');
+    assert.equal(active[0].itemEmoji, '<:goldenstar:1581424865620135947>');
+    assert.equal(active[0].costCoins, 1000000);
+    assert.equal(active[0].costItems, 3);
+    assert.deepEqual({ ...active[0].drops }, {
+      catch: { oneIn: 1500 }, fish: { oneIn: 1000 }, battle: { oneIn: 500 }, egg: { oneIn: 250 },
+    });
+  }
+  assert.equal(promo.getActivePromos(end).some((entry) => entry.speciesId === 385), false);
+  const history = promo.getPastPromos(end);
+  assert.equal(history[0].name, 'Golden Jirachi');
+  assert.equal(history[0].promoName, 'New Years Promo');
+  assert.equal(history[0].start, 'December 30, 2026');
+  assert.equal(history[0].end, 'January 5, 2027');
+  assert.equal(history[0].emoji, '<:9385:1587156042385588255>');
 });
 
 test('a promo button cannot claim after its configured end', () => {
@@ -7154,6 +7265,7 @@ test('new shiny and golden sprite emojis are used for their Pokémon variants', 
     assert.equal(ctx.getPokemonSpriteEmoji({ name, isShiny: true }), emoji, name);
   }
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Wailmer', isGolden: true }), '<:9320:1577664300112158720>');
+  assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Jirachi', isGolden: true }), '<:9385:1587156042385588255>');
 });
 
 test('requested item, currency, ball, rarity and mega stone emojis are used', () => {

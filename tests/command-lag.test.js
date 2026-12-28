@@ -97,7 +97,18 @@ test('ordinary Patreon syncs share a cached lookup while explicit syncs can forc
   assert.equal(vm.runInContext('patreonTierSyncs.size', context), 0);
 });
 
-test('Discord REST uses its default global rate instead of a 5 requests per second override', () => {
-  assert.doesNotMatch(index, /globalRequestsPerSecond:\s*5/);
-  assert.equal(new Client({ intents: [] }).rest.options.globalRequestsPerSecond, 50);
+test('Discord REST stays below the Discloud request cap and validates overrides', () => {
+  const context = vm.createContext({ process: { env: {} } });
+  vm.runInContext(extract('function getDiscordRestRequestsPerSecond(', '\nconst client ='), context);
+  assert.equal(context.getDiscordRestRequestsPerSecond(), 8);
+  assert.equal(context.getDiscordRestRequestsPerSecond(''), 8);
+  assert.equal(context.getDiscordRestRequestsPerSecond('4'), 4);
+  assert.equal(context.getDiscordRestRequestsPerSecond('9'), 9);
+  for (const value of ['0', '10', '1.5', 'invalid']) {
+    assert.throws(() => context.getDiscordRestRequestsPerSecond(value), /integer from 1 to 9/);
+  }
+  assert.equal(new Client({ intents: [], rest: {
+    globalRequestsPerSecond: context.getDiscordRestRequestsPerSecond(),
+  } }).rest.options.globalRequestsPerSecond, 8);
+  assert.match(index, /globalRequestsPerSecond: getDiscordRestRequestsPerSecond\(process\.env\.DISCORD_REST_REQUESTS_PER_SECOND\)/);
 });

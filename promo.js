@@ -21,8 +21,9 @@ function normalizePromo(config) {
     endsAtText: config.endsAtText || 'Limited time',
     endsAtFooter: config.endsAtFooter || config.endsAtText || '',
     promoName: config.promoName,
+    emoji: config.emoji,
     drops: config.drops && typeof config.drops === 'object' ? config.drops : {},
-    img: getGoldenSpriteUrl(config.speciesId),
+    img: config.spriteUrl || getGoldenSpriteUrl(config.speciesId),
   };
 }
 
@@ -102,7 +103,7 @@ function getPastPromos(now = Date.now()) {
       promoName: promo.promoName || `${promo.name} Promo`,
       start: Number.isFinite(start) ? dateLabel(start) : undefined,
       end: dateLabel(Date.parse(promo.endsAt)),
-      emoji: promo.itemEmoji,
+      emoji: promo.emoji || promo.itemEmoji,
     }, ...history];
   }
   return history;

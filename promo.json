@@ -1,5 +1,5 @@
 {
-  "_help": "Configure promos. Edits apply without a bot restart. Each promo: speciesId is the National Dex number of the BASE form (golden sprite auto-generated); itemName/itemEmoji is the promo currency; optional startsAt/endsAt ISO timestamps control when it is active; drops.<source>.oneIn sets the 1-in-N drop chance (set enabled to false to disable). Multiple promos run at once; .promo shows buttons to switch between them. Optional eggHatch contains name, speciesId, promoName, emoji, and optional startsAt/endsAt overrides; it enables the matching Golden Egg hatch and global 2x Hatch/EXP bonuses for its schedule.",
+  "_help": "Configure promos. Edits apply without a bot restart. Each promo: speciesId is the National Dex number of the BASE form (golden sprite auto-generated unless spriteUrl is set); emoji optionally overrides the Pokémon emoji, promoName optionally sets the promotion title, and itemName/itemEmoji is the promo currency; optional startsAt/endsAt ISO timestamps control when it is active; drops.<source>.oneIn sets the 1-in-N drop chance (set enabled to false to disable). Multiple promos run at once; .promo shows buttons to switch between them. Optional eggHatch contains name, speciesId, promoName, emoji, and optional startsAt/endsAt overrides; it enables the matching Golden Egg hatch and global 2x Hatch/EXP bonuses for its schedule.",
   "history": [
     {
       "name": "Golden Munchlax",
@@ -58,6 +58,27 @@
         "emoji": "🎄",
         "endsAt": "2026-12-29T05:00:00.000Z"
       },
+      "drops": {
+        "catch": { "oneIn": 1500 },
+        "fish": { "oneIn": 1000 },
+        "battle": { "oneIn": 500 },
+        "egg": { "oneIn": 250 }
+      }
+    },
+    {
+      "name": "Golden Jirachi",
+      "promoName": "New Years Promo",
+      "speciesId": 385,
+      "emoji": "<:9385:1587156042385588255>",
+      "spriteUrl": "https://graphics.tppcrpg.net/xy/golden/385M.gif",
+      "costCoins": 1000000,
+      "costItems": 3,
+      "itemName": "Golden Star",
+      "itemEmoji": "<:goldenstar:1581424865620135947>",
+      "startsAt": "2026-12-30T05:00:00.000Z",
+      "endsAt": "2027-01-05T05:00:00.000Z",
+      "endsAtText": "January 5, 2027 at 05:00 UTC",
+      "endsAtFooter": "January 5, 2027 at 05:00 UTC",
       "drops": {
         "catch": { "oneIn": 1500 },
         "fish": { "oneIn": 1000 },
