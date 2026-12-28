@@ -158,6 +158,49 @@ test('Shadow Mewtwo and Pink Rhyhorn retain their requested Dex numbers, stats a
   assert.equal(ctx.getPokemonSpriteEmoji({ name: 'Pink Rhyhorn' }), '<:8301:1577665983617835108>');
 });
 
+test('Shadow Entei and Silver Lugia retain their supplied Dex numbers and sprites without shiny variants', () => {
+  const definitions = require('../data/custom-pokemon-forms.json');
+  const customSlugs = new Set(definitions.map((entry) => entry.slug));
+  const regenerated = catalog.filter((entry) => !customSlugs.has(entry.slug));
+  appendCustomPokemonForms(regenerated);
+  const numbers = getPokemonDexNumbers(catalog);
+  const previous = getPokemonDexNumbers(catalog.filter((entry) => !['shadow-entei', 'silver-lugia'].includes(entry.slug)));
+  for (const entry of catalog.filter((form) => previous.has(form.id))) {
+    assert.deepEqual(numbers.get(entry.id), previous.get(entry.id), entry.slug);
+  }
+  const expected = [
+    ['shadow-entei', 20134, 244, 'Entei', 10244, 'Shadow', 'Shadow_Entei.gif'],
+    ['silver-lugia', 20135, 249, 'Lugia', 20249, 'Silver', 'Silver_Lugia.gif'],
+  ];
+  for (const [slug, id, speciesId, baseSlug, dexNumber, rarity, filename] of expected) {
+    const form = catalog.find((entry) => entry.slug === slug);
+    const base = catalog.find((entry) => entry.slug === baseSlug.toLowerCase());
+    const sprite = `https://res.cloudinary.com/apffqia5/image/upload/v1798481179/${filename}`;
+    assert.equal(form.id, id);
+    assert.equal(form.species_id, speciesId);
+    assert.equal(form.name, `${rarity} ${baseSlug}`);
+    assert.equal(form.rarity, rarity);
+    assert.equal(form.sprite, sprite);
+    assert.equal(form.shiny_sprite, null);
+    assert.equal(getPokemonShowdownSprite(slug), sprite);
+    assert.deepEqual(regenerated.find((entry) => entry.slug === slug), form);
+    assert.deepEqual(numbers.get(id), { dexNumber });
+    assert.deepEqual(catalog.filter((entry) => {
+      const dex = numbers.get(entry.id);
+      return dex.dexNumber === dexNumber || dex.shinyDexNumber === dexNumber;
+    }).map((entry) => entry.slug), [slug]);
+    assert.equal(rarities.find((entry) => entry.id === id).dex_number, dexNumber);
+    assert.equal(rarities.find((entry) => entry.id === id).shiny_dex_number, undefined);
+    assert.equal(referenceForms.find((entry) => entry.slug === slug).sprite, sprite);
+    assert.equal(referenceForms.find((entry) => entry.slug === slug).shiny_dex_number, undefined);
+    for (const field of ['base_hp', 'base_atk', 'base_def', 'base_spa', 'base_spdef', 'base_spd', 'base_stat_total']) {
+      assert.equal(form[field], base[field], field);
+    }
+    const releases = require('../dex-availability').getDexReleaseAllowlist({ forms: [form], events: [], chambers: [] });
+    assert.equal(releases.formIds.has(id), true);
+  }
+});
+
 test('ordinary Legendary encounters never select Shadow Mewtwo', () => {
   const db = new Database(':memory:');
   try {

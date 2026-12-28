@@ -18,6 +18,7 @@ function appendCustomPokemonForms(catalog) {
         || typeof customForm.species_slug !== 'string' || !customForm.species_slug.trim()) {
       throw new Error(`Invalid custom Pokémon form definition: ${JSON.stringify(customForm)}`);
     }
+    if (formsBySlug.get(customForm.slug)?.id === customForm.id) continue;
     if (formsById.has(customForm.id)) {
       throw new Error(`Custom Pokémon form ID ${customForm.id} is already in use.`);
     }
@@ -26,6 +27,11 @@ function appendCustomPokemonForms(catalog) {
         `Custom Pokémon form "${customForm.slug}" already exists; keeping the catalog record.`
       );
       continue;
+    }
+    if ((customForm.sprite !== undefined && (typeof customForm.sprite !== 'string' || !customForm.sprite.trim()))
+        || (customForm.shiny_sprite !== undefined && customForm.shiny_sprite !== null
+          && (typeof customForm.shiny_sprite !== 'string' || !customForm.shiny_sprite.trim()))) {
+      throw new Error(`Invalid custom Pokémon sprite: ${customForm.slug}`);
     }
 
     const baseForm = formsBySlug.get(customForm.species_slug);
@@ -46,6 +52,8 @@ function appendCustomPokemonForms(catalog) {
       is_legendary: customForm.is_legendary ?? baseForm.is_legendary,
       is_mythical: customForm.is_mythical ?? baseForm.is_mythical,
       rarity: customForm.rarity ?? baseForm.rarity,
+      ...(customForm.sprite !== undefined ? { sprite: customForm.sprite } : {}),
+      ...(customForm.shiny_sprite !== undefined ? { shiny_sprite: customForm.shiny_sprite } : {}),
     };
     if (customForm.base_stats !== undefined) {
       const fields = ['base_hp', 'base_atk', 'base_def', 'base_spa', 'base_spdef', 'base_spd'];

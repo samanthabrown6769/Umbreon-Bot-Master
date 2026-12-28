@@ -18,12 +18,14 @@ const NO_SHINY_SLUGS = new Set([
   'topaz-teddiursa', 'topaz-ursaring',
   'turquoise-rookidee', 'turquoise-corvisquire', 'turquoise-corviknight',
   'pink-rhyhorn', 'silver-lapras', 'shadow-lugia', 'shadow-groudon', 'shadow-kyogre',
+  'shadow-entei', 'silver-lugia',
 ]);
 const FIXED_FORM_DEX_SLUGS = new Set([
   'deerling-summer', 'sawsbuck-summer', 'deerling-winter', 'sawsbuck-winter',
   'topaz-teddiursa', 'topaz-ursaring',
   'turquoise-rookidee', 'turquoise-corvisquire', 'turquoise-corviknight',
   'pink-rhyhorn', 'silver-lapras', 'shadow-lugia', 'shadow-groudon', 'shadow-kyogre',
+  'shadow-entei', 'silver-lugia',
 ]);
 const SHINY_BASE_SPECIES_END = 999;
 const GOLDEN_SCREENSHOT_DEX_END = 9999;
@@ -302,6 +304,8 @@ const DEX_NUMBER_OVERRIDES_BY_SLUG = new Map([
   ['shadow-lugia', 7591],
   ['shadow-groudon', 10383],
   ['shadow-kyogre', 10382],
+  ['shadow-entei', 10244],
+  ['silver-lugia', 20249],
   ['pink-rhyhorn', 8301],
   ['topaz-teddiursa', 10216],
   ['topaz-ursaring', 10217],

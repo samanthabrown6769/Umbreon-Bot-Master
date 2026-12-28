@@ -121,6 +121,8 @@ const CUSTOM_SPRITES = {
   'shadow-lugia': 'https://res.cloudinary.com/apffqia5/image/upload/v1796996718/10249.gif',
   'shadow-groudon': 'https://res.cloudinary.com/apffqia5/image/upload/v1796996717/10383.gif',
   'shadow-kyogre': 'https://res.cloudinary.com/apffqia5/image/upload/v1796996718/10382.gif',
+  'shadow-entei': 'https://res.cloudinary.com/apffqia5/image/upload/v1798481179/Shadow_Entei.gif',
+  'silver-lugia': 'https://res.cloudinary.com/apffqia5/image/upload/v1798481179/Silver_Lugia.gif',
   'shadow-mewtwo': 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/7982.gif',
   'pink-rhyhorn': 'https://res.cloudinary.com/apffqia5/image/upload/v1796215397/8301.gif',
   'turquoise-rookidee': 'https://res.cloudinary.com/apffqia5/image/upload/v1795184766/Rookidee_Animated.gif',

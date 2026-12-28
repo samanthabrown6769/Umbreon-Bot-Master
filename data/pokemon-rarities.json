@@ -9949,5 +9949,17 @@
     "dex_number": 10382,
     "name": "Shadow Kyogre",
     "rarity": "Shadow"
+  },
+  {
+    "id": 20134,
+    "dex_number": 10244,
+    "name": "Shadow Entei",
+    "rarity": "Shadow"
+  },
+  {
+    "id": 20135,
+    "dex_number": 20249,
+    "name": "Silver Lugia",
+    "rarity": "Silver"
   }
 ]

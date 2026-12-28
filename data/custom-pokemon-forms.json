@@ -121,5 +121,7 @@
   { "id": 20117, "slug": "pink-rhyhorn", "species_slug": "rhyhorn", "rarity": "Super Rare" },
   { "id": 20131, "slug": "silver-lapras", "species_slug": "lapras", "rarity": "Silver" },
   { "id": 20132, "slug": "shadow-groudon", "species_slug": "groudon", "rarity": "Shadow" },
-  { "id": 20133, "slug": "shadow-kyogre", "species_slug": "kyogre", "rarity": "Shadow" }
+  { "id": 20133, "slug": "shadow-kyogre", "species_slug": "kyogre", "rarity": "Shadow" },
+  { "id": 20134, "slug": "shadow-entei", "species_slug": "entei", "rarity": "Shadow", "sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1798481179/Shadow_Entei.gif", "shiny_sprite": null },
+  { "id": 20135, "slug": "silver-lugia", "species_slug": "lugia", "rarity": "Silver", "sprite": "https://res.cloudinary.com/apffqia5/image/upload/v1798481179/Silver_Lugia.gif", "shiny_sprite": null }
 ]
