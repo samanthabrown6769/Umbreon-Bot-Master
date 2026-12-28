@@ -1385,6 +1385,12 @@ db.exec(`
     PRIMARY KEY (user_id, incubator_type, slot)
   );
 
+  CREATE TABLE IF NOT EXISTS user_egg_hatch_overrides (
+    user_id TEXT PRIMARY KEY,
+    pokemon_name TEXT NOT NULL,
+    fulfilled_at INTEGER
+  );
+
   CREATE TABLE IF NOT EXISTS channel_catch_rate_boosts (
     user_id TEXT NOT NULL,
     guild_id TEXT NOT NULL,
@@ -4502,6 +4508,32 @@ function getUserEggIncubators(userId) {
   `).all(userId);
 }
 
+function queueEggHatchOverride(userId, pokemonName) {
+  assertUserId(userId);
+  if (typeof pokemonName !== 'string' || !pokemonName.trim()) {
+    throw new TypeError('Egg hatch override Pokémon name must not be empty.');
+  }
+  return db.prepare(`
+    INSERT INTO user_egg_hatch_overrides (user_id, pokemon_name) VALUES (?, ?)
+    ON CONFLICT(user_id) DO NOTHING
+  `).run(userId, pokemonName.trim()).changes > 0;
+}
+
+function getPendingEggHatchOverride(userId) {
+  assertUserId(userId);
+  return db.prepare(`
+    SELECT pokemon_name FROM user_egg_hatch_overrides WHERE user_id = ? AND fulfilled_at IS NULL
+  `).get(userId)?.pokemon_name ?? null;
+}
+
+function fulfillEggHatchOverride(userId, pokemon, isShiny, isGolden) {
+  if (isShiny || isGolden) return;
+  db.prepare(`
+    UPDATE user_egg_hatch_overrides SET fulfilled_at = ?
+    WHERE user_id = ? AND fulfilled_at IS NULL AND lower(pokemon_name) = lower(?)
+  `).run(Date.now(), userId, pokemon.name);
+}
+
 function startEggIncubators(userId, incubatorType, targets) {
   assertUserId(userId);
   if (!Object.hasOwn(EGG_INCUBATOR_LIMITS, incubatorType)) {
@@ -4583,6 +4615,7 @@ function hatchEggFromIncubator(userId, incubatorType, slot, pokemon, { isShiny =
       true,
       isGolden
     );
+    fulfillEggHatchOverride(userId, pokemon, isShiny, isGolden);
     const eventCatch = recordEggEventCatch(userId, pokemon, isShiny, isGolden);
     trackClanActivity(userId, 'hatch');
     return { catchId, pokemon, isShiny, isGolden, eventCatch };
@@ -4641,6 +4674,7 @@ function hatchEgg(userId, pokemon, { isShiny = false, isGolden = false } = {}) {
       true,
       isGolden
     );
+    fulfillEggHatchOverride(userId, pokemon, isShiny, isGolden);
     const eventCatch = recordEggEventCatch(userId, pokemon, isShiny, isGolden);
     trackClanActivity(userId, 'hatch');
     return { catchId, pokemon, isShiny, isGolden, eventCatch };
@@ -11030,9 +11064,13 @@ function getAllMarketAnnouncementChannels() {
 
 function getUserRegisteredCollections(userId) {
   assertUserId(userId);
-  return db.prepare(
-    'SELECT * FROM global_collections WHERE user_id = ? ORDER BY updated_at DESC, id DESC'
-  ).all(userId);
+  return db.prepare(`
+    SELECT gc.*, pf.rarity, pf.species_id, pf.slug AS pokemon_slug, pf.name AS form_name
+    FROM global_collections gc
+    LEFT JOIN pokemon_forms pf ON pf.id = gc.pokemon_id
+    WHERE gc.user_id = ?
+    ORDER BY gc.updated_at DESC, gc.id DESC
+  `).all(userId);
 }
 
 function registerCollection(userId, pokemonId, pokemonName, buyPrice, isShiny = false, isGolden = false) {
@@ -12404,6 +12442,8 @@ function applyMissedFloetteChecklistCredit() {
 
 applyMissedFloetteChecklistCredit();
 
+queueEggHatchOverride('492362849566457877', 'Floette Eternal');
+
 require('./remove-clone-pokemon').removeClonePokemon(db, { addUserItem, incrementUser });
 
 function removePokemonVariant(pokemonId, variant) {
@@ -12567,6 +12607,7 @@ module.exports = {
   hatchEgg,
   EGG_INCUBATOR_LIMITS,
   getUserEggIncubators,
+  getPendingEggHatchOverride,
   startEggIncubators,
   hatchEggFromIncubator,
   getUserTeam,

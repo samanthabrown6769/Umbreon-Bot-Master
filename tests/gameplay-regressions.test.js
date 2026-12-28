@@ -7660,6 +7660,87 @@ test('profile highscore visibility toggles each list independently', async () =>
   assert.match(replies[3], /Battle Icons:/);
 });
 
+test('profile collections show rarity and variant sprite emojis, excluding private entries and limiting to ten', async () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE global_collections (
+        id INTEGER PRIMARY KEY, user_id TEXT, pokemon_id INTEGER, is_shiny INTEGER, is_golden INTEGER,
+        pokemon_name TEXT, is_private INTEGER, updated_at TEXT
+      );
+      CREATE TABLE pokemon_forms (id INTEGER PRIMARY KEY, species_id INTEGER, slug TEXT, name TEXT, rarity TEXT);
+      CREATE TABLE catches (id INTEGER, user_id TEXT, pokemon_id INTEGER, name TEXT, rarity TEXT, is_shiny INTEGER,
+        is_golden INTEGER, is_fav INTEGER);
+      INSERT INTO pokemon_forms VALUES
+        (1, 1, 'bulbasaur', 'Bulbasaur', 'Common'),
+        (10103, 37, 'vulpix-alola', 'Alolan Vulpix', 'Rare'),
+        (10061, 670, 'floette-eternal', 'Floette Eternal', 'Super Rare');
+    `);
+    const register = db.prepare('INSERT INTO global_collections VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    register.run(1, 'alice', 1, 0, 0, 'Bulbasaur', 0, '2026-12-28');
+    register.run(2, 'alice', 1, 1, 0, 'Shiny Bulbasaur', 0, '2026-12-28');
+    register.run(3, 'alice', 10103, 0, 1, 'Alolan Vulpix', 0, '2026-12-28');
+    register.run(4, 'alice', 10061, 0, 0, 'Floette Eternal', 0, '2026-12-28');
+    register.run(5, 'alice', 1, 0, 0, 'Private Bulbasaur', 1, '2026-12-28');
+    register.run(6, 'bob', 1, 0, 0, 'Bob Bulbasaur', 0, '2026-12-28');
+    const channel = { id: 'channel' };
+    const spriteCalls = [];
+    const replies = [];
+    const target = { id: 'alice', username: 'Alice', displayAvatarURL: () => 'https://example.com/avatar.png' };
+    const ctx = vm.createContext({
+      db, command: 'pro', userId: 'bob', args: [], PREFIX: '.', EmbedBuilder,
+      EMOJIS: { shiny: '[shiny]', golden: '[golden]' },
+      RARITY_EMOJIS: { common: '[common]', rare: '[rare]', 'super rare': '[super]', shiny: '[shiny]' },
+      CLAN_PERK_RANKS: [], CLAN_RANK_EMOJIS: {}, assertUserId: () => {},
+      resolveCommandUser: async () => ({ user: target }),
+      isUserBanned: () => false, getUser: () => ({}), getUserFaction: () => null,
+      getTrainerIconUrl: () => null,
+      getPokemonSpriteEmoji: (pokemon, actualChannel) => {
+        assert.equal(actualChannel, channel);
+        spriteCalls.push({ ...pokemon });
+        if (pokemon.slug === 'floette-eternal') return '';
+        return `:${pokemon.slug}:${pokemon.isGolden ? 'golden' : pokemon.isShiny ? 'shiny' : 'normal'}:`;
+      },
+      message: { channel, reply: async (payload) => { replies.push(payload); } },
+    });
+    vm.runInContext(
+      extract(dbSource, 'function getUserRegisteredCollections(', '\nfunction registerCollection(')
+      + '\n' + extract(indexSource, 'function getDisplayRarity(', '\nfunction getRarityColor(')
+      + '\n' + extract(indexSource, 'function getRarityEmojis(', '\nfunction formatPokemonReward('),
+      ctx
+    );
+    const profile = extract(indexSource, "    if (command === 'profile' ||", "\n    if (command === 'time')");
+    vm.runInContext(`async function run() { ${profile} }`, ctx);
+    await ctx.run();
+    assert.equal(replies[0].embeds[0].toJSON().description,
+      '**Badges:** None\n\n• No favorite Pokémon to show! *Your favorite Pokémon will show on your profile if your box is unlocked.*\n' +
+      '• **Collections:** [super] Floette Eternal, [golden] :vulpix-alola:golden: Golden Alolan Vulpix, ' +
+      '[shiny] :bulbasaur:shiny: Shiny Bulbasaur, [common] :bulbasaur:normal: Bulbasaur');
+    assert.deepEqual(spriteCalls.map(({ name, pokemon_id, slug, form_name, isShiny, isGolden }) =>
+      [name, pokemon_id, slug, form_name, isShiny, isGolden]), [
+      ['Floette Eternal', 10061, 'floette-eternal', 'Floette Eternal', false, false],
+      ['Alolan Vulpix', 10103, 'vulpix-alola', 'Alolan Vulpix', false, true],
+      ['Bulbasaur', 1, 'bulbasaur', 'Bulbasaur', true, false],
+      ['Bulbasaur', 1, 'bulbasaur', 'Bulbasaur', false, false],
+    ]);
+    for (let id = 7; id <= 15; id += 1) {
+      register.run(id, 'alice', 1, 0, 0, `Bulbasaur ${id}`, 0, '2026-12-28');
+    }
+    await ctx.run();
+    const description = replies[1].embeds[0].toJSON().description;
+    assert.match(description, /Bulbasaur 15/);
+    assert.match(description, /Bulbasaur 7/);
+    assert.match(description, /Floette Eternal/);
+    assert.doesNotMatch(description, /Private|Vulpix|Shiny Bulbasaur/);
+    assert.equal(description.split('**Collections:** ')[1].split(', ').length, 10);
+    ctx.resolveCommandUser = async () => ({ user: { ...target, id: 'empty' } });
+    await ctx.run();
+    assert.match(replies[2].embeds[0].toJSON().description, /No collections to show!/);
+  } finally {
+    db.close();
+  }
+});
+
 test('battle icon highscores omit players who opted out', () => {
   const database = new Database(':memory:');
   try {

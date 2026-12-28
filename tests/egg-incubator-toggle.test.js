@@ -86,6 +86,7 @@ test('Phione hatch chances require Manaphy ownership for regular and shiny Phion
     ALL_EVENTS: require('../events').EVENTS,
     isEventOpen: (event, now) => now >= Date.parse(event.startsAt) && now < Date.parse(event.endsAt),
     isPokemonVariantRemoved: () => false,
+    getPendingEggHatchOverride: () => null,
     EGG_HATCH_POOLS: { early: [], late: ['Carbink', 'Mimikyu'] },
     EGG_SHINY_DENOMINATOR_MULTIPLIER: 10,
     getActiveEggHatchPromos: () => [],
@@ -617,6 +618,7 @@ test('held and incubator Egg hatches count as seen and owned', () => {
     incrementUser: () => {},
     getUser: () => ({ held_egg_target: 100, held_egg_progress: 100 }),
     getCurrentEvent: () => null,
+    fulfillEggHatchOverride: () => {},
     saveCatch: (userId, pokemon, isShiny, recordSeen, isGolden) => {
       saveCalls.push({ userId, pokemon, isShiny, recordSeen, isGolden });
       return saveCalls.length;
@@ -663,6 +665,7 @@ test('held and incubated hatches record active event checklist progress atomical
       assertUserId: () => {}, EGG_INCUBATOR_LIMITS: { incubator: 2 },
       getUser: (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id),
       incrementUser: (id) => db.prepare('UPDATE users SET eggs_hatched = eggs_hatched + 1 WHERE id = ?').run(id),
+      fulfillEggHatchOverride: () => {},
       saveCatch: () => 1, trackClanActivity: () => {},
     });
     vm.runInContext(
@@ -705,6 +708,106 @@ test('held and incubated hatches record active event checklist progress atomical
     assert.equal(db.prepare('SELECT held_egg_target FROM users').get().held_egg_target, 100);
   } finally {
     db.close();
+  }
+});
+
+test('a queued Floette override forces only the next successful held or incubated hatch', () => {
+  const userId = '492362849566457877';
+  const event = require('../events/december-2026');
+  for (const mode of ['held', 'incubator', 'super_incubator']) {
+    const db = new Database(':memory:');
+    try {
+      db.exec(`
+        CREATE TABLE user_egg_hatch_overrides (user_id TEXT PRIMARY KEY, pokemon_name TEXT NOT NULL, fulfilled_at INTEGER);
+        CREATE TABLE users (id TEXT PRIMARY KEY, event_ticket INTEGER, held_egg_target INTEGER,
+          held_egg_progress INTEGER, eggs_hatched INTEGER DEFAULT 0);
+        CREATE TABLE egg_incubators (user_id TEXT, incubator_type TEXT, slot INTEGER, progress INTEGER, target INTEGER);
+        CREATE TABLE pokemon_forms (id INTEGER, species_id INTEGER, slug TEXT, species_name TEXT, name TEXT,
+          is_default INTEGER, rarity TEXT, sprite TEXT, shiny_sprite TEXT, base_hp INTEGER, base_atk INTEGER,
+          base_def INTEGER, base_spd INTEGER);
+        INSERT INTO pokemon_forms (id, species_id, slug, species_name, name, is_default, rarity)
+          VALUES (10061, 670, 'floette-eternal', 'Floette', 'Floette Eternal', 0, 'Super Rare'),
+                 (1, 1, 'regular', 'Regular', 'Regular', 1, 'Common');
+        CREATE TABLE event_pokemon (event_id TEXT, pokemon_key TEXT, name TEXT, match_names TEXT, shiny INTEGER);
+        INSERT INTO event_pokemon VALUES ('december-2026', 'floette_eternal', 'Floette Eternal', '["floetteeternal"]', 0);
+        CREATE TABLE event_catches (event_id TEXT, user_id TEXT, pokemon_key TEXT, catch_count INTEGER DEFAULT 1,
+          PRIMARY KEY (event_id, user_id, pokemon_key));
+        CREATE TABLE catches (user_id TEXT, pokemon_id INTEGER);
+      `);
+      const saved = [];
+      let eventError = false;
+      const now = Date.parse('2026-12-28T12:00:00Z');
+      const ctx = vm.createContext({
+        db, Date: { now: () => now, parse: Date.parse }, assertUserId: () => {},
+        EGG_INCUBATOR_LIMITS: { incubator: 2, super_incubator: 6 },
+        EGG_HATCH_POOLS: { early: ['Regular'], late: ['Regular'] }, EGG_RARE_HATCHES: [],
+        getActiveEggHatchPromos: () => [], isPokemonVariantRemoved: () => false,
+        Math: { floor: Math.floor, random: () => 0.99 },
+        getUser: (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id),
+        incrementUser: (id) => db.prepare('UPDATE users SET eggs_hatched = eggs_hatched + 1 WHERE id = ?').run(id),
+        saveCatch: (id, pokemon, shiny, seen, golden) => {
+          if (eventError) return 1;
+          saved.push({ id, name: pokemon.name, shiny, seen, golden });
+          return saved.length;
+        },
+        trackClanActivity: () => {},
+        getCurrentEvent: () => {
+          if (eventError) throw new Error('event unavailable');
+          return event;
+        },
+      });
+      vm.runInContext(
+        extract(dbSource, 'function queueEggHatchOverride(', '\nfunction startEggIncubators(')
+        + '\n' + extract(dbSource, 'function hatchEggFromIncubator(', '\nfunction holdEgg(')
+        + '\n' + extract(dbSource, 'function hatchEgg(', '\nfunction saveGoldenCatch(')
+        + '\n' + extract(dbSource, 'function trackEventCatch(', '\nfunction getPlayerClan(')
+        + '\n' + extract(source, 'function rollEggHatch(', '\nconst RARITY_EMOJIS'),
+        ctx
+      );
+      const prepareEgg = (id, progress) => {
+        db.prepare('INSERT OR REPLACE INTO users VALUES (?, 1, ?, ?, 0)').run(id, mode === 'held' ? 100 : 0, mode === 'held' ? progress : 0);
+        if (mode !== 'held') {
+          db.prepare('DELETE FROM egg_incubators WHERE user_id = ?').run(id);
+          db.prepare('INSERT INTO egg_incubators VALUES (?, ?, 1, ?, 100)').run(id, mode, progress);
+        }
+      };
+      const hatch = (id) => {
+        const rolled = ctx.rollEggHatch(100, false, id);
+        return mode === 'held'
+          ? ctx.hatchEgg(id, rolled.pokemon, rolled)
+          : ctx.hatchEggFromIncubator(id, mode, 1, rolled.pokemon, rolled);
+      };
+      assert.equal(ctx.queueEggHatchOverride(userId, 'Floette Eternal'), true);
+      assert.equal(ctx.queueEggHatchOverride(userId, 'Floette Eternal'), false);
+      assert.equal(ctx.getPendingEggHatchOverride(userId), 'Floette Eternal');
+      assert.equal(ctx.getPendingEggHatchOverride('other'), null);
+      assert.equal(ctx.rollEggHatch(100, false, 'other').pokemon.name, 'Regular');
+      assert.equal(ctx.getPendingEggHatchOverride(userId), 'Floette Eternal');
+      prepareEgg(userId, 0);
+      assert.equal(hatch(userId).error, 'egg_not_ready');
+      assert.equal(ctx.getPendingEggHatchOverride(userId), 'Floette Eternal');
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM event_catches').get().count, 0);
+      prepareEgg(userId, 100);
+      eventError = true;
+      assert.throws(() => hatch(userId), /event unavailable/);
+      assert.equal(ctx.getPendingEggHatchOverride(userId), 'Floette Eternal');
+      assert.equal(saved.length, 0);
+      eventError = false;
+      const result = hatch(userId);
+      assert.equal(result.pokemon.id, 10061);
+      assert.equal(result.pokemon.name, 'Floette Eternal');
+      assert.equal(result.isShiny, false);
+      assert.equal(result.isGolden, false);
+      assert.equal(result.eventCatch.added, true);
+      assert.deepEqual(saved, [{ id: userId, name: 'Floette Eternal', shiny: false, seen: true, golden: false }]);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM event_catches WHERE pokemon_key = ?').get('floette_eternal').count, 1);
+      assert.equal(ctx.getPendingEggHatchOverride(userId), null);
+      assert.equal(ctx.queueEggHatchOverride(userId, 'Floette Eternal'), false);
+      assert.equal(ctx.getPendingEggHatchOverride(userId), null);
+      assert.equal(ctx.rollEggHatch(100, false, userId).pokemon.name, 'Regular');
+    } finally {
+      db.close();
+    }
   }
 });
 

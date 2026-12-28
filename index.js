@@ -442,6 +442,7 @@ const {
   hatchEgg,
   EGG_INCUBATOR_LIMITS,
   getUserEggIncubators,
+  getPendingEggHatchOverride,
   startEggIncubators,
   hatchEggFromIncubator,
   recordEventCatch,
@@ -2702,6 +2703,24 @@ function getPromoEggHatchMultiplier() {
 
 function rollEggHatch(target, hasPatreon, userId = null) {
   const now = Date.now();
+  const findForm = db.prepare(`
+    SELECT id, species_id, slug, species_name, rarity, sprite AS img, shiny_sprite AS shinyImg,
+      base_hp AS baseHp, base_atk AS baseAtk,
+      base_def AS baseDef, base_spd AS baseSpd
+    FROM pokemon_forms
+    WHERE (lower(species_name) = lower(?) OR lower(name) = lower(?))
+    ORDER BY CASE WHEN lower(name) = lower(?) THEN 0 ELSE is_default END, id
+    LIMIT 1
+  `);
+  const override = userId !== null ? getPendingEggHatchOverride(userId) : null;
+  if (override) {
+    const form = findForm.get(override, override, override);
+    if (!form) throw new Error(`Egg hatch override Pokémon ${override} has no form in the catalog.`);
+    if (isPokemonVariantRemoved(form.id, false, false)) {
+      throw new Error(`Egg hatch override Pokémon ${override} is unavailable in its normal variant.`);
+    }
+    return { pokemon: { ...form, name: override }, isShiny: false, isGolden: false };
+  }
   const eggHatchPromos = getActiveEggHatchPromos(now);
   const hasManaphy = userId !== null && Boolean(db.prepare(`
     SELECT 1
@@ -2727,15 +2746,6 @@ function rollEggHatch(target, hasPatreon, userId = null) {
         / (entry.denominator * (entry.isShiny ? EGG_SHINY_DENOMINATOR_MULTIPLIER : 1));
   });
   const regular = EGG_HATCH_POOLS[target <= 90 ? 'early' : 'late'].map((name) => ({ name }));
-  const findForm = db.prepare(`
-    SELECT id, species_id, slug, species_name, rarity, sprite AS img, shiny_sprite AS shinyImg,
-      base_hp AS baseHp, base_atk AS baseAtk,
-      base_def AS baseDef, base_spd AS baseSpd
-    FROM pokemon_forms
-    WHERE (lower(species_name) = lower(?) OR lower(name) = lower(?))
-    ORDER BY CASE WHEN lower(name) = lower(?) THEN 0 ELSE is_default END, id
-    LIMIT 1
-  `);
   for (const choices of [matchingSpecials, regular]) {
     while (choices.length) {
       const index = Math.floor(Math.random() * choices.length);
@@ -32607,8 +32617,16 @@ async function handleMessageCreate(message) {
         : 'No favorite Pokémon to show! *Your favorite Pokémon will show on your profile if your box is unlocked.*';
       const collections = getUserRegisteredCollections(profileId).filter((row) => !row.is_private);
       const collectionLine = collections.length
-        ? `**Collections:** ${collections.slice(0, 10).map((row) =>
-          `${row.is_shiny ? `${EMOJIS.shiny} Shiny ` : ''}${row.pokemon_name}`).join(', ')}`
+        ? `**Collections:** ${collections.slice(0, 10).map((row) => {
+          const name = row.pokemon_name.replace(/^(?:shiny|golden)\s+/i, '');
+          const isShiny = Boolean(row.is_shiny);
+          const isGolden = Boolean(row.is_golden);
+          const emojis = getRarityEmojis(row.rarity || 'Unknown', name, isShiny, isGolden, {
+            pokemon_id: row.pokemon_id, slug: row.pokemon_slug, form_name: row.form_name,
+          }, message.channel);
+          const variant = isGolden ? 'Golden ' : isShiny ? 'Shiny ' : '';
+          return `${emojis ? `${emojis} ` : ''}${variant}${name}`;
+        }).join(', ')}`
         : `No collections to show! *Pokémon from* \`${PREFIX}coll mine\` *will show here*`;
 
       return message.reply({
