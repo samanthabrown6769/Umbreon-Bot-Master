@@ -36,7 +36,7 @@ BOT_TOKEN=your_discord_bot_token_here
 ADMIN_IDS=your_discord_user_id
 ```
 
-`ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin ID `537500331953881088` also has access independently of these settings. User `426946381098254336` is excluded from bot-admin access, even if listed in either setting. Discord server administrator permissions alone do not grant bot-admin access.
+`ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs `537500331953881088` and `426946381098254336` also have access independently of these settings. User `426946381098254336` cannot add clan catches or use permanent, temporary, or bulk bans or wipes; removing clan catches and unbanning remain available. Discord server administrator permissions alone do not grant bot-admin access.
 
 Commands use a 250 ms per-user gap and a global limit of 100 commands per 10 seconds by default. Override them with `USER_COMMAND_GAP_MS` and `GLOBAL_COMMANDS_PER_10S` if needed. Throttled commands notify the user rather than silently disappearing; repeated prefix notifications are limited to once per second per user.
 
@@ -414,9 +414,9 @@ Wild encounters show the trainer, Pokémon, cumulative rarity catch total (exclu
 
 Configured bot admins follow the normal `.p`, `.fish`, and NPC battle cooldowns, though their fishing casts always get a bite. Their ordinary encounters use the regular catch rates. Accounts `1514082847609061541` and `1573782664773767301` bypass gameplay cooldowns and have a 100% catch rate with any ball. Admin commands, including `.p admin`, require a configured bot admin; server administrator permissions alone are not sufficient. `.adminboss` (also `.admin boss` and `.admingive boss`) additionally allows user `492362849566457877` to spawn World Bosses without granting other admin commands. `.p admin` shares the `.p` cooldown, and its Pokémon can be caught by anyone who clicks the encounter buttons or uses a ball command in the channel.
 
-`.admin wipe <@user|user ID> confirm` deletes the trainer's Pokémon and personal data, including PC and stats, while preserving clan membership and clan lifetime totals.
+`.admin wipe <@user|user ID> confirm` deletes the trainer's Pokémon and personal data, including PC and stats, while preserving clan membership and clan lifetime totals. Only the designated bot admin `1514082847609061541` can ban (including temporary and bulk bans) or wipe users.
 
-A one-time migration clears earlier bans for user `426946381098254336` without granting bot-admin access. Commands targeting a banned account by mention or user ID return a ban notice instead of acting on it; `.admin unban` remains available to restore access. Permanent and temporary bans remove the account from its clan without wiping stats or hiding historical clan activity. If a banned clan leader has a co-owner, that co-owner takes over; otherwise the earliest remaining member takes over. A clan with no remaining eligible members is disbanded. Unbanning does not rejoin a clan.
+A one-time migration clears earlier bans for user `426946381098254336`. Commands targeting a banned account by mention or user ID return a ban notice instead of acting on it; `.admin unban` remains available to restore access. Permanent and temporary bans remove the account from its clan without wiping stats or hiding historical clan activity. If a banned clan leader has a co-owner, that co-owner takes over; otherwise the earliest remaining member takes over. A clan with no remaining eligible members is disbanded. Unbanning does not rejoin a clan.
 
 Configured bot admins can use `.admin` (or `.admingive`) to grant coins, currencies, items, or catalog Pokémon. `.admin factionpoints @user|user ID <amount>` adds points to an existing faction membership without applying reward bonuses; use a negative amount to remove points without going below zero. `.admin vote coin @user <amount>` adds or removes Vote Coins, `.admin manual vote @user|user ID` grants a vote (streak +1 and the normal vote rewards, ignoring the 12-hour cooldown), and `.admin item @user <item or currency> <amount>` supports the full item inventory (including cooldown and ability items, Double XP Tickets, Incubators, Mega Stones, Rotom appliances, vote boxes, and event promo items) plus supported balances such as PokéCoins, Patreon tokens, Vote Coins, Fishing Tokens, and Eggs. Use `.admin return cb [@user]` to bring an active CatchBot run back early; the owner can then collect its catches with `.cb claim`. Configured bot admins can use `.p admin [shiny] <Pokémon name|Pokédex number>` to spawn a catalog Pokémon for a guaranteed catch; anyone can catch it, and the `shiny` option makes it shiny.
 
@@ -426,7 +426,7 @@ Configured bot admins can use `.admin` (or `.admingive`) to grant coins, currenc
 
 Admin currency and point removals cannot exceed the user's balance; an overdraw attempt reports the maximum removable amount.
 
-Bot admins can adjust a clan's aggregate catch count with `.admin clan <clan name> catches <add|remove> <amount>`; removal cannot reduce the total below zero.
+Bot admins can adjust a clan's aggregate catch count with `.admin clan <clan name> catches <add|remove> <amount>`; removal cannot reduce the total below zero. User `426946381098254336` can remove catches but cannot add them.
 
 - `.admin market listings` creates 10 distinct random market listings with prices based on rarity
 - `.admin market clear confirm` removes all market listings and returns player-listed Pokémon to their owners

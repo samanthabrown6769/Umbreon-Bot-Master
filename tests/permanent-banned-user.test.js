@@ -284,3 +284,45 @@ test('admin and admingive still grant currency and items when called directly', 
   assert.equal(replies.length, 3);
   assert.ok(replies.every((reply) => /Granted|Added/.test(reply)));
 });
+
+test('the restored admin cannot add clan catches but can remove them; other admins can add and remove', async () => {
+  const calls = [];
+  const replies = [];
+  const ctx = vm.createContext({
+    command: 'admin', subtype: 'clan', PREFIX: '.',
+    message: { author: { id: userId }, reply: (text) => { replies.push(text); return text; } },
+    parseAmount: require('../amounts').parseAmount,
+    adjustClanCatchTotal: (name, amount) => {
+      calls.push([name, amount]);
+      if (name === 'Missing') return { error: 'clan_not_found' };
+      if (amount < -50) return { error: 'insufficient_catches', total: 50 };
+      return { clan: { name }, totalCatches: 50 + amount };
+    },
+  });
+  vm.runInContext(extract(index, 'const RESTRICTED_BOT_ADMIN_USER_ID =', '\nconst EXTRA_CHANNEL_BOOSTER_IDS'), ctx);
+  vm.runInContext(`async function run() { ${extract(index, "      if (command === 'admin' && subtype === 'clan') {", "\n      if (command === 'admin' && subtype === 'clan' && action === 'perks')")} }`, ctx);
+  const run = (id, args) => {
+    ctx.message.author.id = id;
+    ctx.args = args;
+    return ctx.run();
+  };
+
+  for (const args of [
+    ['clan', 'Test', 'Clan', 'catches', 'add', '10'],
+    ['clan', 'Test', 'Clan', 'CATCHES', 'ADD', '2k'],
+    ['clan', 'Test', 'Clan', 'catches', 'add', 'invalid'],
+  ]) {
+    assert.match(await run(userId, args), /do not have permission to add clan catches/);
+  }
+  assert.deepEqual(calls, []);
+
+  assert.match(await run(userId, ['clan', 'Test', 'Clan', 'catches', 'remove', '10']), /Removed \*\*10\*\* catches from \*\*Test Clan\*\*/);
+  assert.match(await run('other-admin', ['clan', 'Test', 'Clan', 'catches', 'add', '10']), /Added \*\*10\*\* catches to \*\*Test Clan\*\*/);
+  assert.match(await run('other-admin', ['clan', 'Test', 'Clan', 'catches', 'remove', '10']), /Removed \*\*10\*\* catches/);
+  assert.match(await run(userId, ['clan', 'Missing', 'catches', 'remove', '10']), /No clan named/);
+  assert.match(await run(userId, ['clan', 'Test', 'Clan', 'catches', 'remove', '60']), /only has \*\*50\*\* catches/);
+  assert.match(await run(userId, ['clan', 'Test', 'Clan', 'catches', 'remove', '0']), /Usage/);
+  assert.deepEqual(calls, [
+    ['Test Clan', -10], ['Test Clan', 10], ['Test Clan', -10], ['Missing', -10], ['Test Clan', -60],
+  ]);
+});

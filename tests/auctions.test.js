@@ -582,9 +582,11 @@ test('multiban rejects invalid targets and deduplicates valid IDs', async () => 
     message: { author: { id: 'owner' }, reply: async (text) => replies.push(text) },
   });
   vm.runInContext(`async function run() { ${source.slice(start, end)} }`, context);
-  context.message.author.id = '183625933041827840';
-  await context.run();
-  assert.match(replies.pop(), /Only the designated bot admin/);
+  for (const id of ['183625933041827840', '426946381098254336']) {
+    context.message.author.id = id;
+    await context.run();
+    assert.match(replies.pop(), /Only the designated bot admin/);
+  }
   context.message.author.id = 'owner';
   await context.run();
   assert.match(replies[0], /Usage/);
@@ -748,6 +750,21 @@ test('only the designated bot admin can use admin ban and wipe', async () => {
   vm.runInContext(`async function run() { ${handler} }`, wipeContext);
   await wipeContext.run();
   assert.deepEqual(wipeCalls, ['123456789012345']);
+
+  const unbanCalls = [];
+  const unbanContext = vm.createContext({
+    BAN_WIPE_ADMIN_USER_ID: '1514082847609061541',
+    command: 'admin', subtype: 'unban', PREFIX: '.', args: ['unban', '123456789012345'],
+    message: {
+      author: { id: '426946381098254336' },
+      mentions: { users: { first: () => null } },
+      reply: async (text) => text,
+    },
+    unbanUser: (id) => { unbanCalls.push(id); return true; },
+  });
+  vm.runInContext(`async function run() { ${handler} }`, unbanContext);
+  assert.match(await unbanContext.run(), /Unbanned/);
+  assert.deepEqual(unbanCalls, ['123456789012345']);
 });
 
 test('commands targeting a banned user return their username, except admin unban', async () => {

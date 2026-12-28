@@ -6568,9 +6568,9 @@ function getFishingTokenReward(displayRarity) {
 }
 
 function isConfiguredBotAdminId(userId) {
-  if (userId === '426946381098254336') return false;
   const configuredIds = new Set([
     '537500331953881088',
+    RESTRICTED_BOT_ADMIN_USER_ID,
     ...(process.env.ADMIN_IDS || process.env.ADMIN_ID || '1514082847609061541')
       .split(',')
       .map((id) => id.trim())
@@ -6583,6 +6583,7 @@ function isConfiguredBotAdmin(message) {
   return isConfiguredBotAdminId(message.author.id);
 }
 
+const RESTRICTED_BOT_ADMIN_USER_ID = '426946381098254336';
 const EXTRA_CHANNEL_BOOSTER_IDS = new Set([
   '1352997432929288194',
   '183625933041827840',
@@ -19330,6 +19331,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin icon <@user|user ID> <battle icon name|NPC number>\` — Unlock a battle icon for someone\n` +
             `• \`${PREFIX}admin icon remove <@user|user ID> <battle icon name|NPC number>\` — Remove a battle icon from someone\n` +
             `• \`${PREFIX}admin clan perks <@User|id> [bronze|silver|gold|diamond|amethyst|onyx|none]\` — Grant clan perks (default onyx)\n` +
+            `• \`${PREFIX}admin clan <clan name> catches <add|remove> <amount>\` — Adjust clan catches (adding is restricted for one admin)\n` +
             `• \`${PREFIX}admin clan delete <clan name>\` — Delete a clan\n` +
             `• \`${PREFIX}admin ban <@User|id>\` / \`${PREFIX}admin multiban <id> <id> ...\` — Ban users and queue eligible Pokémon for auction\n` +
             `• \`${PREFIX}admin tempban <@User|id>\` (or \`${PREFIX}admin temp ban <@User|id>\`) — Temporarily block a user without removing Pokémon or data; contact the staff team to appeal\n` +
@@ -19834,6 +19836,9 @@ async function handleMessageCreate(message) {
           const clanName = args.slice(1, catchesIndex).join(' ').trim();
           const catchAction = args[catchesIndex + 1]?.toLowerCase();
           const amount = parseAmount(args[catchesIndex + 2] || '');
+          if (catchAction === 'add' && message.author.id === RESTRICTED_BOT_ADMIN_USER_ID) {
+            return message.reply('⛔ You do not have permission to add clan catches.');
+          }
           if (!clanName || !['add', 'remove'].includes(catchAction)
               || args.length !== catchesIndex + 3
               || !Number.isSafeInteger(amount) || amount <= 0) {
