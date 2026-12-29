@@ -4,6 +4,7 @@
     {
       "name": "Golden Munchlax",
       "promoName": "Golden Apple Promo",
+      "itemName": "Golden Apple",
       "start": "November 24, 2026",
       "end": "November 28, 2026",
       "emoji": "<:goldenapple:1581308835644309565>"
@@ -11,12 +12,14 @@
     {
       "name": "Golden Bulbasaur",
       "promoName": "Golden Leaf Promo",
+      "itemName": "Golden Leaf",
       "end": "November 4, 2026",
       "emoji": "<:goldenleaf:1559958369387815003>"
     },
     {
       "name": "Golden Pumpkaboo",
       "promoName": "Golden Pumpkin Promo",
+      "itemName": "Golden Pumpkin",
       "end": "November 4, 2026",
       "emoji": "<:goldenpumpkin:1559965616733950033>"
     }

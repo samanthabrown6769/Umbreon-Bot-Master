@@ -546,7 +546,7 @@ const { getGoldenSpriteUrl } = require('./golden-pokemon');
 const { getExclusiveEvolutionSpecies } = require('./exclusive-evolutions');
 const { CHEST_EMOJI, CHEST_SPAWN_CHANCE, EXPLORE_ITEMS, spawnExploreChest, chooseExploreChestReward } = require('./exploreChests');
 const { getGameItemInfo } = require('./item-info');
-const { getCurrentPromo, getActivePromos, getActiveEggHatchPromos, getDexPromos, getPastPromos, findPromoByItemName, isPromoActive, rollPromoItemDrop } = require('./promo');
+const { getCurrentPromo, getActivePromos, getActiveEggHatchPromos, getDexPromos, getPastPromos, findPromoByItemName, findConfiguredPromoByItemName, getConfiguredPromoItemNames, isPromoActive, rollPromoItemDrop } = require('./promo');
 const { EVOLUTION_ITEMS, findEvolutionItem } = require('./evolution-items');
 const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findBox, findVoteBox } = require('./boxes');
 const {
@@ -14676,21 +14676,8 @@ function formatGiveawayRewards(prizeData) {
     if (isGolden) lines.push(`${EMOJIS.golden} **Golden ${name}**`);
     else lines.push(`${emoji ? `${emoji} ` : ''}**${isShiny ? 'Shiny ' : ''}${name}**`);
   }
-  for (const [item, quantity] of Object.entries(prizeData.items || {})) {
-    const emoji = EVOLUTION_ITEMS[item]?.emoji
-      || BOXES[item]?.emoji
-      || {
-        Lootbox: LOOTBOX_EMOJI,
-        Masterball: EMOJIS.masterball,
-        Diveball: EMOJIS.diveball,
-        'Rare Candy': EMOJIS.rarecandy,
-        'Poké Lure': EMOJIS.pokeLure,
-        "Misty's Lure": EMOJIS.mistysLure,
-        'Swap Ticket': '🎟️',
-      }[item]
-      || findPromoByItemName(item)?.itemEmoji
-      || EMOJIS[item.replace(/\s+/g, '').toLowerCase()]
-      || '📦';
+  for (const [item, quantity] of Object.entries({ ...prizeData.items, ...prizeData.megaStones })) {
+    const emoji = prizeData.itemEmojis?.[item] || getGiveawayItemEmoji(item);
     lines.push(`${emoji} **${quantity}x ${item}**`);
   }
   return lines.join('\n');
@@ -14720,18 +14707,102 @@ function getGiveawayPokemonSprite(prizeData) {
   );
 }
 
-// The active promo items (promo.json) are valid prizes backed by user_items rows.
-function isPromoItemName(query) {
-  return Boolean(findPromoByItemName(query));
-}
-
 const GIVEAWAY_ITEM_COLUMNS = {
   Lootbox: 'lootboxes',
+  Pokeball: 'pokeballs',
+  Greatball: 'greatballs',
+  Ultraball: 'ultraballs',
+  Premierball: 'premierballs',
+  Diveball: 'diveballs',
   Masterball: 'masterballs',
+  Repel: 'repels',
   'Rare Candy': 'rare_candies',
+  'Golden Razz': 'grazz_berries',
+  'Fishing Token': 'fishing_tokens',
+  'Vote Coin': 'vote_coins',
+  'Patreon Token': 'patreon_tokens',
+  'Swap Token': 'swap_tokens',
+  'Quest Reset Scroll': 'quest_reset_scrolls',
+  Egg: 'vote_eggs',
 };
 
-const isGiveawayBerry = (name) => Object.values(FACTION_SHOP_ITEMS).some((item) => item.evStat && item.name === name);
+function normalizeGiveawayItemName(name) {
+  return String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function getGiveawayItemEmoji(name) {
+  return EVOLUTION_ITEMS[name]?.emoji || BOXES[name]?.emoji || VOTE_BOXES[name]?.emoji
+    || MEGA_STONE_EMOJIS[name] || findConfiguredPromoByItemName(name)?.itemEmoji
+    || {
+      Lootbox: LOOTBOX_EMOJI,
+      Pokeball: EMOJIS.pokeball,
+      Greatball: EMOJIS.greatball,
+      Ultraball: EMOJIS.ultraball,
+      Premierball: EMOJIS.premierball,
+      Diveball: EMOJIS.diveball,
+      Masterball: EMOJIS.masterball,
+      'Rare Candy': EMOJIS.rarecandy,
+      'Golden Razz': EMOJIS.goldenRazz,
+      'Fishing Token': EMOJIS.fishingtoken,
+      'Vote Coin': EMOJIS.votecoin,
+      'Patreon Token': EMOJIS.patreonToken,
+      'Quest Reset Scroll': EMOJIS.questReset,
+      Egg: EMOJIS.pokeEgg,
+      'Poké Lure': EMOJIS.pokeLure,
+      "Misty's Lure": EMOJIS.mistysLure,
+      'Swap Ticket': '🎟️',
+    }[name]
+    || getItemEmoji(name);
+}
+
+function resolveGiveawayItem(query) {
+  if (typeof query !== 'string' || !query.trim()) return null;
+  const key = normalizeGiveawayItemName(query);
+  const aliases = {
+    pb: 'Pokeball', gb: 'Greatball', ub: 'Ultraball', prb: 'Premierball', dv: 'Diveball',
+    mb: 'Masterball', lb: 'Lootbox', rc: 'Rare Candy', rarecandies: 'Rare Candy',
+    grazz: 'Golden Razz', goldenrazzberry: 'Golden Razz', goldenrazzberries: 'Golden Razz',
+    vc: 'Vote Coin', votecoins: 'Vote Coin', patreontokens: 'Patreon Token',
+    fishingtokens: 'Fishing Token', swaptoken: 'Swap Token', swaptokens: 'Swap Token',
+    questresetscrolls: 'Quest Reset Scroll', eggs: 'Egg', voteegg: 'Egg', voteeggs: 'Egg',
+    pokelure: 'Poké Lure', pokelures: 'Poké Lure', pl: 'Poké Lure',
+    mistyslure: "Misty's Lure", mistyslures: "Misty's Lure",
+  };
+  const aliased = aliases[key];
+  const columnItem = Object.keys(GIVEAWAY_ITEM_COLUMNS).find((name) => normalizeGiveawayItemName(name) === key
+    || `${normalizeGiveawayItemName(name)}s` === key);
+  const box = findBox(query) || findVoteBox(query);
+  const megaStone = [...MEGA_STONE_NAMES, ...Object.values(CHAMBER_CONFIG).map((chamber) => chamber.rewardStone)]
+    .find((name) => normalizeGiveawayItemName(name) === key);
+  const info = getGameItemInfo(query);
+  const itemName = aliased || columnItem || findEvolutionItem(query) || box || megaStone
+    || findConfiguredPromoByItemName(query)?.itemName
+    || (info && !info.field ? findUserItemName(info.name) : null)
+    || findUserItemName(query);
+  if (!itemName) return null;
+  return { name: itemName, kind: megaStone === itemName ? 'megaStones' : 'items' };
+}
+
+function isGiveawayItemName(name) {
+  return Boolean(GIVEAWAY_ITEM_COLUMNS[name] || EVOLUTION_ITEMS[name] || BOXES[name] || VOTE_BOXES[name]
+    || findUserItemName(name) || getConfiguredPromoItemNames().includes(name));
+}
+
+function parseGiveawayItemArgs(args) {
+  let itemIndex = args.length;
+  let item;
+  while (itemIndex > 0) {
+    item = resolveGiveawayItem(args.slice(0, itemIndex).join(' '));
+    if (item) break;
+    itemIndex -= 1;
+  }
+  if (!item) return null;
+  const values = args.slice(itemIndex);
+  if (values.length > 3 || values.some((value) => !/^\d+$/.test(value))) return null;
+  const quantity = values[0] === undefined ? 1 : Number(values[0]);
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) return null;
+  return { item, quantity, winnerArg: values[1], minuteArg: values[2] };
+}
 
 const ENCOUNTER_BOOST_ROLE_ID = '1560407313251180585';
 const ENCOUNTER_BOOST_GUILD_ID = '1560102297198006274';
@@ -15138,16 +15209,13 @@ function rollGiveawayItems() {
     console.error('Failed to read giveaway-items.json:', error.message);
     return fallback;
   }
-  const isValidName = (name) => Boolean(
-    GIVEAWAY_ITEM_COLUMNS[name] || EVOLUTION_ITEMS[name] || BOXES[name] || isGiveawayBerry(name) || isPromoItemName(name)
-  );
   const pool = (Array.isArray(config.pool) ? config.pool : []).filter((entry) => {
-    const valid = isValidName(entry?.item) && entry.weight > 0
+    const valid = resolveGiveawayItem(entry?.item)?.kind === 'items' && entry.weight > 0
       && Number.isSafeInteger(entry.min) && Number.isSafeInteger(entry.max)
       && entry.min >= 1 && entry.max >= entry.min;
     if (!valid) console.error('Ignoring invalid giveaway-items.json entry:', JSON.stringify(entry));
     return valid;
-  });
+  }).map((entry) => ({ ...entry, item: resolveGiveawayItem(entry.item).name }));
   if (!pool.length) return fallback;
   const items = {};
   const picks = Math.min(Math.max(1, Number(config.picks) || 1), pool.length);
@@ -15349,7 +15417,15 @@ async function concludeGiveaway(giveawayId) {
       for (const [item, quantity] of Object.entries(prizeData.items || {})) {
         const column = GIVEAWAY_ITEM_COLUMNS[item];
         if (column) increments[column] = (increments[column] || 0) + quantity;
-        else if (EVOLUTION_ITEMS[item] || BOXES[item] || isGiveawayBerry(item) || isPromoItemName(item)) addUserItem(winnerId, item, quantity);
+        else if (isGiveawayItemName(item)) addUserItem(winnerId, item, quantity);
+        else throw new Error(`Unsupported giveaway item: ${item}`);
+      }
+      for (const [stone, quantity] of Object.entries(prizeData.megaStones || {})) {
+        if (resolveGiveawayItem(stone)?.kind !== 'megaStones') throw new Error(`Unsupported giveaway Mega Stone: ${stone}`);
+        db.prepare(`
+          INSERT INTO mega_stones (user_id, stone_name, amount) VALUES (?, ?, ?)
+          ON CONFLICT(user_id, stone_name) DO UPDATE SET amount = mega_stones.amount + excluded.amount
+        `).run(winnerId, stone, quantity);
       }
       if (Object.keys(increments).length) incrementUser(winnerId, increments);
       if (form) {
@@ -17725,7 +17801,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}evoitems\` — View your evolution stones/items and what they evolve\n` +
             `• \`${PREFIX}evolve <Pokémon> [item]\` / \`${PREFIX}use <item> <Pokémon>\` — Evolve with an item, level, or high friendship (catch Pokémon with a buddy to raise it)\n` +
             `• \`${PREFIX}hold <item> <Pokémon>\` / \`${PREFIX}unhold <Pokémon>\` — Hold an evolution item\n` +
-            `• \`${PREFIX}giveaway set [#channel]\` / \`${PREFIX}gstart items|coins|pokemon ...\` — Bot admins: run giveaways\n` +
+            `• \`${PREFIX}giveaway set [#channel]\` / \`${PREFIX}gstart item|items|coins|pokemon ...\` — Bot admins: run giveaways\n` +
             `• \`${PREFIX}autospawn set [#channel]\` / \`${PREFIX}autospawn disable\` — Configure button-guess wild spawns for this server\n` +
             `• \`${PREFIX}clan add co-owner @member\` — Add up to 3 co-owners (one primary owner)\n` +
             `• \`${PREFIX}clan transfer ownership @member\` — Transfer leadership to a current clan member\n` +
@@ -17871,6 +17947,7 @@ async function handleMessageCreate(message) {
         '**Giveaway commands:**\n' +
         `• \`${PREFIX}giveaway set [#channel]\` — Set the giveaway channel.\n` +
         `• \`${PREFIX}giveaway role set <@role|role id>\` / \`${PREFIX}giveaway role clear\` — Set the role pinged in this server.\n` +
+        `• \`${PREFIX}gstart item <item name> [amount] [winners] [minutes]\` — A specific item (defaults: 1 item, 1 winner, 5 minutes).\n` +
         `• \`${PREFIX}gstart items <winners> [minutes]\` — Item bundle.\n` +
         `• \`${PREFIX}gstart coins <amount> <winners> [minutes]\` — PokéCoins.\n` +
         `• \`${PREFIX}gstart pokemon <name> <true|false|golden> <winners> [minutes]\` — A Pokémon.`;
@@ -17920,21 +17997,18 @@ async function handleMessageCreate(message) {
         prizeTitle = `${EMOJIS.pokecoin} ${amount.toLocaleString()} PokéCoins`;
         prizeData = { coins: amount };
       } else if (type === 'item') {
-        const amountIndex = args.findIndex((arg, index) => index > 1 && /^\d+$/.test(arg));
-        const itemQuery = amountIndex > 1 ? args.slice(1, amountIndex).join(' ') : '';
-        const promoItem = findPromoByItemName(itemQuery);
-        const itemName = itemQuery
-          ? (findEvolutionItem(itemQuery) || findBox(itemQuery) || promoItem?.itemName || null)
-          : null;
-        const quantity = amountIndex > 1 ? Number(args[amountIndex]) : 0;
-        if (!itemName || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) {
+        const parsed = parseGiveawayItemArgs(args.slice(1));
+        if (!parsed) {
           return message.reply(
-            `Usage: \`${PREFIX}gstart item <evolution item or box> <amount> <winners> [minutes]\`. See \`${PREFIX}evoitems\`.`
+            `Usage: \`${PREFIX}gstart item <item name> [amount] [winners] [minutes]\`. ` +
+            'Use a supported item name and an amount from 1–100; defaults are 1 item, 1 winner, and 5 minutes.'
           );
         }
-        [winnerArg, minuteArg] = [args[amountIndex + 1], args[amountIndex + 2]];
-        prizeTitle = `${EVOLUTION_ITEMS[itemName]?.emoji || BOXES[itemName]?.emoji || promoItem?.itemEmoji} ${quantity}x ${itemName}`;
-        prizeData = { items: { [itemName]: quantity } };
+        const { item, quantity } = parsed;
+        [winnerArg, minuteArg] = [parsed.winnerArg, parsed.minuteArg];
+        const emoji = getGiveawayItemEmoji(item.name);
+        prizeTitle = `${emoji} ${quantity}x ${item.name}`;
+        prizeData = { [item.kind]: { [item.name]: quantity }, itemEmojis: { [item.name]: emoji } };
       } else if (type === 'pokemon') {
         const flagIndex = args.findIndex((arg, index) => index > 1 && /^(true|false|golden)$/i.test(arg));
         if (flagIndex < 2) return message.reply(giveawayUsage);
@@ -19351,6 +19425,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}admin pokemon remove @User|user ID <Pokémon|form|dex>\` — Remove one matching Pokémon from a user\n` +
             `• \`${PREFIX}p admin [shiny] <Pokémon name|Pokédex number>\` — Bot-admin spawn; anyone can catch the spawned Pokémon\n` +
             `• \`${PREFIX}adminboss <Pokémon>|shiny <Pokémon>|random\` — Start a World Boss\n` +
+            `• \`${PREFIX}gstart item <item name> [amount] [winners] [minutes]\` — Start a specific-item giveaway (defaults: 1 item, 1 winner, 5 minutes)\n` +
             `• \`${PREFIX}gstart items|coins|pokemon ...\` — Start giveaways\n` +
             `• \`${PREFIX}admin giveaway remove <@user|user ID>\` — Remove a user from the latest giveaway in this channel`
           ),

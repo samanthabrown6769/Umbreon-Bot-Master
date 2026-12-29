@@ -117,6 +117,34 @@ function getPromoItemNames() {
   return getActivePromos().map((promo) => promo.itemName);
 }
 
+function getConfiguredPromoItemNames() {
+  return [
+    ...getConfiguredPromos().map(normalizePromo).filter(Boolean).map((promo) => promo.itemName),
+    ...getConfiguredPromoHistoryItems().map((promo) => promo.itemName),
+  ];
+}
+
+function getConfiguredPromoHistoryItems() {
+  try {
+    const config = JSON.parse(fs.readFileSync(PROMO_PATH, 'utf8'));
+    return Array.isArray(config.history) ? config.history.filter((entry) =>
+      typeof entry?.itemName === 'string' && entry.itemName.trim()
+    ).map((entry) => ({ itemName: entry.itemName, itemEmoji: entry.emoji || '✨' })) : [];
+  } catch (error) {
+    console.error('Failed to read promo.json history:', error.message);
+    return [];
+  }
+}
+
+function findConfiguredPromoByItemName(query) {
+  if (typeof query !== 'string' || !query.trim()) return null;
+  const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const needle = normalize(query);
+  return getConfiguredPromos().map(normalizePromo).filter(Boolean).find((promo) => normalize(promo.itemName) === needle)
+    || getConfiguredPromoHistoryItems().find((promo) => normalize(promo.itemName) === needle)
+    || null;
+}
+
 function findPromoByItemName(query) {
   if (typeof query !== 'string' || !query.trim()) return null;
   const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -134,8 +162,10 @@ function rollPromoItemDrop(promo, source, multiplier = 1) {
 
 module.exports = {
   findPromoByItemName,
+  findConfiguredPromoByItemName,
   getActiveEggHatchPromos,
   getActivePromos,
+  getConfiguredPromoItemNames,
   getCurrentPromo,
   getDexPromos,
   getPastPromos,

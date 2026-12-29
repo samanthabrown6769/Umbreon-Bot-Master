@@ -1,5 +1,5 @@
 {
-  "_help": "Edit this file to change item giveaways (daily giveaway and ;gstart items). Changes apply to the next giveaway, no restart needed. Each giveaway picks 'picks' distinct items by weight; each item's amount is random between min and max. Valid names: Lootbox, Masterball, Rare Candy, any evolution item from ;evoitems, any EV berry (e.g. Pomeg Berry), or the current promo item (itemName in promo.json).",
+  "_help": "Edit this file to change item giveaways (daily giveaway and .gstart items). Changes apply to the next giveaway, no restart needed. Each giveaway picks 'picks' distinct items by weight; each item's amount is random between min and max. Valid names include supported inventory items (e.g. Lootbox, Masterball, Rare Candy, evolution items from .evoitems, or EV berries) and configured promo items (itemName in promo.json). Use .gstart item <item name> [amount] [winners] [minutes] to choose a specific item instead.",
   "picks": 3,
   "coins": { "enabled": true, "min": 10000, "max": 50000 },
   "pool": [

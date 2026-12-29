@@ -16,7 +16,7 @@ const {
   findBattleHeldItem,
 } = require('./held-item-effects');
 const { BOXES, VOTE_BOXES } = require('./boxes');
-const { getPromoItemNames, getActiveEggHatchPromos } = require('./promo');
+const { getPromoItemNames, getConfiguredPromoItemNames, getActiveEggHatchPromos } = require('./promo');
 const { getCurrentEvent } = require('./events');
 const { setSpriteOverrides } = require('./pokemon-sprites');
 const { setGoldenSpriteOverrides } = require('./golden-pokemon');
@@ -5897,7 +5897,7 @@ function isSupportedUserItemName(itemName) {
     EVOLUTION_ITEMS[itemName]
     || BOXES[itemName]
     || VOTE_BOXES[itemName]
-    || getPromoItemNames().includes(itemName)
+    || getConfiguredPromoItemNames().includes(itemName)
     || QUEST_ITEM_NAMES.has(itemName)
     || ROTOM_ITEMS.includes(itemName)
     || RESEARCH_ITEM_NAMES.includes(itemName)
