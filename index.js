@@ -113,6 +113,8 @@ const {
 } = require('discord.js');
 const {
   db,
+  getBotAdminPermission,
+  setBotAdminPermission,
   isPokemonVariantRemoved,
   removePokemonVariant,
   auctions,
@@ -6568,10 +6570,12 @@ function getFishingTokenReward(displayRarity) {
 }
 
 function isConfiguredBotAdminId(userId) {
+  const permission = getBotAdminPermission(userId);
+  if (permission !== null) return permission;
   const configuredIds = new Set([
     '537500331953881088',
     RESTRICTED_BOT_ADMIN_USER_ID,
-    ...(process.env.ADMIN_IDS || process.env.ADMIN_ID || '1514082847609061541')
+    ...(process.env.ADMIN_IDS || process.env.ADMIN_ID || BOT_OWNER_USER_ID)
       .split(',')
       .map((id) => id.trim())
       .filter(Boolean),
@@ -6581,6 +6585,41 @@ function isConfiguredBotAdminId(userId) {
 
 function isConfiguredBotAdmin(message) {
   return isConfiguredBotAdminId(message.author.id);
+}
+
+const BOT_OWNER_USER_ID = '1514082847609061541';
+
+function isBotOwnerId(userId) {
+  return userId === BOT_OWNER_USER_ID;
+}
+
+function handleOwnerCommand(message, args) {
+  if (!isBotOwnerId(message.author.id)) {
+    return message.reply('⛔ Only the bot owner can manage bot admin permissions.');
+  }
+  const action = args[0]?.toLowerCase();
+  const targetMatch = args[2]?.match(/^(?:<@!?(\d{15,25})>|(\d{15,25}))$/);
+  const targetId = targetMatch?.[1] || targetMatch?.[2];
+  if (args.length !== 3 || !['grant', 'remove'].includes(action) || args[1]?.toLowerCase() !== 'admin'
+      || !targetId) {
+    return message.reply(
+      `Usage: \`${PREFIX}owner grant admin <@user|user ID>\` or ` +
+      `\`${PREFIX}owner remove admin <@user|user ID>\`.`
+    );
+  }
+  if (action === 'remove' && isBotOwnerId(targetId)) {
+    return message.reply('⛔ The bot owner cannot have their owner permissions removed.');
+  }
+  const granting = action === 'grant';
+  if (isConfiguredBotAdminId(targetId) === granting) {
+    return message.reply(granting
+      ? `ℹ️ <@${targetId}> already has bot admin permissions.`
+      : `ℹ️ <@${targetId}> does not have bot admin permissions.`);
+  }
+  setBotAdminPermission(targetId, granting);
+  return message.reply(granting
+    ? `✅ Granted bot admin permissions to <@${targetId}>.`
+    : `✅ Removed bot admin permissions from <@${targetId}>.`);
 }
 
 const RESTRICTED_BOT_ADMIN_USER_ID = '426946381098254336';
@@ -9414,7 +9453,7 @@ const ADMIN_COMMAND_DM_USER_ID = BAN_WIPE_ADMIN_USER_ID;
 
 function isAdminCommand(command, args) {
   const subcommand = args[0]?.toLowerCase();
-  return ['admin', 'admingive', 'adminboss', 'gstart'].includes(command)
+  return ['owner', 'admin', 'admingive', 'adminboss', 'gstart'].includes(command)
     || (['p', 'pokemon'].includes(command) && subcommand === 'admin')
     || (command === 'giveaway')
     || (['lottery', 'lot'].includes(command) && ['channel', 'setchannel'].includes(subcommand));
@@ -9451,7 +9490,7 @@ function normalizeAdminGiveArgs(args, mentionedTargetId = null, resolvePokemon =
 }
 
 async function getBannedCommandTargetName(message, input, command, args) {
-  if (command === 'admin' && args[0]?.toLowerCase() === 'unban') return null;
+  if (command === 'owner' || (command === 'admin' && args[0]?.toLowerCase() === 'unban')) return null;
   const ids = new Set(message.mentions.users.keys());
   const userInput = input.replace(/<@&\d{15,25}>|<#\d{15,25}>/g, '');
   for (const id of userInput.match(/\b\d{15,25}\b/g) || []) ids.add(id);
@@ -14426,6 +14465,7 @@ const ADDITIONAL_SLASH_COMMANDS = [
   { name: 'admin', description: 'Use configured bot administrator commands.', adminOnly: true },
   { name: 'admingive', description: 'Use configured administrator grant commands.', adminOnly: true },
   { name: 'adminboss', description: 'Spawn an administrator World Boss.', adminOnly: true },
+  { name: 'owner', description: 'Manage bot administrator permissions (owner only).', user: true, adminOnly: true },
 ];
 
 async function handleSlashCommand(interaction) {
@@ -16186,6 +16226,8 @@ async function handleMessageCreate(message) {
         console.error(`Failed to sync Patreon role before command "${command}" for user ${userId}:`, error);
       }
     }
+
+    if (command === 'owner') return handleOwnerCommand(message, args);
 
     if (command === 'research') {
       const subcommand = args[0]?.toLowerCase();

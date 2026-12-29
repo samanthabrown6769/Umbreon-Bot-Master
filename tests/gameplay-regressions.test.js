@@ -1138,7 +1138,7 @@ test('slash registration adds the selected commands without replacing other comm
     'counters', 'streak', 'bonus', 'challenges', 'hold', 'unhold', 'evoitems',
     'charges', 'lootbox', 'incense', 'pokeradar', 'doublexp', 'repel', 'honey',
     'grazz', 'promo', 'lottery', 'token', 'autospawn', 'rarespawn', 'giveaway',
-    'pokedex', 'superrepel', 'maxrepel', 'patreon', 'channel', 'admin', 'admingive', 'adminboss',
+    'pokedex', 'superrepel', 'maxrepel', 'patreon', 'channel', 'admin', 'admingive', 'adminboss', 'owner',
   ]);
   assert.ok(commands.length <= 100);
   assert.equal(commands[0].options[0].type, ApplicationCommandOptionType.String);
@@ -1148,7 +1148,7 @@ test('slash registration adds the selected commands without replacing other comm
     assert.equal(command.options[0].type, ApplicationCommandOptionType.String);
   }
   assert.equal(commands.find((command) => command.name === 'battle').options[1].type, ApplicationCommandOptionType.User);
-  for (const name of ['trade', 'gift', 'give', 'clan', 'collection', 'balldex', 'perks', 'pokedex', 'leaderboard']) {
+  for (const name of ['trade', 'gift', 'give', 'clan', 'collection', 'balldex', 'perks', 'pokedex', 'leaderboard', 'owner']) {
     assert.equal(commands.find((command) => command.name === name).options[1].type, ApplicationCommandOptionType.User);
   }
   for (const name of ['lottery', 'autospawn', 'rarespawn', 'giveaway']) {
@@ -1158,7 +1158,7 @@ test('slash registration adds the selected commands without replacing other comm
   assert.equal(commands.find((command) => command.name === 'shop').options.length, 1);
   for (const command of commands) {
     const data = ApplicationCommandManager.transformCommand(command);
-    if (['admin', 'admingive', 'adminboss'].includes(command.name)) {
+    if (['admin', 'admingive', 'adminboss', 'owner'].includes(command.name)) {
       assert.equal(data.default_member_permissions, '0');
       assert.deepEqual(Array.from(data.contexts), [InteractionContextType.Guild]);
     } else {
@@ -4687,6 +4687,7 @@ test('vitamin use accepts multiword names and all, and the token market displays
 test('built-in and configured admins retain access including the restored user', () => {
   const context = vm.createContext({
     process: { env: { ADMIN_IDS: 'extra-admin' } },
+    getBotAdminPermission: () => null,
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
   vm.runInContext('globalThis.worldBossSpawnAllowed = WORLD_BOSS_SPAWN_ALLOWED_USER_IDS;', context);
@@ -4718,6 +4719,7 @@ test('removed admins cannot use admin commands while the restored user can use t
     process: { env: {} }, PREFIX: '.', args: [], userId: '',
     message: { author: { id: '' }, reply: (text) => text },
     WORLD_BOSS_POOL: [],
+    getBotAdminPermission: () => null,
   });
   vm.runInContext(extract(indexSource, 'function isConfiguredBotAdminId(', '\nasync function sendPagedEmbeds('), context);
   vm.runInContext(extract(indexSource, 'function isBotAdmin(', '\nfunction getClanMemberCatchDisplay('), context);

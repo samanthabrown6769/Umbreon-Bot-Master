@@ -36,7 +36,9 @@ BOT_TOKEN=your_discord_bot_token_here
 ADMIN_IDS=your_discord_user_id
 ```
 
-`ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs `537500331953881088` and `426946381098254336` also have access independently of these settings. User `426946381098254336` cannot add clan catches or use permanent, temporary, or bulk bans or wipes; removing clan catches and unbanning remain available. Discord server administrator permissions alone do not grant bot-admin access.
+`ADMIN_IDS` accepts one or more comma-separated Discord user IDs; `ADMIN_ID` is accepted as a legacy single-ID setting. The built-in bot-admin IDs `537500331953881088` and `426946381098254336` also have access independently of these settings unless explicitly revoked by the owner. User `426946381098254336` cannot add clan catches or use permanent, temporary, or bulk bans or wipes; removing clan catches and unbanning remain available. Discord server administrator permissions alone do not grant bot-admin access.
+
+The bot owner (`1514082847609061541`) can use `.owner grant admin <@user|user ID>` and `.owner remove admin <@user|user ID>` in a server or DM. Grants and revocations take effect immediately and persist across restarts; revoking an ID listed in `ADMIN_IDS` or a built-in admin ID overrides that source until the owner grants it again. The owner cannot remove their own owner permissions. Ordinary bot admins cannot manage admin permissions.
 
 Commands use a 250 ms per-user gap and a global limit of 100 commands per 10 seconds by default. Override them with `USER_COMMAND_GAP_MS` and `GLOBAL_COMMANDS_PER_10S` if needed. Throttled commands notify the user rather than silently disappearing; repeated prefix notifications are limited to once per second per user.
 
@@ -54,11 +56,11 @@ The bot registers these global slash commands on startup:
 - Items and boosts: `/hold`, `/unhold`, `/evoitems`, `/charges`, `/lootbox`, `/incense`, `/pokeradar`, `/doublexp`, `/repel`, `/honey`, `/grazz`
 - Other and server settings: `/promo`, `/lottery`, `/token`, `/autospawn`, `/rarespawn`, `/giveaway`
 - More commands: `/pokedex`, `/superrepel`, `/maxrepel`, `/patreon`, `/channel`
-- Administrator commands: `/admin`, `/admingive`, `/adminboss`
+- Administrator commands: `/admin`, `/admingive`, `/adminboss`; owner-only: `/owner`
 
 They share behavior, permissions, and cooldowns with their prefix equivalents. Enter subcommands and arguments in the `arguments` field (for example, `buy 1 2` for `/shop`, `shop` for `/fish`, or `icon` for `/leaderboard`); supported commands also offer user, channel, or role fields. For example, choose a user and enter `Pikachu` in `/trade`, or choose a channel and enter `set` in `/autospawn`. Prefix shortcuts remain available; not every shortcut is a separate slash command. Text cooldown notifications link to the relevant encounter command when registration succeeds. Slash commands may take time to appear after registration, and the bot must be installed with Discord's `applications.commands` scope.
 
-The dedicated `/admin`, `/admingive`, and `/adminboss` commands are server-only and disabled for ordinary members by default. Server administrators can still see them, but the bot checks its own admin list before executing them. To allow a bot admin without Discord Administrator permission, configure an individual command override in each server's **Server Settings > Integrations > Manage**; review existing overrides, which can grant visibility to others. Public commands such as `/pokemon` remain visible, while their admin-only actions still require bot-admin authorization. Prefix commands are unchanged.
+The dedicated `/admin`, `/admingive`, `/adminboss`, and `/owner` commands are server-only and disabled for ordinary members by default. Server administrators can still see them, but the bot checks its own admin list (or owner ID for `/owner`) before executing them. To allow a bot admin without Discord Administrator permission, configure an individual command override in each server's **Server Settings > Integrations > Manage**; review existing overrides, which can grant visibility to others. Public commands such as `/pokemon` remain visible, while their admin-only actions still require bot-admin authorization. Prefix commands are unchanged.
 
 Bot admins can use `.admin <dex number> update <new number>` to change one normal, shiny, or golden entry's dex number. The new number must be unused; the other variants and underlying Pokémon IDs are unchanged. Changes take effect immediately and persist in the catalog and dex override files.
 

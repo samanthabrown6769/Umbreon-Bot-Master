@@ -34,6 +34,10 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS bot_admin_permissions (
+    user_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+  );
   CREATE TABLE IF NOT EXISTS removed_pokemon_variants (
     pokemon_id INTEGER NOT NULL,
     variant TEXT NOT NULL CHECK (variant IN ('base', 'shiny', 'golden')),
@@ -68,6 +72,20 @@ clearLegacyBlockedGuilds();
 const removedPokemonVariantQuery = db.prepare(
   'SELECT 1 FROM removed_pokemon_variants WHERE pokemon_id = ? AND variant = ?'
 );
+
+function getBotAdminPermission(userId) {
+  const permission = db.prepare('SELECT enabled FROM bot_admin_permissions WHERE user_id = ?').get(userId);
+  return permission ? Boolean(permission.enabled) : null;
+}
+
+function setBotAdminPermission(userId, enabled) {
+  if (!/^\d{15,25}$/.test(userId)) throw new TypeError('Invalid bot admin user ID.');
+  if (typeof enabled !== 'boolean') throw new TypeError('Bot admin permission must be a boolean.');
+  db.prepare(`
+    INSERT INTO bot_admin_permissions (user_id, enabled) VALUES (?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled
+  `).run(userId, enabled ? 1 : 0);
+}
 
 function isPokemonVariantRemoved(pokemonId, isShiny = false, isGolden = false) {
   const variant = isGolden ? 'golden' : isShiny ? 'shiny' : 'base';
@@ -10815,7 +10833,7 @@ function migrateBannedClanMemberships() {
 
 function wipeUserData(userId) {
   const keep = new Set([
-    'banned_users', 'temporary_banned_users', 'market_sales', 'patreon_token_trades', 'clan_members',
+    'banned_users', 'temporary_banned_users', 'bot_admin_permissions', 'market_sales', 'patreon_token_trades', 'clan_members',
     'clan_activity_periods', 'catches', 'pokemon_auctions', 'pokemon_auction_bids',
   ]);
   return db.transaction(() => {
@@ -12491,6 +12509,8 @@ migrateBotAdminAccess();
 migrateBannedClanMemberships();
 
 module.exports = {
+  getBotAdminPermission,
+  setBotAdminPermission,
   isPokemonVariantRemoved,
   removePokemonVariant,
   auctions,
