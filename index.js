@@ -348,7 +348,6 @@ const {
   getResearchHeldItemError,
   unholdEvolutionItem,
   evolvePokemonWithItem,
-  evolvePokemonByLevel,
   getTimeOfDayPhase,
   getEvolutionRoute,
   setGiveawayChannel,
@@ -32145,7 +32144,7 @@ async function handleMessageCreate(message) {
         ? parseEvolutionArguments(args, true)
         : parseEvolutionArguments(args, false);
       if (command === 'evolve' && !args.length) {
-        const buddy = getUserBuddy(userId);
+        const buddy = getUserBuddy(userId, null, false);
         if (!buddy) return message.reply(`Choose a buddy first with \`${PREFIX}buddy set <Pokémon>\`.`);
         parsed.pokemon = `${buddy.is_golden ? 'golden ' : buddy.is_shiny ? 'shiny ' : ''}${buddy.name}`;
       }
@@ -32155,10 +32154,7 @@ async function handleMessageCreate(message) {
           `or \`${PREFIX}use <item> <Pokémon>\`.`
         );
       }
-      let result = evolvePokemonWithItem(userId, parsed.pokemon, parsed.itemName);
-      if (!parsed.itemName && result.error === 'no_held_item') {
-        result = evolvePokemonByLevel(userId, parsed.pokemon);
-      }
+      const result = evolvePokemonWithItem(userId, parsed.pokemon, parsed.itemName, !parsed.itemName);
       const failures = {
         unknown_item: 'That is not a known evolution item. See `' + PREFIX + 'evoitems`.',
         pokemon_not_owned: `You do not own a **${parsed.pokemon}**.`,

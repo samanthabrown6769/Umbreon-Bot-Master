@@ -2201,6 +2201,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS catches_pokemon_id_idx ON catches(pokemon_id);
   CREATE INDEX IF NOT EXISTS catches_user_pokemon_idx ON catches(user_id, pokemon_id, is_shiny, is_golden);
   CREATE INDEX IF NOT EXISTS catches_user_buddy_idx ON catches(user_id, ever_buddy, id DESC);
+  CREATE INDEX IF NOT EXISTS catches_user_variant_idx ON catches(user_id, is_golden, is_shiny);
 `);
 const renameExistingCatch = db.prepare('UPDATE catches SET name = ? WHERE pokemon_id = ? AND name = ?');
 const renameExistingMarketListing = db.prepare('UPDATE market SET name = ? WHERE pokemon_id = ? AND name = ?');
@@ -4010,9 +4011,9 @@ function syncDuplicateCatchState(userId, catchId) {
   // Sketched moves are permanent: merge them across copies so no sync source can erase them.
   const sketchedUnion = new Set();
   for (const row of db.prepare(`
-    SELECT sketched_moves FROM catches
+    SELECT DISTINCT sketched_moves FROM catches
     WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ?
-  `).all(userId, source.pokemon_id, source.is_shiny, source.is_golden)) {
+  `).iterate(userId, source.pokemon_id, source.is_shiny, source.is_golden)) {
     for (const move of parseSketchedMoves(row.sketched_moves)) sketchedUnion.add(move);
   }
   source.sketched_moves = JSON.stringify([...new Set([
@@ -6097,7 +6098,16 @@ function changePokemonAbility(userId, catchId, ability, itemName) {
   }).immediate();
 }
 
-function resolveSpeciesEvolution(fromSpeciesId, toSpeciesId, catchRow) {
+function resolveSpeciesEvolution(fromSpeciesId, toSpeciesId, catchRow, cache = null) {
+  const form = catchRow.pokemon_id ?? `${catchRow.form_species}:${catchRow.form_slug}`;
+  const key = cache && `${form}:${Boolean(catchRow.is_golden)}:${fromSpeciesId}:${toSpeciesId}`;
+  if (cache?.has(key)) return cache.get(key);
+  const target = findSpeciesEvolution(fromSpeciesId, toSpeciesId, catchRow);
+  if (cache) cache.set(key, target);
+  return target;
+}
+
+function findSpeciesEvolution(fromSpeciesId, toSpeciesId, catchRow) {
   if (['Mega', 'Gmax'].includes(catchRow.form_rarity)) return null;
   if (catchRow.is_golden
       && ((fromSpeciesId === 446 && toSpeciesId === 143)
@@ -6122,11 +6132,11 @@ function resolveSpeciesEvolution(fromSpeciesId, toSpeciesId, catchRow) {
   return db.prepare('SELECT * FROM pokemon_forms WHERE slug = ?').get(targetSlug) || null;
 }
 
-function resolveItemEvolution(itemName, catchRow) {
+function resolveItemEvolution(itemName, catchRow, cache = null) {
   if (EVOLUTION_ITEMS[itemName].variantOnly && catchRow.form_default) return null;
   const pair = EVOLUTION_ITEMS[itemName].evolutions.find(([from]) => from === catchRow.form_species);
   if (!pair) return null;
-  return resolveSpeciesEvolution(pair[0], pair[1], catchRow);
+  return resolveSpeciesEvolution(pair[0], pair[1], catchRow, cache);
 }
 
 // Equipped moves the evolved form cannot normally learn are kept as permanent extra moves
@@ -6189,17 +6199,18 @@ function prepareEvolutionHeldItems(userId, row, targetFormId, consumesHeldItem =
 // Evolving (or Mega Evolving) moves a trainer's trained stats onto the new form, so any copies of the
 // previous form left behind go back to a fresh level 1 with zeroed EVs and newly rolled IVs.
 function resetPreEvolutionCopies(userId, row) {
-  const oldForm = db.prepare('SELECT base_hp, base_atk, base_def, base_spd FROM pokemon_forms WHERE id = ?')
-    .get(row.pokemon_id);
   db.prepare(`
     DELETE FROM user_pokemon_state_snapshots
     WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ?
   `).run(userId, row.pokemon_id, row.is_shiny, row.is_golden);
-  const copies = db.prepare(`
-    SELECT id, rarity FROM catches
+  const rarities = db.prepare(`
+    SELECT DISTINCT rarity FROM catches
     WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ? AND id != ?
   `).all(userId, row.pokemon_id, row.is_shiny, row.is_golden, row.id);
-  if (!copies.length || !oldForm) return;
+  if (!rarities.length) return;
+  const oldForm = db.prepare('SELECT base_hp, base_atk, base_def, base_spd FROM pokemon_forms WHERE id = ?')
+    .get(row.pokemon_id);
+  if (!oldForm) return;
   const roll = () => Math.floor(Math.random() * 32);
   const hpIv = roll(); const atkIv = roll(); const defIv = roll(); const spdIv = roll();
   const update = db.prepare(`
@@ -6208,18 +6219,18 @@ function resetPreEvolutionCopies(userId, row) {
       hp_iv = ?, atk_iv = ?, def_iv = ?, spa_iv = ?, spdef_iv = ?, spd_iv = ?,
       ev_hp = 0, ev_atk = 0, ev_def = 0, ev_spa = 0, ev_spdef = 0, ev_spe = 0,
       hp = ?, max_hp = ?, atk = ?, def = ?, spd = ?
-    WHERE id = ? AND user_id = ?
+    WHERE user_id = ? AND pokemon_id = ? AND is_shiny = ? AND is_golden = ? AND id != ? AND rarity IS ?
   `);
-  for (const copy of copies) {
+  for (const { rarity } of rarities) {
     const isGolden = Boolean(row.is_golden);
-    const maxHp = calculateStat(oldForm.base_hp, hpIv, 1, true, row.is_shiny, 0, isGolden, copy.rarity, row.pokemon_id);
+    const maxHp = calculateStat(oldForm.base_hp, hpIv, 1, true, row.is_shiny, 0, isGolden, rarity, row.pokemon_id);
     update.run(
       hpIv, atkIv, defIv, atkIv, defIv, spdIv,
       maxHp, maxHp,
-      calculateStat(oldForm.base_atk, atkIv, 1, false, row.is_shiny, 0, isGolden, copy.rarity),
-      calculateStat(oldForm.base_def, defIv, 1, false, row.is_shiny, 0, isGolden, copy.rarity),
-      calculateStat(oldForm.base_spd, spdIv, 1, false, row.is_shiny, 0, isGolden, copy.rarity),
-      copy.id, userId
+      calculateStat(oldForm.base_atk, atkIv, 1, false, row.is_shiny, 0, isGolden, rarity),
+      calculateStat(oldForm.base_def, defIv, 1, false, row.is_shiny, 0, isGolden, rarity),
+      calculateStat(oldForm.base_spd, spdIv, 1, false, row.is_shiny, 0, isGolden, rarity),
+      userId, row.pokemon_id, row.is_shiny, row.is_golden, row.id, rarity
     );
   }
 }
@@ -6292,29 +6303,33 @@ function applyPokemonEvolution(userId, row, target, itemName = null, consumesHel
   };
 }
 
-function findOwnedPokemonRows(userId, query, { newestNonTeam = false, teamFirst = false } = {}) {
+function findOwnedPokemonRows(userId, query, { newestNonTeam = false, teamFirst = false, iterate = false } = {}) {
   const rawQuery = query.trim().toLowerCase();
   const variantMatch = rawQuery.match(/^(shiny|golden)[\s_-]+(.+)$/);
   const requestedVariant = variantMatch?.[1] || null;
   const needle = (variantMatch ? variantMatch[2] : rawQuery).trim();
   const numericDex = /^\d+$/.test(needle) ? Number(needle) : null;
   const nameFilter = numericDex === null ? getOwnedPokemonNameFilter(needle) : { clause: '', values: [] };
+  const variantFilter = numericDex !== null ? '' : requestedVariant === 'golden'
+    ? 'AND catches.is_golden = 1'
+    : `AND catches.is_golden = 0 AND catches.is_shiny = ${requestedVariant === 'shiny' ? 1 : 0}`;
   const ownedQuery = db.prepare(`
     SELECT catches.*, pokemon_forms.species_id AS form_species, pokemon_forms.slug AS form_slug,
       pokemon_forms.name AS form_name, pokemon_forms.species_name AS form_species_name,
       pokemon_forms.is_default AS form_default, pokemon_forms.rarity AS form_rarity
     FROM catches
     JOIN pokemon_forms ON pokemon_forms.id = catches.pokemon_id
-    WHERE catches.user_id = ? ${newestNonTeam ? 'AND catches.in_team = 0' : ''} ${nameFilter.clause}
+    WHERE catches.user_id = ? ${newestNonTeam ? 'AND catches.in_team = 0' : ''} ${variantFilter} ${nameFilter.clause}
     ORDER BY ${newestNonTeam
       ? 'catches.id DESC'
       : teamFirst
         ? `catches.in_team DESC,
-          (catches.id = COALESCE((SELECT buddy_catch_id FROM users WHERE id = catches.user_id), -1)) DESC,
+          (catches.id = COALESCE((SELECT buddy_catch_id FROM users WHERE id = ?), -1)) DESC,
           catches.id DESC`
-        : `(catches.id = COALESCE((SELECT buddy_catch_id FROM users WHERE id = catches.user_id), -1)) DESC,
+        : `(catches.id = COALESCE((SELECT buddy_catch_id FROM users WHERE id = ?), -1)) DESC,
           catches.in_team DESC, catches.id DESC`}
   `);
+  const parameters = newestNonTeam ? [userId, ...nameFilter.values] : [userId, userId, ...nameFilter.values];
   let matches;
   if (numericDex !== null) {
     const dexNumbers = getPokemonDexNumbersForForms();
@@ -6347,8 +6362,18 @@ function findOwnedPokemonRows(userId, query, { newestNonTeam = false, teamFirst 
         || (needleWords.includes(' ') && sortedNameWords(name) === needleWords));
     };
   }
-  if (!newestNonTeam) return ownedQuery.all(userId, ...nameFilter.values).filter(matches);
-  for (const row of ownedQuery.iterate(userId, ...nameFilter.values)) {
+  if (iterate) {
+    return (function* () {
+      for (const row of ownedQuery.iterate(...parameters)) {
+        if (matches(row)) {
+          yield row;
+          if (newestNonTeam) return;
+        }
+      }
+    })();
+  }
+  if (!newestNonTeam) return ownedQuery.all(...parameters).filter(matches);
+  for (const row of ownedQuery.iterate(...parameters)) {
     if (matches(row)) return [row];
   }
   return [];
@@ -6485,7 +6510,7 @@ function unholdEvolutionItem(userId, pokemonQuery, itemQuery = null) {
   }).immediate();
 }
 
-function evolvePokemonWithItem(userId, pokemonQuery, itemQuery = null) {
+function evolvePokemonWithItem(userId, pokemonQuery, itemQuery = null, fallbackToLevel = false) {
   assertUserId(userId);
   let requestedItem = null;
   if (itemQuery) {
@@ -6493,20 +6518,30 @@ function evolvePokemonWithItem(userId, pokemonQuery, itemQuery = null) {
     if (!requestedItem) return { error: 'unknown_item' };
   }
   return db.transaction(() => {
-    const owned = findOwnedPokemonRows(userId, pokemonQuery, { teamFirst: true });
-    if (!owned.length) return { error: 'pokemon_not_owned' };
+    const owned = findOwnedPokemonRows(userId, pokemonQuery, { teamFirst: true, iterate: true });
 
+    let first = null;
     let chosen = null;
+    let compatible = false;
+    const targets = new Map();
+    const inventory = new Map();
+    const scanned = fallbackToLevel && !requestedItem ? [] : null;
     for (const row of owned) {
+      if (!first) first = row;
+      if (scanned) scanned.push(row);
       const itemName = requestedItem
         || (EVOLUTION_ITEMS[row.held_item] ? row.held_item : null);
       if (!itemName) continue;
       const alreadyHeld = row.held_item === itemName;
-      const hasInventoryItem = !alreadyHeld && Boolean(db.prepare(
-        'SELECT 1 FROM user_items WHERE user_id = ? AND item_name = ? AND amount > 0'
-      ).get(userId, itemName));
-      const target = resolveItemEvolution(itemName, row);
-      if (target && (alreadyHeld || hasInventoryItem)) {
+      const target = resolveItemEvolution(itemName, row, targets);
+      if (!target) continue;
+      if (requestedItem) compatible = true;
+      if (!alreadyHeld && !inventory.has(itemName)) {
+        inventory.set(itemName, Boolean(db.prepare(
+          'SELECT 1 FROM user_items WHERE user_id = ? AND item_name = ? AND amount > 0'
+        ).get(userId, itemName)));
+      }
+      if (alreadyHeld || inventory.get(itemName)) {
         chosen = {
           row,
           itemName,
@@ -6517,13 +6552,16 @@ function evolvePokemonWithItem(userId, pokemonQuery, itemQuery = null) {
         break;
       }
     }
+    if (!first) return { error: 'pokemon_not_owned' };
     if (!chosen) {
-      if (!requestedItem) return { error: 'no_held_item', pokemonName: owned[0].name };
-      const compatible = owned.some((row) => resolveItemEvolution(requestedItem, row));
+      if (!requestedItem) {
+        if (fallbackToLevel) return evolveOwnedPokemonByLevel(userId, scanned);
+        return { error: 'no_held_item', pokemonName: first.name };
+      }
       return {
         error: compatible ? 'no_item' : 'cannot_evolve',
         itemName: requestedItem,
-        pokemonName: owned[0].name,
+        pokemonName: first.name,
       };
     }
 
@@ -6576,73 +6614,93 @@ function getEvolutionRoute(catchId) {
 function evolvePokemonByLevel(userId, pokemonQuery) {
   assertUserId(userId);
   return db.transaction(() => {
-    const owned = findOwnedPokemonRows(userId, pokemonQuery, { teamFirst: true });
-    if (!owned.length) return { error: 'pokemon_not_owned' };
-
-    let nextRequiredLevel = null;
-    let friendshipNeeded = false;
-    let wrongTime = null;
-    for (const row of owned) {
-      const friendshipRules = friendshipEvolutionRules.get(row.form_species) || [];
-      for (const rule of friendshipRules) {
-        const target = resolveSpeciesEvolution(rule.fromSpeciesId, rule.toSpeciesId, row);
-        if (!target) continue;
-        if (row.friendship < FRIENDSHIP_EVOLUTION_THRESHOLD) {
-          friendshipNeeded = true;
-          continue;
-        }
-        if (rule.timeOfDay && rule.timeOfDay !== (isDaytime() ? 'day' : 'night')) {
-          wrongTime = rule.timeOfDay;
-          continue;
-        }
-        return { ...applyPokemonEvolution(userId, row, target), friendship: row.friendship };
-      }
-      const timeRule = TIME_LEVEL_EVOLUTIONS[row.form_species];
-      if (timeRule) {
-        if (row.level < timeRule.minLevel) {
-          nextRequiredLevel = nextRequiredLevel === null
-            ? timeRule.minLevel
-            : Math.min(nextRequiredLevel, timeRule.minLevel);
-        } else {
-          const phase = getTimeOfDayPhase();
-          const target = db.prepare('SELECT * FROM pokemon_forms WHERE slug = ?').get(timeRule.forms[phase]);
-          if (target) return { ...applyPokemonEvolution(userId, row, target), timeOfDay: phase };
-        }
-      }
-      const rules = levelEvolutionRules.get(row.form_species) || [];
-      for (const rule of rules) {
-        const target = resolveSpeciesEvolution(rule.fromSpeciesId, rule.toSpeciesId, row);
-        if (!target) continue;
-        if (row.level < rule.minLevel) {
-          nextRequiredLevel = nextRequiredLevel === null
-            ? rule.minLevel
-            : Math.min(nextRequiredLevel, rule.minLevel);
-          continue;
-        }
-        return applyPokemonEvolution(userId, row, target);
-      }
-    }
-
-    if (wrongTime) {
-      return { error: 'wrong_time', pokemonName: owned[0].name, timeOfDay: wrongTime };
-    }
-    if (friendshipNeeded) {
-      return {
-        error: 'friendship_required',
-        pokemonName: owned[0].name,
-        requiredFriendship: FRIENDSHIP_EVOLUTION_THRESHOLD,
-        friendship: Math.max(...owned.map((row) => row.friendship)),
-      };
-    }
-    if (nextRequiredLevel !== null) {
-      return {
-        error: 'level_required',
-        pokemonName: owned[0].name,
-        requiredLevel: nextRequiredLevel,
-      };
-    }
-    return { error: 'cannot_evolve_by_level', pokemonName: owned[0].name };
+    const owned = findOwnedPokemonRows(userId, pokemonQuery, { teamFirst: true, iterate: true });
+    return evolveOwnedPokemonByLevel(userId, owned);
   }).immediate();
+}
+
+function evolveOwnedPokemonByLevel(userId, owned) {
+  const targets = new Map();
+  let first = null;
+  let nextRequiredLevel = null;
+  let friendshipNeeded = false;
+  let wrongTime = null;
+  let maxFriendship = 0;
+  let evolution = null;
+  for (const row of owned) {
+    if (!first) first = row;
+    maxFriendship = Math.max(maxFriendship, row.friendship || 0);
+    const friendshipRules = friendshipEvolutionRules.get(row.form_species) || [];
+    for (const rule of friendshipRules) {
+      const target = resolveSpeciesEvolution(rule.fromSpeciesId, rule.toSpeciesId, row, targets);
+      if (!target) continue;
+      if (row.friendship < FRIENDSHIP_EVOLUTION_THRESHOLD) {
+        friendshipNeeded = true;
+        continue;
+      }
+      if (rule.timeOfDay && rule.timeOfDay !== (isDaytime() ? 'day' : 'night')) {
+        wrongTime = rule.timeOfDay;
+        continue;
+      }
+      evolution = { row, target, friendship: row.friendship };
+      break;
+    }
+    if (evolution) break;
+    const timeRule = TIME_LEVEL_EVOLUTIONS[row.form_species];
+    if (timeRule) {
+      if (row.level < timeRule.minLevel) {
+        nextRequiredLevel = nextRequiredLevel === null
+          ? timeRule.minLevel
+          : Math.min(nextRequiredLevel, timeRule.minLevel);
+      } else {
+        const phase = getTimeOfDayPhase();
+        const target = db.prepare('SELECT * FROM pokemon_forms WHERE slug = ?').get(timeRule.forms[phase]);
+        if (target) {
+          evolution = { row, target, timeOfDay: phase };
+          break;
+        }
+      }
+    }
+    const rules = levelEvolutionRules.get(row.form_species) || [];
+    for (const rule of rules) {
+      const target = resolveSpeciesEvolution(rule.fromSpeciesId, rule.toSpeciesId, row, targets);
+      if (!target) continue;
+      if (row.level < rule.minLevel) {
+        nextRequiredLevel = nextRequiredLevel === null
+          ? rule.minLevel
+          : Math.min(nextRequiredLevel, rule.minLevel);
+        continue;
+      }
+      evolution = { row, target };
+      break;
+    }
+    if (evolution) break;
+  }
+
+  if (evolution) {
+    const { row, target, ...details } = evolution;
+    return { ...applyPokemonEvolution(userId, row, target), ...details };
+  }
+  if (!first) return { error: 'pokemon_not_owned' };
+  if (wrongTime) {
+    return { error: 'wrong_time', pokemonName: first.name, timeOfDay: wrongTime };
+  }
+  if (friendshipNeeded) {
+    return {
+      error: 'friendship_required',
+      pokemonName: first.name,
+      requiredFriendship: FRIENDSHIP_EVOLUTION_THRESHOLD,
+      friendship: maxFriendship,
+    };
+  }
+  if (nextRequiredLevel !== null) {
+    return {
+      error: 'level_required',
+      pokemonName: first.name,
+      requiredLevel: nextRequiredLevel,
+    };
+  }
+  return { error: 'cannot_evolve_by_level', pokemonName: first.name };
 }
 
 const moveInfoData = JSON.parse(
@@ -6972,7 +7030,7 @@ function getUserTeam(userId) {
   }));
 }
 
-function getUserBuddy(userId, catchId = null) {
+function getUserBuddy(userId, catchId = null, includeDexNumber = true) {
   assertUserId(userId);
   if (catchId !== null && (!Number.isSafeInteger(catchId) || catchId <= 0)) {
     throw new TypeError('Buddy catch ID must be a positive safe integer.');
@@ -7005,13 +7063,15 @@ function getUserBuddy(userId, catchId = null) {
   buddy.nickname = db.prepare('SELECT value FROM bot_settings WHERE key = ?')
     .get(`buddy_nickname:${userId}:${buddy.id}`)?.value || null;
   buddy.display_name = buddy.nickname || buddy.name;
-  const dexNumbers = getPokemonDexNumbersForForms().get(buddy.form_id);
-  if (buddy.is_golden) {
-    buddy.dex_number = getGoldenDexNumber(buddy.species_id, buddy.slug);
-  } else if (dexNumbers) {
-    buddy.dex_number = buddy.is_shiny
-      ? dexNumbers.shinyDexNumber ?? dexNumbers.dexNumber
-      : dexNumbers.dexNumber;
+  if (includeDexNumber) {
+    const dexNumbers = getPokemonDexNumbersForForms().get(buddy.form_id);
+    if (buddy.is_golden) {
+      buddy.dex_number = getGoldenDexNumber(buddy.species_id, buddy.slug);
+    } else if (dexNumbers) {
+      buddy.dex_number = buddy.is_shiny
+        ? dexNumbers.shinyDexNumber ?? dexNumbers.dexNumber
+        : dexNumbers.dexNumber;
+    }
   }
   return buddy;
 }

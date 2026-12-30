@@ -109,7 +109,7 @@ test('release and buddy name lookups narrow SQL rows without losing aliases or b
       };
     };
     assert.deepEqual(Array.from(context.findOwnedPokemonRows('user', 'mr mime'), (row) => row.id), [2, 1]);
-    assert.deepEqual(parameters, ['user', '%mime%', '%mime%', '%mime%', '%mime%']);
+    assert.deepEqual(parameters, ['user', 'user', '%mime%', '%mime%', '%mime%', '%mime%']);
     assert.deepEqual(Array.from(context.findUserPokemonMatches('user', 'mr-mime', { everBuddy: true }), (row) => row.id), [2]);
     assert.deepEqual(parameters, ['user', '%mime%', '%mime%', '%mime%', '%mime%']);
   } finally { db.close(); }

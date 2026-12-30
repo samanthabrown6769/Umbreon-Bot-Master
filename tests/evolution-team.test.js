@@ -26,9 +26,9 @@ function fixture() {
     CREATE TABLE pokemon_forms (
       id INTEGER PRIMARY KEY, species_id INTEGER, species_name TEXT, name TEXT, slug TEXT,
       rarity TEXT, is_default INTEGER, base_hp INTEGER, base_atk INTEGER, base_def INTEGER, base_spd INTEGER,
-      base_spa INTEGER, base_spdef INTEGER, types TEXT
+      base_spa INTEGER, base_spdef INTEGER, types TEXT, sprite TEXT, shiny_sprite TEXT
     );
-    INSERT INTO pokemon_forms VALUES
+    INSERT INTO pokemon_forms (id,species_id,species_name,name,slug,rarity,is_default,base_hp,base_atk,base_def,base_spd,base_spa,base_spdef,types) VALUES
       (281,281,'Kirlia','Kirlia','kirlia','Rare',1,38,35,35,50,65,55,'["psychic"]'),
       (282,282,'Gardevoir','Gardevoir','gardevoir','Super Rare',1,68,65,65,80,125,115,'["psychic"]'),
       (133,133,'Eevee','Eevee','eevee','Rare',1,55,55,50,55,45,65,'["normal"]'),
@@ -78,6 +78,7 @@ function fixture() {
     ['function evolvePokemonWithItem(', '\n// Compact next-step evolution options'],
     ['function evolvePokemonByLevel(', '\nconst moveInfoData'],
     ['function getUserTeam(', '\nfunction getUserBuddy('],
+    ['function getUserBuddy(', '\nfunction getPokemonDexNumbersForForms('],
     ['function experienceForNextLevel(', '\n// Feeds Exp. Candies'],
   ]) vm.runInContext(extract(start, end), ctx);
   const rules = require('../data/pokemon-evolution-rules.json');
@@ -186,5 +187,105 @@ test('Mega Evolution also prefers the active team copy and moves a matching budd
     assert.deepEqual(team(db), [{ id: 2, name: 'Mega Venusaur', team_slot: 2 }]);
     assert.deepEqual(buddy(db), { id: 2, name: 'Mega Venusaur' });
     assert.equal(db.prepare('SELECT level FROM catches WHERE id = 1').get().level, 1);
+  } finally { db.close(); }
+});
+
+test('evolution scans owned copies once and resolves a shared target only once', () => {
+  for (const explicitItem of [false, true]) {
+    const { db, ctx } = fixture();
+    try {
+      db.exec(source.match(/CREATE INDEX IF NOT EXISTS catches_user_variant_idx[^;]+;/)[0]);
+      for (let id = 1; id <= 300; id += 1) addPokemon(db, id, explicitItem ? 133 : 281, explicitItem ? 'Eevee' : 'Kirlia');
+      const statements = [];
+      let rowsRead = 0;
+      const originalPrepare = db.prepare.bind(db);
+      db.prepare = (sql) => {
+        const owned = /FROM catches\s+JOIN pokemon_forms/.test(sql);
+        if (owned) statements.push('owned');
+        if (/SELECT slug FROM pokemon_forms/.test(sql)) statements.push('default');
+        if (/SELECT \* FROM pokemon_forms WHERE slug/.test(sql)) statements.push('target');
+        if (/SELECT 1 FROM user_items/.test(sql)) statements.push('inventory');
+        if (/SELECT DISTINCT rarity FROM catches/.test(sql)) statements.push('rarities');
+        const statement = originalPrepare(sql);
+        if (!owned) return statement;
+        return { iterate: function* (...args) {
+          for (const row of statement.iterate(...args)) {
+            rowsRead += 1;
+            yield row;
+          }
+        } };
+      };
+      const count = (kind) => statements.filter((entry) => entry === kind).length;
+      if (explicitItem) {
+        db.prepare('INSERT INTO user_items VALUES (?,?,1)').run('user', 'Water Stone');
+        assert.equal(ctx.evolvePokemonWithItem('user', 'eevee', 'water stone', true).to, 'Vaporeon');
+        assert.equal(count('inventory'), 1);
+        assert.equal(count('default'), 2);
+        assert.equal(count('target'), 1);
+        assert.equal(db.prepare('SELECT amount FROM user_items').get().amount, 0);
+      } else {
+        assert.equal(ctx.evolvePokemonWithItem('user', 'kirlia', null, true).requiredLevel, 30);
+        assert.equal(count('default'), 2);
+        assert.equal(count('target'), 1);
+      }
+      assert.equal(count('owned'), 1);
+      assert.equal(count('rarities'), explicitItem ? 1 : 0);
+      assert.equal(rowsRead, explicitItem ? 1 : 300);
+      const plan = db.prepare('EXPLAIN QUERY PLAN SELECT * FROM catches WHERE user_id = ? AND is_golden = 0 AND is_shiny = 0')
+        .all('user');
+      assert.ok(plan.some((entry) => entry.detail.includes('catches_user_variant_idx')));
+    } finally { db.close(); }
+  }
+});
+
+test('evolution resets duplicate copies in one update per rarity and leaves other variants alone', () => {
+  const { db, ctx } = fixture();
+  try {
+    addPokemon(db, 1, 281, 'Kirlia', { level: 30 });
+    addPokemon(db, 2, 281, 'Kirlia', { team: 1, slot: 2, level: 30 });
+    for (let id = 3; id <= 300; id += 1) {
+      addPokemon(db, id, 281, 'Kirlia', { level: 20, experience: 100 });
+      if (id % 2 === 0) db.prepare("UPDATE catches SET rarity = 'Silver' WHERE id = ?").run(id);
+    }
+    addPokemon(db, 301, 281, 'Kirlia', { shiny: 1, level: 20, experience: 100 });
+    const updates = [];
+    const originalPrepare = db.prepare.bind(db);
+    db.prepare = (sql) => {
+      const statement = originalPrepare(sql);
+      if (!/UPDATE catches\s+SET level = 1/.test(sql)) return statement;
+      return { run: (...args) => { updates.push(sql); return statement.run(...args); } };
+    };
+    assert.equal(ctx.evolvePokemonByLevel('user', 'kirlia').to, 'Gardevoir');
+    assert.equal(updates.length, 2);
+    assert.deepEqual(db.prepare('SELECT COUNT(*) AS count, MIN(level) AS min, MAX(level) AS max, MAX(experience) AS xp FROM catches WHERE pokemon_id = 281 AND is_shiny = 0').get(),
+      { count: 299, min: 1, max: 1, xp: 0 });
+    assert.deepEqual(db.prepare('SELECT level, experience FROM catches WHERE id = 301').get(), { level: 20, experience: 100 });
+    assert.equal(db.prepare('SELECT level FROM catches WHERE id = 2').get().level, 30);
+  } finally { db.close(); }
+});
+
+test('bare evolve skips the buddy Dex mapping and uses one fallback-capable command call', async () => {
+  const { db, ctx } = fixture();
+  try {
+    addPokemon(db, 1, 281, 'Kirlia', { level: 30 });
+    ctx.getPokemonDexNumbersForForms = () => { throw new Error('Unexpected Dex mapping'); };
+    assert.equal(ctx.getUserBuddy('user', null, false).name, 'Kirlia');
+    const index = fs.readFileSync(require.resolve('../index.js'), 'utf8');
+    const start = index.indexOf("    if (command === 'evolve'");
+    const end = index.indexOf("    if (command === 'hold')", start);
+    const replies = [];
+    const command = vm.createContext({
+      command: 'evolve', args: [], userId: 'user', PREFIX: '.',
+      getUserBuddy: ctx.getUserBuddy, findEvolutionItem,
+      parseEvolutionArguments: () => ({ pokemon: null, itemName: null }),
+      evolvePokemonWithItem: (...args) => {
+        assert.deepEqual(Array.from(args), ['user', 'Kirlia', null, true]);
+        return { error: 'level_required', pokemonName: 'Kirlia', requiredLevel: 30 };
+      },
+      message: { reply: (reply) => replies.push(reply) },
+    });
+    vm.runInContext(`async function run() { ${index.slice(start, end)} }`, command);
+    await command.run();
+    assert.match(replies[0], /level \*\*30\*\*/);
   } finally { db.close(); }
 });
