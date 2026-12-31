@@ -191,7 +191,7 @@ function getDexReleaseAllowlist({
 
 function isPaldeaDexVariantReleased(form, shiny, releases) {
   if (!shiny && /^(silver|shadow|gem)$/i.test(form.rarity || '')) return true;
-  if (form.is_default !== 0 && form.is_default !== false && paldeaEvolutionSpecies.has(form.species_id)) return true;
+  if (!shiny && form.is_default !== 0 && form.is_default !== false && paldeaEvolutionSpecies.has(form.species_id)) return true;
   return !isPaldeaEventOnlyEncounter(form, shiny)
     || (shiny ? releases.shinyChecklistFormIds : releases.normalChecklistFormIds).has(form.id);
 }

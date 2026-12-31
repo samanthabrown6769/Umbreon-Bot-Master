@@ -634,6 +634,7 @@ test('Pokédex entries display rarity before the correct variant sprite', () => 
     caughtForms: new Set(), caughtByEntry: new Map(), seenEntries: new Set(),
     message: { channel: null },
   });
+  vm.runInContext(extract(indexSource, '      const isDexEntryCaught =', '\n      const visibleDexEntries'), context);
   vm.runInContext(`function renderEntries() {
     ${extract(indexSource, '        const description = entries.map((pokemon) => {', '\n        const completionEntries =')}
     return description;

@@ -570,7 +570,7 @@ test('past, current and all future event entries and rewards release only their 
   assert.equal(releases.shinyEventFormIds.has(bySlug('pikachu-cosplay').id), false);
 });
 
-test('Paldea Dex listings always include evolved species and honor checklist variants for standalone species', async () => {
+test('Paldea Dex listings honor exact Shiny checklist entries, including evolved species', async () => {
   const catalog = require('../data/pokemon-catalog.json');
   const bySlug = (slug) => catalog.find((form) => form.slug === slug);
   const selected = ['wooper', 'wooper-paldea', 'sprigatito', 'meowscarada', 'tarountula', 'spidops',
@@ -630,13 +630,13 @@ test('Paldea Dex listings always include evolved species and honor checklist var
   await vm.runInContext(`(async () => { ${source.slice(listStart, listEnd)} })()`, context);
   const description = initial.embeds[0].data.description;
   for (const name of ['Wooper', 'Shiny Wooper', 'Sprigatito', 'Shiny Sprigatito',
-    'Meowscarada', 'Shiny Meowscarada', 'Shiny Tarountula', 'Shiny Spidops', 'Shiny Koraidon',
+    'Meowscarada', 'Shiny Tarountula', 'Shiny Koraidon',
     'Shiny Paldean Wooper']) {
     assert.ok(description.includes(`**${name}**`), name);
   }
   assert.ok(releases.goldenSpeciesIds.has(1008));
   for (const name of ['Paldean Wooper', 'Koraidon', 'Miraidon',
-    'Shiny Miraidon', 'Walking Wake', 'Shiny Walking Wake']) {
+    'Shiny Miraidon', 'Walking Wake', 'Shiny Walking Wake', 'Shiny Meowscarada', 'Shiny Spidops']) {
     assert.ok(!description.includes(`**${name}**`), name);
   }
 
@@ -646,9 +646,9 @@ test('Paldea Dex listings always include evolved species and honor checklist var
     return { selectedPokemon, shinyEntry, goldenEntry, relatedForms }; } }`, context);
   context.command = 'dex';
   for (const [slug, shiny] of [
-    ['sprigatito', false], ['sprigatito', true], ['meowscarada', false], ['meowscarada', true],
-    ['farigiraf', false], ['farigiraf', true], ['kingambit', true],
-    ['koraidon', true], ['wooper-paldea', true], ['wooper', true], ['spidops', true],
+    ['sprigatito', false], ['sprigatito', true], ['meowscarada', false],
+    ['farigiraf', false], ['kingambit', false],
+    ['koraidon', true], ['wooper-paldea', true], ['wooper', true],
   ]) {
     const form = bySlug(slug);
     for (const args of [
@@ -663,7 +663,8 @@ test('Paldea Dex listings always include evolved species and honor checklist var
   }
   for (const [slug, shiny] of [
     ['koraidon', false], ['miraidon', false], ['miraidon', true],
-    ['walking-wake', false], ['wooper-paldea', false],
+    ['walking-wake', false], ['wooper-paldea', false], ['meowscarada', true],
+    ['farigiraf', true], ['kingambit', true], ['spidops', true],
   ]) {
     const form = bySlug(slug);
     for (const args of [
@@ -678,16 +679,18 @@ test('Paldea Dex listings always include evolved species and honor checklist var
   assert.equal((await context.search()).goldenEntry, true);
   context.args = ['1917'];
   const tarountula = await context.search();
-  assert.ok(tarountula.relatedForms.some((form) => form.slug === 'spidops'));
+  assert.equal(tarountula.relatedForms.some((form) => form.slug === 'spidops'), false);
   assert.equal(numbers.get(bySlug('spidops').id).shinyDexNumber, 1918);
+  context.args = ['1918'];
+  assert.match(await context.search(), /No Pokémon or form found/);
   for (const [slug, evolution] of [['girafarig', 'farigiraf'], ['bisharp', 'kingambit']]) {
     context.args = ['shiny', slug];
     const result = await context.search();
-    assert.ok(result.relatedForms.some((form) => form.slug === evolution), evolution);
+    assert.equal(result.relatedForms.some((form) => form.slug === evolution), false, evolution);
   }
 });
 
-test('all evolved Paldea default species are available in the Dex without releasing standalone species or alternate forms', () => {
+test('evolved Paldea default species keep normal entries, but all Paldea Shinies require exact checklist entries', () => {
   const catalog = require('../data/pokemon-catalog.json');
   const releases = getDexReleaseAllowlist({ forms: catalog });
   const evolved = catalog.filter((form) => form.is_default && form.species_id >= 906
@@ -695,12 +698,12 @@ test('all evolved Paldea default species are available in the Dex without releas
   assert.ok(evolved.length > 30);
   for (const form of evolved) {
     assert.equal(isPaldeaDexVariantReleased(form, false, releases), true, form.name);
-    assert.equal(isPaldeaDexVariantReleased(form, true, releases), true, `Shiny ${form.name}`);
+    assert.equal(isPaldeaDexVariantReleased(form, true, releases), false, `Shiny ${form.name}`);
   }
   for (const slug of ['annihilape', 'clodsire', 'farigiraf', 'dudunsparce-two-segment', 'kingambit',
     'dipplin', 'archaludon', 'hydrapple', 'spidops']) {
     const form = catalog.find((entry) => entry.slug === slug);
-    assert.equal(isPaldeaDexVariantReleased(form, true, releases), true, slug);
+    assert.equal(isPaldeaDexVariantReleased(form, true, releases), false, slug);
   }
   for (const slug of ['sprigatito', 'fuecoco', 'quaxly', 'charcadet', 'frigibax', 'koraidon', 'walking-wake',
     'palafin-hero', 'maushold-family-of-three']) {
@@ -712,6 +715,22 @@ test('all evolved Paldea default species are available in the Dex without releas
     assert.equal(isPaldeaDexVariantReleased(form, false, releases), false, slug);
   }
   assert.equal(isPaldeaDexVariantReleased(catalog.find((form) => form.slug === 'sprigatito'), false, releases), true);
+
+  const checklist = getDexReleaseAllowlist({
+    forms: catalog,
+    events: [{ pokemon: [
+      { name: 'Shiny Farigiraf', matchNames: ['Farigiraf'], shiny: true },
+      { name: 'Shiny Kingambit', matchNames: ['Kingambit'], shiny: true },
+      { name: 'Spidops', matchNames: ['Spidops'], shiny: false },
+    ] }],
+  });
+  for (const slug of ['farigiraf', 'kingambit']) {
+    const form = catalog.find((entry) => entry.slug === slug);
+    assert.equal(isPaldeaDexVariantReleased(form, true, checklist), true, slug);
+  }
+  const spidops = catalog.find((entry) => entry.slug === 'spidops');
+  assert.equal(isPaldeaDexVariantReleased(spidops, false, checklist), true);
+  assert.equal(isPaldeaDexVariantReleased(spidops, true, checklist), false);
 });
 
 test('only the next upcoming checklist releases forms, which remain listed afterward', () => {

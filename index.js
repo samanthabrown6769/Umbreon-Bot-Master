@@ -4454,6 +4454,7 @@ const DEFAULT_SPRITE_FORM_ALIASES = {
 
 const pokemonSpriteEmojiOverrides = new Map();
 const reportedUnavailablePokemonEmojis = new Set();
+let applicationEmojiCacheReady = false;
 const pokemonSpriteKeys = [...new Set([
   ...Object.keys(POKEMON_SPRITE_EMOJIS),
   ...Object.keys(KANTO_JOHTO_NORMAL_SPRITES),
@@ -4473,8 +4474,16 @@ function refreshPokemonSpriteEmojis(rows) {
   }
 }
 
+function getCachedEmojiById(id) {
+  if (typeof client === 'undefined') return undefined;
+  return client.emojis?.cache?.get?.(id) || client.application?.emojis?.cache?.get?.(id);
+}
+
 function canUseCachedEmoji(emoji, channel = null) {
-  return emoji && emoji.available !== false
+  if (!emoji || emoji.available === false) return false;
+  if (emoji.application || (emoji.id && typeof client !== 'undefined'
+      && client.application?.emojis?.cache?.get?.(emoji.id) === emoji)) return true;
+  return emoji
     && (!channel?.guildId || emoji.guild?.id === channel.guildId
       || channel.permissionsFor?.(client.user)?.has(PermissionsBitField.Flags.UseExternalEmojis));
 }
@@ -4482,7 +4491,7 @@ function canUseCachedEmoji(emoji, channel = null) {
 function resolveFactionServerEmoji(emoji, channel = null) {
   const match = emoji.match(/^<(a?):([a-zA-Z0-9_]+):(\d+)>$/);
   if (!match || typeof client === 'undefined') return emoji;
-  const exactEmoji = client.emojis?.cache?.get?.(match[3]);
+  const exactEmoji = getCachedEmojiById(match[3]);
   if (canUseCachedEmoji(exactEmoji, channel)) return exactEmoji.toString();
   if (channel?.guildId) {
     const localEmoji = client.emojis?.cache?.find?.((candidate) =>
@@ -4501,9 +4510,10 @@ function resolveFactionServerEmoji(emoji, channel = null) {
 function resolveConfiguredPokemonEmoji(emoji, channel = null) {
   const match = emoji.match(/^<a?:(\d+):(\d+)>$/);
   if (!match || typeof client === 'undefined') return resolveFactionServerEmoji(emoji, channel);
-  const exactEmoji = client.emojis?.cache?.get?.(match[2]);
+  const exactEmoji = getCachedEmojiById(match[2]);
   if (canUseCachedEmoji(exactEmoji, channel)) return exactEmoji.toString();
-  if (client.isReady?.() && !reportedUnavailablePokemonEmojis.has(match[2])) {
+  if (client.isReady?.() && (!client.application?.emojis || applicationEmojiCacheReady)
+      && !reportedUnavailablePokemonEmojis.has(match[2])) {
     reportedUnavailablePokemonEmojis.add(match[2]);
     console.warn(`Pokémon emoji ${emoji} is unavailable in this channel; check the emoji server and external emoji permissions.`);
   }
@@ -4561,7 +4571,7 @@ function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false 
     if (!emoji) return false;
     if (!requireUsable) return true;
     const match = emoji.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
-    return !match || (typeof client !== 'undefined' && canUseCachedEmoji(client.emojis?.cache?.get?.(match[1]), channel));
+    return !match || (typeof client !== 'undefined' && canUseCachedEmoji(getCachedEmojiById(match[1]), channel));
   };
   for (const raw of rawNames) {
     if (hasMegaName && !/\bmega\b/i.test(raw)) continue;
@@ -4587,7 +4597,9 @@ function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false 
     const local = channel?.guildId && client.emojis?.cache?.find?.((emoji) =>
       emoji.guild?.id === channel.guildId && available(emoji)
     );
-    const cached = local || client.emojis?.cache?.find?.(available);
+    const application = client.application?.emojis?.cache?.find?.((emoji) =>
+      names.includes(emoji.name) && canUseCachedEmoji(emoji, channel));
+    const cached = local || application || client.emojis?.cache?.find?.(available);
     return cached ? resolveFactionServerEmoji(cached.toString(), channel) : '';
   };
   const resolveSprite = (sprite) => {
@@ -4598,8 +4610,8 @@ function getPokemonSpriteEmoji(pokemon, channel = null, { requireUsable = false 
     }
     const resolved = resolveFactionServerEmoji(sprite, channel);
     const match = resolved.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
-    if (match && typeof client !== 'undefined' && client.emojis?.cache?.get
-        && !canUseCachedEmoji(client.emojis.cache.get(match[1]), channel)) {
+    if (match && typeof client !== 'undefined'
+        && !canUseCachedEmoji(getCachedEmojiById(match[1]), channel)) {
       return findUploadedSprite() || (isUsable(resolved) ? resolved : '');
     }
     return resolved;
@@ -4658,7 +4670,7 @@ function getChamberIcon(config, channel) {
   const icon = resolveFactionServerEmoji(config.icon, channel);
   const match = icon.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>$/);
   if (!match) return icon;
-  return canUseCachedEmoji(client.emojis?.cache?.get?.(match[1]), channel) ? icon : '';
+  return canUseCachedEmoji(getCachedEmojiById(match[1]), channel) ? icon : '';
 }
 
 function formatFactionFavorites(factionKey) {
@@ -8384,19 +8396,21 @@ let worldBossApplicationEmojiFetch = null;
 let worldBossApplicationEmojiFetchedAt = 0;
 
 async function refreshWorldBossApplicationEmojis() {
+  if (!client.application?.emojis) return;
   if (Date.now() - worldBossApplicationEmojiFetchedAt < 5 * 60 * 1000) return;
   if (!worldBossApplicationEmojiFetch) {
     worldBossApplicationEmojiFetch = client.application.emojis.fetch()
       .then((emojis) => {
         client.application.emojis.cache.sweep((emoji) => !emojis.has(emoji.id));
         worldBossApplicationEmojiFetchedAt = Date.now();
+        if (typeof applicationEmojiCacheReady !== 'undefined') applicationEmojiCacheReady = true;
       })
       .finally(() => { worldBossApplicationEmojiFetch = null; });
   }
   try {
     await worldBossApplicationEmojiFetch;
   } catch (error) {
-    console.error('Failed to fetch application emojis for World Boss buttons:', error);
+    console.error('Failed to fetch application emojis:', error);
   }
 }
 
@@ -9298,7 +9312,7 @@ function getEventChecklistTitle(event) {
 function getConfiguredEventChecklistEmoji(pokemon, channel) {
   const match = pokemon.checklistDisplay?.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>/);
   if (!match || typeof client === 'undefined' || typeof canUseCachedEmoji !== 'function') return '';
-  return canUseCachedEmoji(client.emojis?.cache?.get?.(match[1]), channel) ? match[0] : '';
+  return canUseCachedEmoji(getCachedEmojiById(match[1]), channel) ? match[0] : '';
 }
 
 let eventChecklistAnnouncementInProgress = false;
@@ -33220,11 +33234,43 @@ client.on('guildDelete', (guild) => {
 });
 
 const catchbotReminderTimers = new Map();
+const CATCHBOT_REMINDER_DISABLED_USER_IDS = new Set([
+  '742260826576257035',
+  '1275245954248736778',
+  '892242482719514644',
+  '638310928189751302',
+  '1579988532494078086',
+]);
+const CATCHBOT_REMINDER_DISABLED_SETTING = 'catchbot_reminder_disabled:';
+
+function isCatchbotReminderDisabled(userId) {
+  return CATCHBOT_REMINDER_DISABLED_USER_IDS.has(userId)
+    || Boolean(db.prepare('SELECT 1 FROM bot_settings WHERE key = ?')
+      .get(`${CATCHBOT_REMINDER_DISABLED_SETTING}${userId}`));
+}
+
+function disableCatchbotReminder(userId) {
+  db.prepare('INSERT OR IGNORE INTO bot_settings (key, value) VALUES (?, ?)')
+    .run(`${CATCHBOT_REMINDER_DISABLED_SETTING}${userId}`, 'true');
+}
+
+function markCatchbotReminderHandled(userId, runningUntil) {
+  db.prepare(`
+    UPDATE catchbot_data SET completion_notified_until = ?
+    WHERE user_id = ? AND completion_notified_until < ?
+  `).run(runningUntil, userId, runningUntil);
+}
+
 function scheduleCatchbotReminder(userId, runningUntil) {
   const previousTimer = catchbotReminderTimers.get(userId);
   if (previousTimer) clearTimeout(previousTimer);
+  if (isCatchbotReminderDisabled(userId)) {
+    catchbotReminderTimers.delete(userId);
+    return;
+  }
   const timer = setTimeout(async () => {
     catchbotReminderTimers.delete(userId);
+    if (isCatchbotReminderDisabled(userId)) return;
     getCatchbotData(userId);
     const run = db.prepare(`
       SELECT MAX(COALESCE(cb.running_until, 0), u.catchbot_end) AS running_until,
@@ -33242,11 +33288,13 @@ function scheduleCatchbotReminder(userId, runningUntil) {
     try {
       const target = await client.users.fetch(userId);
       await target.send(`🤖 Your CatchBot run has finished. Claim your catches with \`${PREFIX}cb claim\`.`);
-      db.prepare(`
-        UPDATE catchbot_data SET completion_notified_until = ?
-        WHERE user_id = ? AND completion_notified_until < ?
-      `).run(runningUntil, userId, runningUntil);
+      markCatchbotReminderHandled(userId, runningUntil);
     } catch (error) {
+      if (error.code === 50278) {
+        disableCatchbotReminder(userId);
+        markCatchbotReminderHandled(userId, runningUntil);
+        return;
+      }
       console.error(`Failed to send CatchBot completion reminder to user ${userId}:`, error);
     }
   }, Math.min(Math.max(0, runningUntil - Date.now()), 2147483647));
@@ -33388,6 +33436,7 @@ async function registerEncounterSlashCommands(application) {
 
 client.once('clientReady', () => {
   console.log(`🚀 Pokémon bot online as ${client.user.tag}`);
+  void refreshWorldBossApplicationEmojis();
   void registerEncounterSlashCommands(client.application);
   for (const blockedId of BLOCKED_GUILD_IDS) leaveIfBlockedGuild(client.guilds.cache.get(blockedId));
   const incenseEmoji = client.emojis.cache.find((emoji) => emoji.name === 'incense');
