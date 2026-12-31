@@ -168,6 +168,7 @@ test('concurrent battle ability lookups share one PokéAPI request', async () =>
   const ctx = vm.createContext({
     pokemonAbilitiesByFormId: new Map(),
     pokemonAbilityFetchesByFormId: new Map(),
+    getPokemonAbilityFormId: require('../pokemon-ability-forms').getPokemonAbilityFormId,
     AbortSignal: { timeout: () => undefined },
     fetch: () => { requests += 1; return response; },
   });

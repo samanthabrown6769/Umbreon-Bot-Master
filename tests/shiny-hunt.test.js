@@ -107,6 +107,7 @@ test('shiny hunt command sets, shows and clears a separate persistent target', a
   context.args = ['shiny'];
   await context.run();
   assert.match(reply, /Pikachu.*\nNormal catches: \*\*25\*\*.*\+25%/);
+  assert.match(reply, /Wild, fishing and Explore catches count/);
   context.args = ['shiny', 'Eevee'];
   await context.run();
   assert.equal(user.shiny_hunt_target_id, 133);
@@ -119,7 +120,7 @@ test('shiny hunt command sets, shows and clears a separate persistent target', a
   assert.match(reply, /Daily Hunt is unchanged/);
 });
 
-test('ordinary successful land and fishing catches report shiny hunt progress and resets', () => {
+test('successful land, fishing and Explore catches report shiny hunt progress and resets', () => {
   const calls = [];
   const context = vm.createContext({
     userId: 'trainer', target: { id: 25 }, huntRewardText: '',
@@ -129,19 +130,55 @@ test('ordinary successful land and fishing catches report shiny hunt progress an
     },
   });
   vm.runInContext(`function recordCatch() { ${extract(index,
-    "    if (['pokemon', 'fishing'].includes(counterSource)",
+    "    if (counterSource === 'explore' || (['pokemon', 'fishing'].includes(counterSource)",
     '\n    const catchFaction = getUserFaction(userId);')} return huntRewardText; }`, context);
-  for (const counterSource of ['pokemon', 'fishing']) {
+  for (const counterSource of ['pokemon', 'fishing', 'explore']) {
     context.counterSource = counterSource;
+    context.target = { id: 25, isExplore: counterSource === 'explore' };
     assert.match(context.recordCatch(), /Shiny Hunt: 3 caught.*\+3%/);
   }
-  context.target = { id: 25, isShiny: true };
+  context.target = { id: 25, isShiny: true, isExplore: true };
   assert.match(context.recordCatch(), /Shiny Hunt complete.*progress has reset/);
-  for (const counterSource of ['explore', null]) {
-    context.counterSource = counterSource;
-    context.recordCatch();
-  }
-  assert.deepEqual(calls, [25, 25, 25]);
+  context.counterSource = null;
+  context.recordCatch();
+  assert.deepEqual(calls, [25, 25, 25, 25]);
+});
+
+test('Explore shiny odds use the matching hunt progress without affecting other targets or Golden encounters', () => {
+  let roll = 0.015;
+  let canShiny = true;
+  let pokemonId = 25;
+  const math = Object.create(Math);
+  math.random = () => roll;
+  const user = { shiny_hunt_target_id: 25, shiny_hunt_progress: 100 };
+  const context = vm.createContext({
+    Math: math, getUser: () => user, getPatreonPerks: () => ({ shinyRatePct: 0, goldenBoost: 0 }),
+    getTotalEffectiveShinyBonus: () => 0, BASE_SHINY_RATE: 0.01, EXPLORE_GOLDEN_CHANCE: 1 / 5000,
+    getExplorePoolType: () => 'grass', EXPLORE_GOLDENS: {},
+    getExploreLegendaryEntries: () => [],
+    rollExploreExclusive: () => ({
+      pokemon: { id: pokemonId, speciesId: pokemonId, speciesName: 'Pikachu', rarity: 'Common' }, canShiny,
+    }),
+    getExplorePokemonByDex: () => ({ id: 25, speciesId: 25, speciesName: 'Pikachu', rarity: 'Golden' }),
+    isPaldeaEventOnlyEncounter: () => false, isPokemonVariantRemoved: () => false,
+    EGG_ONLY_SHINY_SPECIES_KEYS: new Set(), FISH_ONLY_SHINY_KEYS: new Set(),
+  });
+  vm.runInContext(extract(index, 'function getChanceFromFlooredOdds(', '\nconst EVENT_SPAWN_ODDS') + '\n'
+    + extract(index, 'function rollExploreEncounter(', '\nfunction getEventPokemonKey('), context);
+  assert.equal(context.rollExploreEncounter('trainer', 'grass').isShiny, true);
+  user.shiny_hunt_progress = 0;
+  assert.equal(context.rollExploreEncounter('trainer', 'grass').isShiny, false);
+  user.shiny_hunt_progress = 100;
+  pokemonId = 1;
+  assert.equal(context.rollExploreEncounter('trainer', 'grass').isShiny, false);
+  pokemonId = 25;
+  canShiny = false;
+  assert.equal(context.rollExploreEncounter('trainer', 'grass').isShiny, false);
+  context.EXPLORE_GOLDENS = { grass: 25 };
+  roll = 0;
+  const golden = context.rollExploreEncounter('trainer', 'grass');
+  assert.equal(golden.isGolden, true);
+  assert.equal(golden.isShiny, false);
 });
 
 test('shiny hunt boosts only the selected species in ordinary land and fishing spawns', () => {

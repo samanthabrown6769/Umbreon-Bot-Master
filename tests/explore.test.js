@@ -2155,6 +2155,7 @@ test('Golden Poochyena is exclusive to Dark Explore and Golden Mightyena is an e
     getExploreCatalogEntries: (map) => map === 'dark' ? [{ species_id: 261, rarity: 'Common' }]
       : [{ species_id: 262, rarity: 'Uncommon' }],
     getExploreLegendaryEntries: () => [], getPatreonPerks: () => ({ goldenBoost: 0, shinyRatePct: 0 }),
+    getUser: () => ({}),
     getTotalEffectiveShinyBonus: () => 0, BASE_SHINY_RATE: 0.001,
     EGG_ONLY_SHINY_SPECIES_KEYS: new Set(), FISH_ONLY_SHINY_KEYS: new Set(),
     db: { prepare: () => ({ get: (id) => ({

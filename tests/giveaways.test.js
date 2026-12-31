@@ -36,6 +36,7 @@ function setup({ admin = true, manager = true, savedChannel = null } = {}) {
     PREFIX: '.', GIVEAWAY_MAX_MINUTES: 10080,
     EVOLUTION_ITEMS, BOXES, VOTE_BOXES, LOOTBOX_EMOJI, findEvolutionItem, findBox, findVoteBox, getGameItemInfo,
     findConfiguredPromoByItemName: promo.findConfiguredPromoByItemName,
+    findPromoByItemName: promo.findPromoByItemName,
     getConfiguredPromoItemNames: promo.getConfiguredPromoItemNames,
     findUserItemName: (query) => itemNames.find((name) => name.toLowerCase().replace(/[^a-z0-9]/g, '')
       === String(query).toLowerCase().replace(/[^a-z0-9]/g, '')) || null,
@@ -168,28 +169,76 @@ test('payout grants column items, inventory items and Mega Stones once to each w
   db.close();
 });
 
-test('configured and historical promo items remain known for giveaways and payout', () => {
+test('configured and historical promo items remain known for payout but are not selectable while inactive', () => {
   const { context, db } = setup();
   assert.ok(promo.getConfiguredPromoItemNames().includes('Present'));
   assert.equal(context.isGiveawayItemName('Present'), true);
-  assert.equal(context.resolveGiveawayItem('Present').name, 'Present');
-  assert.equal(context.resolveGiveawayItem('Golden Leaf').name, 'Golden Leaf');
+  assert.equal(context.resolveGiveawayItem('Golden Leaf'), null);
   assert.equal(context.isGiveawayItemName('Golden Leaf'), true);
   assert.equal(context.getGiveawayItemEmoji('Golden Leaf'), '<:goldenleaf:1559958369387815003>');
+  context.findPromoByItemName = (query) => query === 'Present' ? { itemName: 'Present' } : null;
+  assert.equal(context.resolveGiveawayItem('Present').name, 'Present');
+  assert.equal(context.resolveGiveawayItem('Golden Leaf'), null);
   db.close();
 });
 
-test('item bundles normalize aliases and retain supported historical promo items', () => {
+test('an already advertised historical promo item is still paid out', async () => {
+  const { db, context, inventory } = setup();
+  db.exec(`
+    INSERT INTO active_giveaways VALUES (1, 0, 0, '{"items":{"Golden Leaf":2}}', 1, 'Items', 'channel', 'message');
+    INSERT INTO giveaway_entries VALUES (1, 'winner');
+  `);
+  await context.concludeGiveaway(1);
+  assert.deepEqual(inventory, [['winner', 'Golden Leaf', 2]]);
+  db.close();
+});
+
+test('item bundles normalize aliases and skip inactive promo items without treating them as invalid', () => {
   const { db, context } = setup();
+  const errors = [];
+  context.console = { error: (message) => errors.push(message) };
   context.fs = { readFileSync: () => JSON.stringify({
     picks: 2, pool: [
       { item: 'Linking Cord', min: 1, max: 1, weight: 1 },
       { item: 'Golden Leaf', min: 2, max: 2, weight: 1 },
+      { item: 'Present', min: 2, max: 2, weight: 1 },
+      { item: 'Rare Candy', min: 3, max: 3, weight: 1 },
     ],
   }) };
+  context.findPromoByItemName = () => null;
   const rewards = context.rollGiveawayItems();
   assert.equal(rewards.items['Link Cable'], 1);
-  assert.equal(rewards.items['Golden Leaf'], 2);
+  assert.equal(rewards.items['Rare Candy'], 3);
+  assert.equal(rewards.items['Golden Leaf'], undefined);
+  assert.equal(rewards.items.Present, undefined);
   assert.equal(rewards.items['Linking Cord'], undefined);
+  assert.deepEqual(errors, []);
+  context.findPromoByItemName = (query) => query === 'Present' ? { itemName: 'Present' } : null;
+  context.fs = { readFileSync: () => JSON.stringify({
+    picks: 1, pool: [{ item: 'Present', min: 2, max: 2, weight: 1 }],
+  }) };
+  assert.equal(context.rollGiveawayItems().items.Present, 2);
   db.close();
+});
+
+test('specific giveaways reject expired and future promo items but accept active ones', async () => {
+  const { db, context, message, posted, replies } = setup();
+  context.findPromoByItemName = (query) => query === 'Present' ? { itemName: 'Present' } : null;
+  await context.run(message, ['item', 'Golden', 'Leaf', '2', '3']);
+  await context.run(message, ['item', 'Golden', 'Magma', 'Core']);
+  assert.equal(posted.length, 0);
+  assert.match(replies[0], /not currently active/);
+  assert.match(replies[1], /not currently active/);
+  await context.run(message, ['item', 'Present', '2', '3']);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0][3].items.Present, 2);
+  assert.equal(posted[0][4], 3);
+  db.close();
+});
+
+test('default item bundle has no historical promo items', () => {
+  const config = require('../giveaway-items.json');
+  assert.ok(!config.pool.some((entry) => promo.findConfiguredPromoByItemName(entry.item)
+    && !promo.findPromoByItemName(entry.item)));
+  assert.ok(!config.pool.some((entry) => entry.item === 'Golden Leaf'));
 });

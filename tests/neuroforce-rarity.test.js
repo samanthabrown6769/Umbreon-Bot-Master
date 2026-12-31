@@ -51,6 +51,7 @@ test('Neuroforce boosts only super-effective damage, including 4x, and reports i
 test('Ultra Necrozma has Neuroforce without needing PokéAPI', async () => {
   const ctx = vm.createContext({
     fetch: () => assert.fail('Ultra Necrozma should not require a network request'),
+    getPokemonAbilityFormId: require('../pokemon-ability-forms').getPokemonAbilityFormId,
   });
   vm.runInContext(extract('async function fetchPokemonAbilities(', '\nfunction getLeadOverworldAbility('), ctx);
   assert.deepEqual(Array.from(await ctx.fetchPokemonAbilities(10157), (entry) => ({ ...entry })),

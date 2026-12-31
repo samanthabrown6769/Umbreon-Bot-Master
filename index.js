@@ -6,6 +6,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { CLONE_FORM_IDS } = require('./remove-clone-pokemon');
 const { createDiscordRestMonitor } = require('./discord-rest-monitor');
+const { getPokemonAbilityFormId } = require('./pokemon-ability-forms');
 
 function rebuildPokemonDatabaseFiles() {
   execFile(process.execPath, [path.join(__dirname, 'scripts', 'build-pokemon-database.js')], (error) => {
@@ -1317,7 +1318,7 @@ const NPC_SPECIAL_BATTLES = [
     iconEmoji: '<:serena:1581304497064386560>',
     team: [
       { form_id: 655, level: 100 },
-      { form_id: 674, level: 100 },
+      { form_id: 674, level: 100, fixedMoves: ['body-slam', 'sky-uppercut', 'crunch', 'leer'] },
       { form_id: 700, level: 100 },
     ],
     reward: 0,
@@ -2078,6 +2079,7 @@ async function fetchPokemonAbilities(formId) {
   if (!Number.isSafeInteger(formId) || formId <= 0) {
     throw new TypeError('This Pokémon has no supported PokéAPI form ID.');
   }
+  formId = getPokemonAbilityFormId(formId);
   // Ultra Necrozma's sole ability should not depend on a network request during a battle.
   if (formId === 10157) return [{ name: 'Neuroforce', hidden: false, slot: 1 }];
   if (pokemonAbilitiesByFormId.has(formId)) return pokemonAbilitiesByFormId.get(formId);
@@ -4725,10 +4727,10 @@ function getPokedexEntryEmojis(pokemon, channel = null) {
   return [rarity, sprite].filter(Boolean).join(' ');
 }
 
-function getRarityEmojis(rarity, pokemonName = '', isShiny = false, isGolden = false, pokemon = {}, channel = null) {
+function getRarityEmojis(rarity, pokemonName = '', isShiny = false, isGolden = false, pokemon = {}, channel = null, options = {}) {
   const displayRarity = getDisplayRarity(rarity, pokemonName, isShiny);
   const base = isGolden ? EMOJIS.golden : RARITY_EMOJIS[displayRarity.toLowerCase()] || '';
-  const spriteEmoji = getPokemonSpriteEmoji({ ...pokemon, name: pokemonName, isShiny, isGolden }, channel);
+  const spriteEmoji = getPokemonSpriteEmoji({ ...pokemon, name: pokemonName, isShiny, isGolden }, channel, options);
   const spriteSuffix = spriteEmoji ? ` ${spriteEmoji}` : '';
   return `${base}${spriteSuffix}`;
 }
@@ -6017,7 +6019,11 @@ function rollExploreEncounter(userId, mapKey = 'grass', channelRateBoost = 0, ab
       && ['intimidate', 'keen-eye'].includes(ability) && Math.random() < 0.3) return null;
   const canShiny = exclusive.canShiny;
   const shinyBonus = getTotalEffectiveShinyBonus(userId);
+  const shinyHuntUser = getUser(userId);
+  const shinyHuntProgress = shinyHuntUser?.shiny_hunt_target_id > 0 && shinyHuntUser.shiny_hunt_target_id === pokemon.id
+    ? (shinyHuntUser.shiny_hunt_progress || 0) : 0;
   const shinyRate = getChanceFromFlooredOdds(BASE_SHINY_RATE
+    * (1 + shinyHuntProgress / 100)
     * (1 + perks.shinyRatePct / 100) / (1 - shinyBonus / 100)
     * (1 + channelRateBoost / 100));
   const speciesKey = String(pokemon.speciesName).toLowerCase();
@@ -6710,7 +6716,7 @@ function findCommandHelpLines(commandQuery, descriptions, prefix) {
     }))));
 }
 
-async function sendPagedEmbeds(message, embeds, label) {
+async function sendPagedEmbeds(message, embeds, label, allowedMentions) {
   let page = 0;
   const total = embeds.length;
   const render = () => {
@@ -6723,7 +6729,8 @@ async function sendPagedEmbeds(message, embeds, label) {
     new ButtonBuilder().setCustomId('page_next').setLabel('Next').setStyle(ButtonStyle.Primary)
       .setDisabled(disabled || page === total - 1)
   );
-  const sent = await message.reply({ embeds: [render()], components: total > 1 ? [buttons()] : [] });
+  const sent = await message.reply({ embeds: [render()], components: total > 1 ? [buttons()] : [],
+    ...(allowedMentions ? { allowedMentions } : {}) });
   if (total <= 1) return sent;
   const collector = sent.createMessageComponentCollector({ componentType: ComponentType.Button, time: 120000 });
   collector.on('collect', async (interaction) => {
@@ -6731,7 +6738,8 @@ async function sendPagedEmbeds(message, embeds, label) {
       return interaction.reply({ content: 'Run the command yourself to browse it.', ephemeral: true });
     }
     page = interaction.customId === 'page_prev' ? Math.max(0, page - 1) : Math.min(total - 1, page + 1);
-    await interaction.update({ embeds: [render()], components: [buttons()] });
+    await interaction.update({ embeds: [render()], components: [buttons()],
+      ...(allowedMentions ? { allowedMentions } : {}) });
   });
   collector.on('end', () => {
     sent.edit({ components: [buttons(true)] }).catch(() => {});
@@ -7456,8 +7464,17 @@ async function announceWorldBossEverywhere(boss, fallbackMessage = null) {
     .map((row) => row.guild_id);
   for (const guildId of new Set([...WORLD_BOSS_GUILD_IDS, ...configuredGuildIds])) {
     try {
-      const guild = client.guilds.cache.get(guildId);
-      if (!guild) throw new Error(`World Boss server ${guildId} is unavailable.`);
+      let guild = client.guilds.cache.get(guildId);
+      if (!guild && fallbackMessage?.guild?.id === guildId) guild = fallbackMessage.guild;
+      if (!guild) {
+        try {
+          guild = await client.guilds.fetch(guildId);
+        } catch (error) {
+          if (error.code === 10004 || error.code === 50001 || error.status === 403) continue;
+          throw error;
+        }
+      }
+      if (!guild) continue;
       const configuredChannelId = getWorldBossAnnouncementChannel(guild.id);
       const channel = configuredChannelId
         ? await guild.channels.fetch(configuredChannelId)
@@ -9173,6 +9190,8 @@ function isEventOpen(event, now = Date.now()) {
   return now >= Date.parse(event.startsAt) && now < Date.parse(event.endsAt);
 }
 
+const unavailableAnnouncementChannels = new Set();
+
 // Resolves configured announcement rows (any guild) into channels the bot can post embeds in.
 async function resolveAnnouncementChannels(rows) {
   const channels = [];
@@ -9185,11 +9204,16 @@ async function resolveAnnouncementChannels(rows) {
       if (permissions?.has([
         PermissionsBitField.Flags.SendMessages,
         PermissionsBitField.Flags.EmbedLinks,
-      ])) channels.push(channel);
-      else console.error(`Announcement channel ${channelId} in guild ${guildId} is unavailable.`);
+      ])) {
+        unavailableAnnouncementChannels.delete(channelId);
+        channels.push(channel);
+      } else console.error(`Announcement channel ${channelId} in guild ${guildId} is unavailable.`);
     } catch (error) {
       if (error.code === 10003) {
-        console.warn(`Announcement channel ${channelId} in guild ${guildId} no longer exists; skipping.`);
+        if (!unavailableAnnouncementChannels.has(channelId)) {
+          unavailableAnnouncementChannels.add(channelId);
+          console.warn(`Announcement channel ${channelId} in guild ${guildId} no longer exists; skipping.`);
+        }
       } else {
         console.error(`Failed to resolve announcement channel ${channelId} in guild ${guildId}:`, error);
       }
@@ -10815,7 +10839,7 @@ async function askForBall(
           `🎁 Rewards: ${ballRewards.join(', ')}.`;
       }
     }
-    if (['pokemon', 'fishing'].includes(counterSource) && !target.isExplore) {
+    if (counterSource === 'explore' || (['pokemon', 'fishing'].includes(counterSource) && !target.isExplore)) {
       const shinyHunt = recordShinyHuntCatch(userId, target);
       if (shinyHunt?.shiny) {
         huntRewardText += '\n✨ **Shiny Hunt complete!** You caught your target shiny. Its progress has reset; keep hunting it!';
@@ -12236,6 +12260,19 @@ function makeLeagueButtons(moves, disabled = false) {
   );
 }
 
+function getLeagueOpponentMoves(challenge, entry, form) {
+  const fixedMoves = entry.fixedMoves || challenge.fixedMoves;
+  const moves = fixedMoves
+    ? fixedMoves.map((name) => getPokemonMove(name)).filter(Boolean)
+    : buildEnemyMoves(getSpeciesLearnset(form.species_id, form.id)
+      .map((name) => getPokemonMove(name)).filter(Boolean));
+  const formSlug = String(form.slug || form.name || '').toLowerCase().replace(/\s+/g, '-');
+  const canUseMaxMoves = /-(?:gmax|gigantamax|eternamax)$/.test(formSlug);
+  return canUseMaxMoves ? moves : moves.filter((move) =>
+    !/^(?:g-max|max)-/.test(String(move.name || '').toLowerCase().replace(/\s+/g, '-'))
+  );
+}
+
 async function runLeagueChallenge(message, userId, challengeIndex, challenges = KANTO_LEAGUE) {
   if (activeUserBattles.has(userId)) return message.reply(activeBattleMessage());
   if (challenges === EV_TRAINING_NPCS) {
@@ -12340,11 +12377,7 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
         stats[stat] = Math.floor(stats[stat] * multiplier);
       }
     }
-    const moves = challenge.fixedMoves
-      ? challenge.fixedMoves.map((name) => getPokemonMove(name)).filter(Boolean)
-      : buildEnemyMoves(getSpeciesLearnset(form.species_id, form.id)
-      .map((name) => getPokemonMove(name))
-      .filter(Boolean));
+    const moves = getLeagueOpponentMoves(challenge, entry, form);
     if (!moves.length) throw new Error(`${form.name} has no damaging moves in the move database.`);
     const namePrefix = entry.is_golden ? 'Golden ' : entry.is_shiny ? 'Shiny ' : '';
     return {
@@ -13468,28 +13501,79 @@ async function handleMultiTrade(message, userId, args) {
 }
 
 function getGiftTarget(message, token) {
-  const mentioned = message.mentions.users.first();
+  const mentioned = message.mentions?.users?.first?.();
   if (mentioned) return mentioned.id;
   return /^\d{15,25}$/.test(token || '') ? token : null;
 }
 
-function summarizeGifts(gifts) {
+function summarizeGifts(gifts, channel = null) {
   const totals = new Map();
   for (const gift of gifts) {
-    const emoji = getRarityEmojis(gift.rarity || 'Unknown', gift.name, Boolean(gift.is_shiny), Boolean(gift.is_golden));
+    const emoji = getRarityEmojis(gift.rarity || 'Unknown', gift.name, Boolean(gift.is_shiny), Boolean(gift.is_golden),
+      { pokemon_id: gift.pokemon_id }, channel, { requireUsable: true });
     const label = `${emoji ? `${emoji} ` : ''}${gift.name}`;
     totals.set(label, (totals.get(label) || 0) + 1);
   }
   return [...totals.entries()].map(([label, count]) => `• **${label}** x${count}`).join('\n');
 }
 
-function summarizeGiftsBySender(gifts) {
+function summarizeGiftsBySender(gifts, channel = null) {
   const bySender = new Map();
   for (const gift of gifts) {
     if (!bySender.has(gift.sender_id)) bySender.set(gift.sender_id, []);
     bySender.get(gift.sender_id).push(gift);
   }
-  return [...bySender].map(([senderId, list]) => `From <@${senderId}>:\n${summarizeGifts(list)}`).join('\n\n');
+  return [...bySender].map(([senderId, list]) => `From <@${senderId}>:\n${summarizeGifts(list, channel)}`).join('\n\n');
+}
+
+function buildGiftSummaryEmbeds(title, gifts, color, channel = null, trailing = '') {
+  const maxDescription = 3500;
+  const pages = [];
+  let page = '';
+  const append = (text, separator = '\n') => {
+    if (page && page.length + separator.length + text.length > maxDescription) {
+      pages.push(page);
+      page = '';
+    }
+    page += `${page ? separator : ''}${text}`;
+  };
+  for (const section of summarizeGiftsBySender(gifts, channel).split('\n\n')) {
+    const [heading, ...lines] = section.split('\n');
+    if (page && page.length + heading.length + (lines[0]?.length || 0) + 3 > maxDescription) {
+      pages.push(page);
+      page = '';
+    }
+    append(heading, '\n\n');
+    for (const line of lines) {
+      if (line.length > maxDescription) {
+        for (let offset = 0; offset < line.length; offset += maxDescription) {
+          if (page && page.length + 1 + Math.min(maxDescription, line.length - offset) > maxDescription) {
+            pages.push(page);
+            page = '';
+            append(`${heading} (continued)`, '\n\n');
+          }
+          append(line.slice(offset, offset + maxDescription));
+        }
+      } else {
+        if (page && page.length + 1 + line.length > maxDescription) {
+          pages.push(page);
+          page = '';
+          append(`${heading} (continued)`, '\n\n');
+        }
+        append(line);
+      }
+    }
+  }
+  if (trailing) append(trailing, '\n\n');
+  if (page) pages.push(page);
+  return pages.map((description) => makeEmbed(title, description, color));
+}
+
+async function sendGiftSummary(message, title, gifts, color, trailing = '') {
+  const embeds = buildGiftSummaryEmbeds(title, gifts, color, message.channel, trailing);
+  const allowedMentions = { parse: [] };
+  if (embeds.length > 1) return sendPagedEmbeds(message, embeds, title, allowedMentions);
+  return message.reply({ embeds, allowedMentions });
 }
 
 // Groups gift history per trading partner, sorted by amount (then most recent).
@@ -13665,22 +13749,14 @@ async function handleGift(message, userId, args) {
     const senderId = getGiftTarget(message, args[1]);
     const gifts = claimPokemonGifts(userId, senderId);
     if (!gifts.length) return message.reply('🎁 You have no gifts to claim.');
-    return message.reply({
-      embeds: [makeEmbed('🎁 Gifts Claimed', summarizeGiftsBySender(gifts), 0x2ecc71)],
-      allowedMentions: { parse: [] },
-    });
+    return sendGiftSummary(message, '🎁 Gifts Claimed', gifts, 0x2ecc71);
   }
   if (sub === 'history') return handleGiftHistory(message, userId);
   if (sub === 'list') {
     const gifts = getUserGifts(userId);
     if (!gifts.length) return message.reply('🎁 You have no gifts waiting.');
-    return message.reply({
-      embeds: [makeEmbed(
-        '🎁 Gifts Waiting',
-        `${summarizeGiftsBySender(gifts)}\n\nUse \`${PREFIX}gift claim\` to claim them.`
-      )],
-      allowedMentions: { parse: [] },
-    });
+    return sendGiftSummary(message, '🎁 Gifts Waiting', gifts, 0x3498db,
+      `Use \`${PREFIX}gift claim\` to claim them.`);
   }
 
   const targetId = getGiftTarget(message, args[0]);
@@ -14816,8 +14892,13 @@ function getGiveawayItemEmoji(name) {
     || getItemEmoji(name);
 }
 
+function isInactiveGiveawayPromoItem(query) {
+  return Boolean(findConfiguredPromoByItemName(query) && !findPromoByItemName(query));
+}
+
 function resolveGiveawayItem(query) {
   if (typeof query !== 'string' || !query.trim()) return null;
+  if (isInactiveGiveawayPromoItem(query)) return null;
   const key = normalizeGiveawayItemName(query);
   const aliases = {
     pb: 'Pokeball', gb: 'Greatball', ub: 'Ultraball', prb: 'Premierball', dv: 'Diveball',
@@ -14837,7 +14918,7 @@ function resolveGiveawayItem(query) {
     .find((name) => normalizeGiveawayItemName(name) === key);
   const info = getGameItemInfo(query);
   const itemName = aliased || columnItem || findEvolutionItem(query) || box || megaStone
-    || findConfiguredPromoByItemName(query)?.itemName
+    || findPromoByItemName(query)?.itemName
     || (info && !info.field ? findUserItemName(info.name) : null)
     || findUserItemName(query);
   if (!itemName) return null;
@@ -14853,8 +14934,10 @@ function parseGiveawayItemArgs(args) {
   let itemIndex = args.length;
   let item;
   while (itemIndex > 0) {
-    item = resolveGiveawayItem(args.slice(0, itemIndex).join(' '));
+    const query = args.slice(0, itemIndex).join(' ');
+    item = resolveGiveawayItem(query);
     if (item) break;
+    if (isInactiveGiveawayPromoItem(query)) return { error: 'inactive_promo' };
     itemIndex -= 1;
   }
   if (!item) return null;
@@ -15271,6 +15354,7 @@ function rollGiveawayItems() {
     return fallback;
   }
   const pool = (Array.isArray(config.pool) ? config.pool : []).filter((entry) => {
+    if (isInactiveGiveawayPromoItem(entry?.item)) return false;
     const valid = resolveGiveawayItem(entry?.item)?.kind === 'items' && entry.weight > 0
       && Number.isSafeInteger(entry.min) && Number.isSafeInteger(entry.max)
       && entry.min >= 1 && entry.max >= entry.min;
@@ -17814,7 +17898,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}dailycatchers\` / \`${PREFIX}dc\` — View today's top 10 Pokémon catchers\n` +
             `• \`${PREFIX}counters\` / \`${PREFIX}co\` — View Legendary and Shiny encounter counters for .p and .f\n` +
             `• \`${PREFIX}hunt\` / \`${PREFIX}hunt reroll\` — View or reroll your daily target\n` +
-            `• \`${PREFIX}hunt shiny <Pokémon>\` — Choose a shiny hunt; each normal catch adds +1% base shiny chance\n` +
+            `• \`${PREFIX}hunt shiny <Pokémon>\` — Choose a shiny hunt; each normal Pokémon, fishing or Explore catch adds +1% base shiny chance\n` +
             `• \`${PREFIX}box\` / \`${PREFIX}pc\` — Browse your Pokémon storage\n` +
             `• \`${PREFIX}pc lock [on|off]\` — Toggle or set whether other trainers can view your PC\n` +
             `• \`${PREFIX}buddy [set <name|Pokédex number>|clear]\` — Choose and inspect your buddy; numeric IDs match PC Pokédex numbers\n` +
@@ -18060,6 +18144,9 @@ async function handleMessageCreate(message) {
         prizeData = { coins: amount };
       } else if (type === 'item') {
         const parsed = parseGiveawayItemArgs(args.slice(1));
+        if (parsed?.error === 'inactive_promo') {
+          return message.reply('That promo item is not currently active and cannot be used in new giveaways.');
+        }
         if (!parsed) {
           return message.reply(
             `Usage: \`${PREFIX}gstart item <item name> [amount] [winners] [minutes]\`. ` +
@@ -22726,7 +22813,7 @@ async function handleMessageCreate(message) {
           ? `✨ **Shiny Hunt:** ${target.species_name}\n` +
             `Normal catches: **${progress}** • Base shiny chance bonus: **+${progress}%**\n` +
             `Each normal catch adds +1% of the base shiny chance; catching its shiny resets progress. ` +
-            `Wild and fishing catches count; event, Explore, CatchBot, and other rewards do not. ` +
+            `Wild, fishing and Explore catches count; event, CatchBot, and other rewards do not. ` +
             `Change target with \`${PREFIX}hunt shiny <Pokémon>\` or stop with \`${PREFIX}hunt shiny clear\`.`
           : `✨ No Shiny Hunt selected. Use \`${PREFIX}hunt shiny <Pokémon>\` to choose one. ` +
             'Each normal catch adds +1% of the base shiny chance; catching its shiny resets progress.');
