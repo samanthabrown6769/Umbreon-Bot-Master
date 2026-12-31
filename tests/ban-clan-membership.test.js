@@ -141,7 +141,7 @@ test('slash mentions still report a ban when Discord cannot fetch the target', a
   });
   vm.runInContext(extract(indexSource, 'async function getBannedCommandTargetName(', '\nfunction shouldLogAdminCommand('), ctx);
   vm.runInContext(`${extract(indexSource, 'async function handleMessageCreate(message)', "\n  if (command === 'mbuy')")}\n  return 'allowed';\n}`, ctx);
-  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  vm.runInContext(extract(indexSource, 'function createSlashResponse(', '\nasync function handleInteractionCreate('), ctx);
   const replies = [];
   await ctx.handleSlashCommand({
     commandName: 'trade', user: { id: 'viewer' }, channel: { send: () => {} },

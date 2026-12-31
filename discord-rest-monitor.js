@@ -1,3 +1,12 @@
+const BUTTON_ACTIONS = new Set([
+  'prev', 'next', 'first', 'last', 'sort', 'back', 'home', 'status', 'view', 'page',
+  'move', 'switch', 'forfeit', 'forfeit-confirm', 'forfeit-cancel', 'choose', 'attack',
+  'restore', 'maxpotion', 'revive', 'aux', 'continue', 'stop', 'form', 'buy', 'open',
+  'orders', 'info', 'history', 'received', 'sent', 'claim', 'accept', 'deny', 'confirm',
+  'cancel', 'hold-all', 'hatch-all', 'auto-equip', 'auto-hatch', 'use-incubators',
+  'success', 'failed', 'p', 'f', 'pb', 'gb', 'ub', 'prb', 'dv', 'mb',
+]);
+
 function createDiscordRestMonitor({
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log = console,
   onRestart, onRestartScheduled = () => {},
@@ -5,6 +14,8 @@ function createDiscordRestMonitor({
 }) {
   const requests = [];
   const routeCounts = new Map();
+  const interactionCounts = new Map();
+  let throttledButtons = 0;
   let restartTimer = null;
   let restartDelay = 0;
   let restartCompleted = false;
@@ -63,16 +74,46 @@ function createDiscordRestMonitor({
     }
   }
 
+  function interaction(interaction) {
+    let key;
+    if (interaction.isChatInputCommand?.()) {
+      key = `slash:${interaction.commandName}`;
+    } else if (interaction.isButton?.()) {
+      const id = interaction.customId || '';
+      const parts = id.split(':');
+      const first = parts[0];
+      const second = parts[1];
+      if (/^exp_(nw|ne|sw|se|up|down|left|right|search|run)$/.test(id)) key = 'button:explore:move';
+      else if (first === 'exp_ball' && BUTTON_ACTIONS.has(second)) key = 'button:explore:ball';
+      else if (['catch', 'worldboss', 'league', 'chamber', 'spar'].includes(first)) {
+        key = `button:${first}${BUTTON_ACTIONS.has(second) ? `:${second}` : ''}`;
+      } else if (/^[a-z][a-z_-]*$/.test(first)) {
+        key = `button:${first}${BUTTON_ACTIONS.has(second) ? `:${second}` : ''}`;
+      } else if (id) key = 'button:other';
+    }
+    if (key) interactionCounts.set(key, (interactionCounts.get(key) || 0) + 1);
+  }
+
+  function buttonThrottled() {
+    throttledButtons += 1;
+  }
+
   function report() {
     const total = [...routeCounts.values()].reduce((a, b) => a + b, 0);
     if (total > 100) {
       const top = [...routeCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
       log.warn(`[rate] ${total} Discord REST calls/30s. Top:`, top);
+      if (interactionCounts.size) {
+        const topInteractions = [...interactionCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+        log.warn(`[rate] Top interactions (${throttledButtons} throttled button clicks):`, topInteractions);
+      }
     }
     routeCounts.clear();
+    interactionCounts.clear();
+    throttledButtons = 0;
   }
 
-  return { response, rateLimited, report };
+  return { response, rateLimited, interaction, buttonThrottled, report };
 }
 
 module.exports = { createDiscordRestMonitor };

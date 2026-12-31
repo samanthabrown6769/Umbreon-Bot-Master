@@ -6,6 +6,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { CLONE_FORM_IDS } = require('./remove-clone-pokemon');
 const { createDiscordRestMonitor } = require('./discord-rest-monitor');
+const { createDiscordRestPacer, paceDiscordRest } = require('./discord-rest-pacer');
 const { getPokemonAbilityFormId } = require('./pokemon-ability-forms');
 
 function rebuildPokemonDatabaseFiles() {
@@ -858,8 +859,11 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
   ],
   partials: [Partials.Channel],
-  rest: { globalRequestsPerSecond: getDiscordRestRequestsPerSecond(process.env.DISCORD_REST_REQUESTS_PER_SECOND) },
+  rest: { globalRequestsPerSecond: 50 },
 });
+paceDiscordRest(client.rest, createDiscordRestPacer({
+  requestsPerSecond: getDiscordRestRequestsPerSecond(process.env.DISCORD_REST_REQUESTS_PER_SECOND),
+}));
 
 const USER_BUTTON_CLICK_GAP_MS = Number(process.env.USER_BUTTON_CLICK_GAP_MS) || 1000;
 const lastButtonClickAt = new Map();
@@ -14455,6 +14459,7 @@ async function handleStatsCommand(message, args) {
 }
 
 client.on('interactionCreate', (interaction) => {
+  discordRestMonitor.interaction(interaction);
   if (interaction.user && isUserBanned(interaction.user.id)) {
     const notice = isUserTemporarilyBanned(interaction.user.id)
       ? '⛔ You are temporarily banned from this bot. Please contact the staff team if you believe this is a mistake.'
@@ -14467,8 +14472,8 @@ client.on('interactionCreate', (interaction) => {
     const remainingMs = getButtonClickCooldownRemaining(interaction.user.id);
     if (remainingMs) {
       throttledButtonInteractions.add(interaction);
-      interaction.deferReply({ flags: MessageFlags.Ephemeral })
-        .then(() => interaction.editReply(formatButtonCooldown(remainingMs)))
+      discordRestMonitor.buttonThrottled();
+      interaction.reply({ content: formatButtonCooldown(remainingMs), flags: MessageFlags.Ephemeral })
         .catch((error) => {
           if (isInteractionAlreadyAcknowledgedOrExpired(error)) return;
           console.error(`Failed to acknowledge rate-limited button click from ${interaction.user.id}:`, error);
@@ -14494,7 +14499,7 @@ async function handleSlashEncounter(interaction) {
   if (isCommandThrottled(user.id)) {
     return interaction.reply({ content: '⏳ Please wait before using another command.', flags: MessageFlags.Ephemeral });
   }
-  await interaction.deferReply();
+  const response = createSlashResponse(interaction);
   const message = {
     author: user,
     channel,
@@ -14503,7 +14508,7 @@ async function handleSlashEncounter(interaction) {
     guildId: interaction.guildId,
     content: `${PREFIX}${commandName === 'pokemon' || commandName === 'p' ? 'p' : 'f'}`,
     createdTimestamp: interaction.createdTimestamp,
-    reply: (payload) => interaction.editReply(payload),
+    reply: response.reply,
     react: async (emoji) => (await interaction.fetchReply()).react(emoji),
   };
   try {
@@ -14521,13 +14526,15 @@ async function handleSlashEncounter(interaction) {
         console.error(`Failed to sync Patreon role before /${commandName} for user ${user.id}:`, error);
       }
     }
-    const sendSpawn = (payload) => interaction.editReply(payload);
+    const sendSpawn = (payload) => response.replied ? interaction.editReply(payload) : response.reply(payload);
     return await (commandName === 'pokemon' || commandName === 'p'
       ? startRegularPokemonEncounter(message, user.id, sendSpawn)
       : startRegularFishingEncounter(message, user.id, sendSpawn));
   } catch (error) {
     console.error(`Failed to run /${commandName} for user ${user.id}:`, error);
-    return interaction.editReply('❌ The encounter could not be started. Please try again.');
+    return response.reply('❌ The encounter could not be started. Please try again.');
+  } finally {
+    response.finish();
   }
 }
 
@@ -14619,6 +14626,56 @@ const ADDITIONAL_SLASH_COMMANDS = [
   { name: 'owner', description: 'Manage bot administrator permissions (owner only).', user: true, adminOnly: true },
 ];
 
+function createSlashResponse(interaction) {
+  let timer = null;
+  let deferral = null;
+  let acknowledged = false;
+  let replied = false;
+
+  function defer() {
+    if (acknowledged || deferral) return deferral;
+    deferral = Promise.resolve(interaction.deferReply());
+    return deferral;
+  }
+
+  function finish() {
+    if (timer !== null && typeof clearTimeout === 'function') clearTimeout(timer);
+    timer = null;
+  }
+
+  if (typeof setTimeout === 'function') {
+    timer = setTimeout(() => {
+      timer = null;
+      void defer()?.catch((error) => {
+        if (error?.code === 40060 || error?.code === 10062) return;
+        console.error('Failed to acknowledge a slash command:', error);
+      });
+    }, 1500);
+  }
+  if (timer === undefined) timer = null;
+  if (timer === null) defer();
+
+  async function reply(payload) {
+    if (replied) return interaction.followUp(payload);
+    let result;
+    if (deferral) {
+      await deferral;
+      result = await interaction.editReply(payload);
+    } else {
+      acknowledged = true;
+      finish();
+      const options = typeof payload === 'string'
+        ? { content: payload, withResponse: true }
+        : { ...payload, withResponse: true };
+      result = await interaction.reply(options);
+    }
+    replied = true;
+    return result?.resource?.message || result;
+  }
+
+  return { reply, finish, get replied() { return replied; } };
+}
+
 async function handleSlashCommand(interaction) {
   const { user, channel, commandName } = interaction;
   const argumentsText = interaction.options?.getString?.('arguments')?.trim() || '';
@@ -14635,14 +14692,8 @@ async function handleSlashCommand(interaction) {
   if (!channel || typeof channel.send !== 'function') {
     return interaction.reply({ content: '❌ Commands are not available in this channel.', flags: MessageFlags.Ephemeral });
   }
-  await interaction.deferReply();
-  let replied = false;
-  const reply = async (payload) => {
-    if (replied) return interaction.followUp(payload);
-    const result = await interaction.editReply(payload);
-    replied = true;
-    return result;
-  };
+  const response = createSlashResponse(interaction);
+  const reply = response.reply;
   try {
     if (['pokemon', 'p'].includes(commandName) && /^admin(?:\s|$)/i.test(argumentsText)
         && typeof channel.createMessageCollector !== 'function') {
@@ -14707,10 +14758,12 @@ async function handleSlashCommand(interaction) {
       editReply: (payload) => interaction.editReply(payload),
     };
     await handleMessageCreate(message);
-    if (!replied) await reply('❌ The command did not produce a response.');
+    if (!response.replied) await reply('❌ The command did not produce a response.');
   } catch (error) {
     console.error(`Failed to run /${commandName} for user ${user.id}:`, error);
     await reply('❌ The command could not be completed. Please try again.');
+  } finally {
+    response.finish();
   }
 }
 
@@ -16136,7 +16189,7 @@ async function announceMarketListings(message, listings) {
   return { configured: true, failures };
 }
 const USER_COMMAND_GAP_MS = Number(process.env.USER_COMMAND_GAP_MS) || 250;
-const GLOBAL_COMMANDS_PER_10S = Number(process.env.GLOBAL_COMMANDS_PER_10S) || 100;
+const GLOBAL_COMMANDS_PER_10S = Number(process.env.GLOBAL_COMMANDS_PER_10S) || 50;
 const COMMAND_CADENCE_WINDOW_MS = 5 * 60 * 1000;
 const COMMAND_CADENCE_TOLERANCE_MS = 10;
 const lastCommandAt = new Map();

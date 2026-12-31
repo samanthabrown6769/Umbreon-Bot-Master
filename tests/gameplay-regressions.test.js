@@ -1050,7 +1050,7 @@ test('slash encounters use the shared locks, cooldowns and interaction response'
   const sent = [];
   const ctx = vm.createContext({
     PREFIX: '.', BOT_LOG_CHANNEL_ID: null, patreonTierSyncedAt: new Map(),
-    getPatreonTier: async () => {}, setTimeout: () => ({}), maybeSendChallengerInvite: () => {},
+    getPatreonTier: async () => {}, setTimeout: () => undefined, maybeSendChallengerInvite: () => {},
     isCommandThrottled: () => false,
     catchCooldowns: new Set(), fishCooldowns: new Set(),
     isEncounterCooldownExemptUser: () => false, isConfiguredBotAdmin: () => false,
@@ -1264,6 +1264,7 @@ test('slash dispatch only handles supported commands and respects bans', async (
   let listener;
   const ctx = vm.createContext({
     client: { on: (_event, handler) => { listener = handler; } },
+    discordRestMonitor: { interaction: () => {}, buttonThrottled: () => {} },
     isUserBanned: (id) => id === 'banned',
     isUserTemporarilyBanned: () => false,
     handleSlashEncounter: async (interaction) => calls.push(`encounter:${interaction.commandName}`),
@@ -1332,7 +1333,7 @@ test('slash commands reuse prefix routing, arguments, bans, throttling and inter
   vm.runInContext(extract(indexSource, 'function ignoreImplicitReplyMention(', '\nconst originalResolveBody'), ctx);
   vm.runInContext(extract(indexSource, 'async function getBannedCommandTargetName(', '\nfunction shouldLogAdminCommand('), ctx);
   vm.runInContext(extract(indexSource, 'async function handleMessageCreate(message)', "\nclient.on('messageCreate'"), ctx);
-  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  vm.runInContext(extract(indexSource, 'function createSlashResponse(', '\nasync function handleInteractionCreate('), ctx);
   const makeInteraction = (commandName, argumentsText = null, selectedUser = null) => {
     const responses = [];
     return {
@@ -1557,7 +1558,7 @@ test('slash server commands resolve channel and role targets and retain permissi
   vm.runInContext(extract(indexSource, 'function ignoreImplicitReplyMention(', '\nconst originalResolveBody'), ctx);
   vm.runInContext(extract(indexSource, 'async function getBannedCommandTargetName(', '\nfunction shouldLogAdminCommand('), ctx);
   vm.runInContext(extract(indexSource, 'async function handleMessageCreate(message)', "\nclient.on('messageCreate'"), ctx);
-  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  vm.runInContext(extract(indexSource, 'function createSlashResponse(', '\nasync function handleInteractionCreate('), ctx);
   const makeInteraction = (commandName, argumentsText, options = {}) => {
     const responses = [];
     return {
@@ -1635,7 +1636,7 @@ test('slash commands acknowledge failures and preserve multiple replies', async 
       await message.reply('second');
     },
   });
-  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  vm.runInContext(extract(indexSource, 'function createSlashResponse(', '\nasync function handleInteractionCreate('), ctx);
   const interaction = {
     commandName: 'team', user: { id: 'player' }, channel: { send: () => {} },
     options: { getString: () => null, getUser: () => null },
@@ -4935,7 +4936,7 @@ test('slash admin attempts are logged before validation and not duplicated by pr
     client: { users: { fetch: async () => ({ id: 'other' }) } },
     console,
   });
-  vm.runInContext(extract(indexSource, 'async function handleSlashCommand(', '\nasync function handleInteractionCreate('), ctx);
+  vm.runInContext(extract(indexSource, 'function createSlashResponse(', '\nasync function handleInteractionCreate('), ctx);
   const interaction = (commandName, args = '', channel = { send: async () => {} }) => ({
     commandName, user, channel, guild: { id: 'guild', name: 'Server' },
     options: { getString: () => args, getUser: () => null },

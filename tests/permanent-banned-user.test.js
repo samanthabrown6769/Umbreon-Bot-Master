@@ -151,6 +151,7 @@ test('the standard ban blocks commands and buttons, including World Boss and auc
   const interactionCtx = vm.createContext({
     isUserBanned: (id) => id === userId, isUserTemporarilyBanned: () => false,
     client: { on: (name, handler) => { handlers[name] = handler; } },
+    discordRestMonitor: { interaction: () => {}, buttonThrottled: () => {} },
     handleInteractionCreate: async () => 'allowed',
     MessageFlags: { Ephemeral: 64 },
   });

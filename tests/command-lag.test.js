@@ -53,6 +53,37 @@ test('throttled prefix commands notify once per second and slash commands always
   assert.equal(replies.length, 4);
 });
 
+test('throttled buttons send one ephemeral response and never reach their handlers', async () => {
+  let listener;
+  const calls = [];
+  const handlers = [];
+  const tracked = [];
+  const context = vm.createContext({
+    client: { on: (name, handler) => { if (name === 'interactionCreate') listener = handler; } },
+    discordRestMonitor: { interaction: (interaction) => tracked.push(interaction), buttonThrottled: () => tracked.push('throttled') },
+    isUserBanned: () => false, getButtonClickCooldownRemaining: () => 250,
+    throttledButtonInteractions: new WeakSet(), formatButtonCooldown: () => 'Please wait 1 second before clicking again.',
+    recordButtonClick: () => handlers.push('recorded'), handleInteractionCreate: async () => handlers.push('handled'),
+    MessageFlags: { Ephemeral: 64 },
+  });
+  vm.runInContext(extract("client.on('interactionCreate'", '\nasync function handleSlashEncounter('), context);
+  const interaction = {
+    user: { id: 'user' }, isButton: () => true,
+    reply: async (payload) => { calls.push(['reply', payload]); },
+    deferReply: async () => { calls.push(['deferReply']); },
+    editReply: async () => { calls.push(['editReply']); },
+  };
+  listener(interaction);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'reply');
+  assert.equal(calls[0][1].content, 'Please wait 1 second before clicking again.');
+  assert.equal(calls[0][1].flags, 64);
+  assert.deepEqual(handlers, []);
+  assert.deepEqual(tracked, [interaction, 'throttled']);
+  assert.equal(context.throttledButtonInteractions.has(interaction), true);
+});
+
 test('ordinary commands continue when optional Patreon role sync fails', async () => {
   const errors = [];
   const context = vm.createContext({
@@ -107,8 +138,60 @@ test('Discord REST stays below the Discloud request cap and validates overrides'
   for (const value of ['0', '10', '1.5', 'invalid']) {
     assert.throws(() => context.getDiscordRestRequestsPerSecond(value), /integer from 1 to 9/);
   }
-  assert.equal(new Client({ intents: [], rest: {
-    globalRequestsPerSecond: context.getDiscordRestRequestsPerSecond(),
-  } }).rest.options.globalRequestsPerSecond, 8);
-  assert.match(index, /globalRequestsPerSecond: getDiscordRestRequestsPerSecond\(process\.env\.DISCORD_REST_REQUESTS_PER_SECOND\)/);
+  assert.equal(new Client({ intents: [], rest: { globalRequestsPerSecond: 50 } }).rest.options.globalRequestsPerSecond, 50);
+  assert.match(index, /rest: \{ globalRequestsPerSecond: 50 \}/);
+  assert.match(index, /paceDiscordRest\(client\.rest, createDiscordRestPacer\(\{/);
+  assert.match(index, /requestsPerSecond: getDiscordRestRequestsPerSecond\(process\.env\.DISCORD_REST_REQUESTS_PER_SECOND\)/);
+  assert.match(index, /const GLOBAL_COMMANDS_PER_10S = Number\(process\.env\.GLOBAL_COMMANDS_PER_10S\) \|\| 50/);
+});
+
+test('fast slash replies use one callback and return the message without fetching it', async () => {
+  const timers = new Map();
+  const calls = [];
+  const message = { id: 'message' };
+  const context = vm.createContext({
+    setTimeout: (callback) => { timers.set(1, callback); return 1; },
+    clearTimeout: (key) => timers.delete(key),
+  });
+  vm.runInContext(extract('function createSlashResponse(', '\nasync function handleSlashCommand('), context);
+  const interaction = {
+    reply: async (payload) => { calls.push(['reply', payload]); return { resource: { message } }; },
+    deferReply: async () => calls.push(['defer']),
+    editReply: async (payload) => calls.push(['edit', payload]),
+    followUp: async (payload) => calls.push(['followUp', payload]),
+  };
+  const response = context.createSlashResponse(interaction);
+  assert.equal(await response.reply('first'), message);
+  assert.equal(response.replied, true);
+  assert.equal(timers.size, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'reply');
+  assert.equal(calls[0][1].content, 'first');
+  assert.equal(calls[0][1].withResponse, true);
+  await response.reply('second');
+  assert.equal(calls[1][0], 'followUp');
+  assert.equal(calls[1][1], 'second');
+});
+
+test('slow slash replies defer once and edit the original message', async () => {
+  const timers = new Map();
+  const calls = [];
+  const context = vm.createContext({
+    setTimeout: (callback) => { timers.set(1, callback); return 1; },
+    clearTimeout: (key) => timers.delete(key),
+  });
+  vm.runInContext(extract('function createSlashResponse(', '\nasync function handleSlashCommand('), context);
+  const interaction = {
+    reply: async (payload) => calls.push(['reply', payload]),
+    deferReply: async () => calls.push(['defer']),
+    editReply: async (payload) => { calls.push(['edit', payload]); return 'edited'; },
+  };
+  const response = context.createSlashResponse(interaction);
+  timers.get(1)();
+  timers.get(1)();
+  assert.equal(await response.reply({ content: 'slow' }), 'edited');
+  response.finish();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0][0], 'defer');
+  assert.equal(calls[1][0], 'edit');
 });

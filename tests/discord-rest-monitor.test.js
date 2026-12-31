@@ -101,11 +101,56 @@ test('the default restart delay applies when Discord gives no retry-after', () =
   assert.equal(state.disconnects, 1);
 });
 
+test('busy reports identify interaction types and cooldowns without exposing button data', () => {
+  const state = setup();
+  const button = (customId) => ({ isButton: () => true, customId });
+  const slash = (commandName) => ({ isChatInputCommand: () => true, commandName });
+  state.monitor.interaction(slash('pokemon'));
+  state.monitor.interaction(slash('pokemon'));
+  state.monitor.interaction(button('catch:pb'));
+  state.monitor.interaction(button('catch:gb'));
+  state.monitor.interaction(button('worldboss:attack:123456789012345678:99'));
+  state.monitor.interaction(button('battle_icon_use:123456789012345678:5'));
+  state.monitor.interaction(button('exp_up'));
+  state.monitor.interaction(button('exp_search'));
+  state.monitor.interaction(button('exp_ball:mb'));
+  state.monitor.interaction({ isButton: () => false });
+  state.monitor.buttonThrottled();
+  for (let i = 0; i < 101; i++) state.monitor.response(request, response(200));
+  state.monitor.report();
+  assert.deepEqual(state.logs[1], [
+    '[rate] Top interactions (1 throttled button clicks):',
+    [['slash:pokemon', 2], ['button:explore:move', 2], ['button:catch:pb', 1],
+      ['button:catch:gb', 1], ['button:worldboss:attack', 1]],
+  ]);
+  state.monitor.interaction(button('battle_icon_use:123456789012345678:5'));
+  for (let i = 0; i < 101; i++) state.monitor.response(request, response(200));
+  state.monitor.report();
+  assert.deepEqual(state.logs[3], [
+    '[rate] Top interactions (0 throttled button clicks):', [['button:battle_icon_use', 1]],
+  ]);
+});
+
+test('interaction counts are not logged below the report threshold and expire at report time', () => {
+  const state = setup();
+  state.monitor.interaction({ isButton: () => true, customId: 'ga_enter' });
+  state.monitor.buttonThrottled();
+  for (let i = 0; i < 100; i++) state.monitor.response(request, response(200));
+  state.monitor.report();
+  assert.deepEqual(state.logs, []);
+  for (let i = 0; i < 101; i++) state.monitor.response(request, response(200));
+  state.monitor.report();
+  assert.equal(state.logs.length, 1);
+  assert.equal(state.logs[0][0], '[rate] 101 Discord REST calls/30s. Top:');
+});
+
 test('the bot wires the monitor to Discord and exits for the hosting auto-restart', () => {
   const index = fs.readFileSync(require.resolve('../index.js'), 'utf8');
   const hosting = fs.readFileSync(require.resolve('../discloud.config'), 'utf8');
   assert.match(index, /client\.rest\.on\('response', discordRestMonitor\.response\)/);
   assert.match(index, /client\.rest\.on\('rateLimited', discordRestMonitor\.rateLimited\)/);
+  assert.match(index, /discordRestMonitor\.interaction\(interaction\)/);
+  assert.match(index, /discordRestMonitor\.buttonThrottled\(\)/);
   assert.match(index, /void client\.destroy\(\)\.catch/);
   assert.match(index, /process\.exit\(1\)/);
   assert.match(hosting, /^AUTORESTART=true$/m);
