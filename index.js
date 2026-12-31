@@ -498,7 +498,7 @@ const { pickWeighted } = require('./spawn-weights');
 let halloweenEvent = getCurrentEvent();
 function isChamberOpen(chamber, now = Date.now()) {
   const opensWith = chamber.eventId && ALL_EVENTS.find((entry) => entry.id === chamber.eventId);
-  if (opensWith && now < Date.parse(opensWith.startsAt)) return false;
+  if (chamber.eventId && (!opensWith || now < Date.parse(opensWith.startsAt))) return false;
   const closesWith = chamber.closesWith && ALL_EVENTS.find((entry) => entry.id === chamber.closesWith);
   if (closesWith && now >= Date.parse(closesWith.startsAt)) return false;
   const closesAfter = chamber.closesAfterEvent && ALL_EVENTS.find((entry) => entry.id === chamber.closesAfterEvent);
@@ -1126,8 +1126,22 @@ async function sendEggReadyNotification(userId, newlyReady, channel) {
 const NON_STREAK_RARITIES = new Set([
   'mega', 'm', 'shiny mega', 'sm',
   'gmax', 'g', 'shiny gmax', 'sg',
-  'gem',
+  'gem', 'silver', 'shadow',
 ]);
+function getStreakRarityNames(settings) {
+  const canonicalNames = new Map([
+    ['common', 'Common'], ['uncommon', 'Uncommon'], ['rare', 'Rare'], ['super rare', 'Super Rare'],
+    ['legendary', 'Legendary'], ['shiny', 'Shiny'], ['golden', 'Golden'],
+  ]);
+  const names = new Map();
+  for (const setting of settings) {
+    const name = setting.name.trim();
+    const key = name.toLowerCase();
+    if (!name || NON_STREAK_RARITIES.has(key) || key.startsWith('event') || names.has(key)) continue;
+    names.set(key, canonicalNames.get(key) || name);
+  }
+  return [...names.values()];
+}
 const GUARANTEED_PVE_BATTLE_WIN_USER_IDS = new Set(['1514082847609061541']);
 const POKEMON_COOLDOWN_MS = 8000;
 const FISHING_COOLDOWN_MS = 20000;
@@ -2864,8 +2878,10 @@ const POKEMON_SPRITE_EMOJIS = Object.freeze({
   'galarian articuno': { normal: '<:7750:1580946068747591680>' },
   'necrozma ultra': { normal: '<:7693:1580946066470076517>' },
   'silver lapras': { normal: '<:20131:1580943804142457053>' },
+  'silver lugia': { normal: '<:20249:1587169442452865034>' },
   'shadow groudon': { normal: '<:10383:1580943918001029120>' },
   'shadow kyogre': { normal: '<:10382:1580943915866132631>' },
+  'shadow entei': { normal: '<:10244:1587169435892977694>' },
   'shadow mewtwo': { normal: '<:7982:1577665750867382474>', shiny: '<:7983:1577665434747150460>' },
   'pink rhyhorn': { normal: '<:8301:1577665983617835108>' },
   'hisuian typhlosion': {
@@ -5712,7 +5728,7 @@ function rollSpawn(
       const rarityPool = raritySettings.filter(
         (entry) => entry.name.toLowerCase() !== 'gmax'
           && !['mega', 'shiny mega'].includes(entry.name.toLowerCase())
-          && entry.name.toLowerCase() !== 'legendary'
+          && !['legendary', 'silver', 'shadow'].includes(entry.name.trim().toLowerCase())
           && entry.spawn_weight > 0
           && entry.pokemon_count > 0
       ).map((entry) => ({
@@ -5793,12 +5809,16 @@ function rollSpawn(
         : rod
           ? rod.baseShinyRate
           : BASE_SHINY_RATE;
+    const shinyHuntUser = userId !== null && !catchbot && !isForcedEventSpawn && !isEventShinyTargetActive
+      ? getUser(userId) : null;
+    const shinyHuntProgress = shinyHuntUser?.shiny_hunt_target_id > 0 && shinyHuntUser.shiny_hunt_target_id === pokemon.id
+      ? (shinyHuntUser.shiny_hunt_progress || 0) : 0;
     const patreonShinyMultiplier = userId === null
       ? 1
       : 1 + (isEventShinyTargetActive
         ? getPatreonPerks(userId).eventShinyPct
         : getPatreonPerks(userId).shinyRatePct) / 100;
-    const baseShinyChance = baseShinyRate
+    const baseShinyChance = baseShinyRate * (1 + shinyHuntProgress / 100)
       * patreonShinyMultiplier
       * shinyBonusMultiplier
       * eventTicketShinyMultiplier;
@@ -7082,6 +7102,34 @@ function resolvePokemonForm(query) {
 function getHuntTargetSprite(user) {
   const form = db.prepare('SELECT slug, sprite FROM pokemon_forms WHERE id = ?').get(user.hunt_target_id);
   return form ? getPokemonShowdownSprite(form.slug, false, form.sprite) : null;
+}
+
+function getShinyHuntTarget(query) {
+  const form = resolvePokemonForm(query);
+  if (!form) return { error: 'not_found' };
+  if (!form.is_default) return { error: 'alternate_form' };
+  if (form.species_id >= 722 && form.species_id <= 1025
+      || SPECIAL_SPAWN_RESERVED_SPECIES.some((name) => name.toLowerCase() === form.species_name.toLowerCase())
+      || EGG_ONLY_SHINY_SPECIES_KEYS.has(form.species_name.toLowerCase())
+      || EXPLORE_EXCLUSIVE_SHINY_IDS.has(form.species_id)
+      || isPokemonVariantRemoved(form.id, true, false)
+      || isPokemonVariantRemoved(form.id, false, false)) return { error: 'unavailable' };
+  return { form };
+}
+
+function recordShinyHuntCatch(userId, pokemon) {
+  if (!pokemon || pokemon.isGolden || pokemon.is_golden || pokemon.isEventSpawn) return null;
+  return db.transaction(() => {
+    const user = getUser(userId);
+    if (!user.shiny_hunt_target_id || user.shiny_hunt_target_id !== pokemon.id) return null;
+    const shiny = Boolean(pokemon.isShiny || pokemon.is_shiny);
+    const progress = shiny ? 0 : Math.min(Number.MAX_SAFE_INTEGER, (user.shiny_hunt_progress || 0) + 1);
+    const updated = db.prepare(`
+      UPDATE users SET shiny_hunt_progress = ?
+      WHERE id = ? AND shiny_hunt_target_id = ?
+    `).run(progress, userId, pokemon.id).changes > 0;
+    return updated ? { shiny, progress } : null;
+  }).immediate();
 }
 
 // A numeric query names an exact variant: a shiny dex number lists the shiny, any other lists the normal one.
@@ -9223,6 +9271,12 @@ function getEventChecklistTitle(event) {
   return event.checklistTitle || `${event.name} Event Checklist`;
 }
 
+function getConfiguredEventChecklistEmoji(pokemon, channel) {
+  const match = pokemon.checklistDisplay?.match(/^<a?:[a-zA-Z0-9_]+:(\d+)>/);
+  if (!match || typeof client === 'undefined' || typeof canUseCachedEmoji !== 'function') return '';
+  return canUseCachedEmoji(client.emojis?.cache?.get?.(match[1]), channel) ? match[0] : '';
+}
+
 let eventChecklistAnnouncementInProgress = false;
 async function sendEventChecklistAnnouncements() {
   const event = halloweenEvent;
@@ -9271,9 +9325,9 @@ async function sendEventChecklistAnnouncements() {
         `${event.emojis.shinyCategory} **Shinies**\n${shinies.map(formatEntry).join('\n')}\n\n` +
         `${event.emojis.exclusiveCategory} **Event exclusives**\n${exclusives.map(formatEntry).join('\n')}\n\n` +
         (regularReward && event.checklistTargets.regular
-          ? `${event.emojis.regularReward} Catch ${event.checklistTargets.regular} for **${regularReward.announcementName}**.\n`
+          ? `${event.emojis.regularReward} Catch ${event.checklistTargets.regular} for **${regularReward.emoji ? `${regularReward.emoji} ` : ''}${regularReward.announcementName}**.\n`
           : '') +
-        `${event.emojis.fullReward} Complete all ${event.pokemon.length} for **${event.rewards.full.announcementName}**.\n` +
+        `${event.emojis.fullReward} Complete all ${event.pokemon.length} for **${event.rewards.full.emoji ? `${event.rewards.full.emoji} ` : ''}${event.rewards.full.announcementName}**.\n` +
         `${event.emojis.endDate} Ends <t:${Math.floor(Date.parse(event.endsAt) / 1000)}:F> (${event.timezoneLabel})\n\n` +
         'Get an Event Ticket with `.events buy ticket` and view your progress with `.e cl`.'
       );
@@ -10759,6 +10813,14 @@ async function askForBall(
         huntRewardText =
           `\n🎯 **Daily Hunt complete!** You caught your hunt target, ${target.name}.\n` +
           `🎁 Rewards: ${ballRewards.join(', ')}.`;
+      }
+    }
+    if (['pokemon', 'fishing'].includes(counterSource) && !target.isExplore) {
+      const shinyHunt = recordShinyHuntCatch(userId, target);
+      if (shinyHunt?.shiny) {
+        huntRewardText += '\n✨ **Shiny Hunt complete!** You caught your target shiny. Its progress has reset; keep hunting it!';
+      } else if (shinyHunt) {
+        huntRewardText += `\n✨ Shiny Hunt: ${shinyHunt.progress} caught • +${shinyHunt.progress}% base shiny chance.`;
       }
     }
     const catchFaction = getUserFaction(userId);
@@ -14107,7 +14169,7 @@ async function handleEventCommand(message, userId, args, checklistOnly = false) 
       const names = new Set(pokemon.matchNames.map(normalizeEventFormName));
       const form = pokemon.matchNames.flatMap((name) => findPokemonForms(name, 50))
         .find((candidate) => names.has(normalizeEventFormName(candidate.name)));
-      const sprite = getPokemonSpriteEmoji({
+      const sprite = getConfiguredEventChecklistEmoji(pokemon, message.channel) || getPokemonSpriteEmoji({
         name: form?.name || pokemon.name,
         form_slug: form?.slug,
         pokemon_id: form?.id,
@@ -14130,9 +14192,9 @@ async function handleEventCommand(message, userId, args, checklistOnly = false) 
       `${halloweenEvent.emojis.exclusiveCategory} **Event exclusives (${exclusives.filter((pokemon) => eventProgress.has(pokemon.key)).length}/${exclusives.length})**\n` +
       `${exclusives.map(formatChecklist).join('\n')}\n\n` +
       (regularReward
-        ? `${halloweenEvent.emojis.regularReward} **${regularReward.announcementName}:** ${user.event_reg_claimed ? 'Claimed' : 'Unclaimed'}\n`
+        ? `${halloweenEvent.emojis.regularReward} ${regularReward.emoji ? `${regularReward.emoji} ` : ''}**${regularReward.announcementName}:** ${user.event_reg_claimed ? 'Claimed' : 'Unclaimed'}\n`
         : '') +
-      `${halloweenEvent.emojis.fullReward} **${halloweenEvent.rewards.full.announcementName}:** ${user.event_gold_claimed ? 'Claimed' : 'Unclaimed'}\n` +
+      `${halloweenEvent.emojis.fullReward} ${halloweenEvent.rewards.full.emoji ? `${halloweenEvent.rewards.full.emoji} ` : ''}**${halloweenEvent.rewards.full.announcementName}:** ${user.event_gold_claimed ? 'Claimed' : 'Unclaimed'}\n` +
       `${halloweenEvent.emojis.endDate} Ends <t:${Math.floor(Date.parse(halloweenEvent.endsAt) / 1000)}:F> (${halloweenEvent.timezoneLabel})`;
     const embed = new EmbedBuilder()
       .setColor(EVENT_EMBED_COLOR)
@@ -14416,7 +14478,7 @@ const ADDITIONAL_SLASH_COMMANDS = [
   { name: 'collection', description: 'View or manage Pokémon collections.', user: true },
   { name: 'vote', description: 'View voting information and rewards.' },
   { name: 'monthly', description: 'Claim your monthly reward.' },
-  { name: 'hunt', description: 'View or manage your hunt.' },
+  { name: 'hunt', description: 'View your daily hunt or set a shiny hunt.' },
   { name: 'egg', description: 'View or manage your eggs.' },
   { name: 'boxes', description: 'View available boxes.' },
   { name: 'open', description: 'Open a box.' },
@@ -17751,7 +17813,8 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}repel [amount]\` — Use Repels to change wild land encounter rarity weights for 30 encounters each\n` +
             `• \`${PREFIX}dailycatchers\` / \`${PREFIX}dc\` — View today's top 10 Pokémon catchers\n` +
             `• \`${PREFIX}counters\` / \`${PREFIX}co\` — View Legendary and Shiny encounter counters for .p and .f\n` +
-            `• \`${PREFIX}hunt\` / \`${PREFIX}hunt reroll\` — View or reroll your daily Legendary target\n` +
+            `• \`${PREFIX}hunt\` / \`${PREFIX}hunt reroll\` — View or reroll your daily target\n` +
+            `• \`${PREFIX}hunt shiny <Pokémon>\` — Choose a shiny hunt; each normal catch adds +1% base shiny chance\n` +
             `• \`${PREFIX}box\` / \`${PREFIX}pc\` — Browse your Pokémon storage\n` +
             `• \`${PREFIX}pc lock [on|off]\` — Toggle or set whether other trainers can view your PC\n` +
             `• \`${PREFIX}buddy [set <name|Pokédex number>|clear]\` — Choose and inspect your buddy; numeric IDs match PC Pokédex numbers\n` +
@@ -17790,7 +17853,7 @@ async function handleMessageCreate(message) {
             `• \`${PREFIX}lb all\` / \`${PREFIX}open <box> all\` — Open all owned Lootboxes or all boxes of one type\n` +
             `• \`${PREFIX}lb all\` / \`${PREFIX}open <box> all\` — Open all owned Lootboxes or all boxes of one type\n` +
             `• \`${PREFIX}repel\`, \`${PREFIX}superrepel\` / \`${PREFIX}sr\`, \`${PREFIX}maxrepel\` / \`${PREFIX}mr\`, \`${PREFIX}honey\` — Activate 30-encounter modifiers; stack the same modifier to extend it\n` +
-            `• \`${PREFIX}hunt\` — View your daily catch target and reward\n` +
+            `• \`${PREFIX}hunt\` — View your daily catch target and reward; \`${PREFIX}hunt shiny <Pokémon>\` sets a separate shiny hunt\n` +
             `• \`${PREFIX}daily\` — Claim daily PokéCoins and balls\n` +
             `• \`${PREFIX}clan\` — Manage clans; use \`${PREFIX}clan hs\` for clan highscores\n` +
             `• \`${PREFIX}clan info ranks\` — View rank requirements and perks\n` +
@@ -22495,13 +22558,11 @@ async function handleMessageCreate(message) {
       const highestByRarity = new Map(streakRows.map((row) => [row.rarity, row.highest_streak]));
       const formatStreak = (current, highest, unit = '') =>
         `${current}${unit ? ` ${unit}` : ''}  \`[Highest: ${Math.max(current, highest)}]\``;
-      const rarityLines = getRaritySettings()
-        .filter((rarity) => !NON_STREAK_RARITIES.has(rarity.name.trim().toLowerCase())
-          && !rarity.name.trim().toLowerCase().startsWith('event'))
+      const rarityLines = getStreakRarityNames(getRaritySettings())
         .map((rarity) => {
-          const current = streakByRarity.get(rarity.name) || 0;
-          const highest = highestByRarity.get(rarity.name) || 0;
-          return `${getRarityEmojis(rarity.name)} ${formatStreak(current, highest, 'in a row')}`;
+          const current = streakByRarity.get(rarity) || 0;
+          const highest = highestByRarity.get(rarity) || 0;
+          return `${getRarityEmojis(rarity)} ${formatStreak(current, highest, 'in a row')}`;
         })
         .join('\n');
       return message.reply({
@@ -22638,9 +22699,41 @@ async function handleMessageCreate(message) {
     }
 
     if (command === 'hunt' || command === 'h' || command === 'target' || command === 'hunts') {
+      if (args[0]?.toLowerCase() === 'shiny') {
+        const query = args.slice(1).join(' ').trim();
+        if (query.toLowerCase() === 'clear' || query.toLowerCase() === 'stop') {
+          updateUser(userId, { shiny_hunt_target_id: 0, shiny_hunt_progress: 0 });
+          return message.reply('✨ Shiny Hunt cleared. Your Daily Hunt is unchanged.');
+        }
+        const user = getUser(userId);
+        if (query) {
+          const target = getShinyHuntTarget(query);
+          if (target.error === 'not_found') return message.reply(`No Pokémon found for **${query}**. Use a name or Pokédex number.`);
+          if (target.error === 'alternate_form') return message.reply('Choose a base Pokémon, not an alternate form, for your Shiny Hunt.');
+          if (target.error === 'unavailable') return message.reply('That Pokémon’s shiny cannot be hunted through ordinary wild or fishing encounters.');
+          if (user.shiny_hunt_target_id !== target.form.id) {
+            updateUser(userId, { shiny_hunt_target_id: target.form.id, shiny_hunt_progress: 0 });
+          }
+          return message.reply(`✨ Your Shiny Hunt target is **${target.form.species_name}**. ` +
+            `Each normal catch adds **+1% base shiny chance**; catching its shiny resets progress. ` +
+            `Use \`${PREFIX}hunt shiny\` to check progress or \`${PREFIX}hunt shiny clear\` to stop.`);
+        }
+        const target = user.shiny_hunt_target_id
+          ? db.prepare('SELECT species_name FROM pokemon_forms WHERE id = ?').get(user.shiny_hunt_target_id)
+          : null;
+        const progress = user.shiny_hunt_progress || 0;
+        return message.reply(target
+          ? `✨ **Shiny Hunt:** ${target.species_name}\n` +
+            `Normal catches: **${progress}** • Base shiny chance bonus: **+${progress}%**\n` +
+            `Each normal catch adds +1% of the base shiny chance; catching its shiny resets progress. ` +
+            `Wild and fishing catches count; event, Explore, CatchBot, and other rewards do not. ` +
+            `Change target with \`${PREFIX}hunt shiny <Pokémon>\` or stop with \`${PREFIX}hunt shiny clear\`.`
+          : `✨ No Shiny Hunt selected. Use \`${PREFIX}hunt shiny <Pokémon>\` to choose one. ` +
+            'Each normal catch adds +1% of the base shiny chance; catching its shiny resets progress.');
+      }
       const huntSub = ['reroll', 'rr'].includes(args[0]?.toLowerCase()) ? 'reroll' : args[0]?.toLowerCase();
       if (args.length > 1 || (args[0] && huntSub !== 'reroll')) {
-        return message.reply(`Usage: \`${PREFIX}hunt [reroll]\` (alias: \`${PREFIX}h [rr]\`).`);
+        return message.reply(`Usage: \`${PREFIX}hunt [reroll|shiny <Pokémon>|shiny clear]\` (alias: \`${PREFIX}h [rr]\`).`);
       }
       const now = Date.now();
       const previousUser = getUser(userId);

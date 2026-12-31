@@ -4236,6 +4236,51 @@ test('.co shows battle icon progress and the most recently unlocked icon', async
   assert.equal(fields[2].value.split('\n').at(-1), '<t:1700000000:d>');
 });
 
+test('.streak shows one Legendary and omits Silver and Shadow from wild catch streaks', async () => {
+  const replies = [];
+  const ctx = vm.createContext({
+    command: 'streak', userId: 'trainer', EMOJIS: { votecoin: 'vote' },
+    message: {
+      author: { username: 'Trainer', displayAvatarURL: () => 'https://example.com/avatar.png' },
+      reply: async (payload) => replies.push(payload),
+    },
+    getUser: () => ({ daily_streak: 1, highest_daily_streak: 2, vote_streak: 3, highest_vote_streak: 4 }),
+    db: { prepare: () => ({ all: () => [
+      { rarity: 'General', streak_count: 7, highest_streak: 8 },
+      { rarity: 'Legendary', streak_count: 9, highest_streak: 10 },
+      { rarity: 'Silver', streak_count: 11, highest_streak: 12 },
+      { rarity: 'Shadow', streak_count: 13, highest_streak: 14 },
+    ] }) },
+    getRaritySettings: () => [
+      'Common', 'Uncommon', 'Rare', 'Super Rare', 'Legendary', 'legendary', ' Legendary ',
+      'Silver', 'Shadow', 'Shiny', 'Gem', 'Gmax', 'Event Shiny',
+    ].map((name) => ({ name })),
+    getRarityEmojis: (rarity) => `[${rarity}]`,
+    getUserRarityStreak: () => 7,
+    EmbedBuilder,
+  });
+  vm.runInContext(extract(indexSource, 'const NON_STREAK_RARITIES =', '\nconst GUARANTEED_PVE_BATTLE_WIN_USER_IDS'), ctx);
+  vm.runInContext(`async function renderStreaks() {
+    ${extract(indexSource, "    if (command === 'streak' || command === 'streaks') {", "\n    if (command === 'daily')")}
+  }`, ctx);
+  await ctx.renderStreaks();
+  const description = replies[0].embeds[0].data.description;
+  assert.equal(description.split('[Legendary]').length - 1, 1);
+  assert.match(description, /\[Legendary\] 9 in a row  `\[Highest: 10\]`/);
+  assert.match(description, /\[Shiny\] 0 in a row  `\[Highest: 0\]`/);
+  assert.match(description, /Catch streak: 7  `\[Highest: 8\]`/);
+  assert.doesNotMatch(description, /\[Silver\]|\[Shadow\]|\[Gem\]|\[Gmax\]|\[Event Shiny\]/);
+
+  const dbCtx = vm.createContext({
+    assertUserId: () => {},
+    db: { transaction: () => assert.fail('Reward-only rarities must not update streaks') },
+  });
+  vm.runInContext(extract(dbSource, 'function recordRarityCatch(', '\nconst WORLD_BOSS_OVERRIDES'), dbCtx);
+  for (const rarity of ['Silver', 'shadow', ' SHADOW ']) {
+    assert.equal(dbCtx.recordRarityCatch('trainer', rarity), 0);
+  }
+});
+
 test('transferred form stats do not inherit another form of the same species', () => {
   const db = new Database(':memory:');
   db.exec(`
@@ -8392,6 +8437,8 @@ test('wild and fishing rolls ignore saved pity guarantees', () => {
     getRaritySettings: () => [
       { name: 'Common', spawn_weight: 1, pokemon_count: 1 },
       { name: 'Legendary', spawn_weight: 1, pokemon_count: 1 },
+      { name: 'Silver', spawn_weight: 1000, pokemon_count: 1 },
+      { name: 'Shadow', spawn_weight: 1000, pokemon_count: 1 },
     ],
     rollSpecialLegendarySpawn: () => null, getActiveHuntTarget: () => null,
     getLegendaryEncounterRateText: () => '', getEncounterRarityRate: () => 1,
@@ -8548,6 +8595,8 @@ test('CatchBot uses configured rarity weights, odds, and per-level Luck bonuses'
       { name: 'Rare', spawn_weight: 1, pokemon_count: 1 },
       { name: 'Super Rare', spawn_weight: 1, pokemon_count: 1 },
       { name: 'Legendary', spawn_weight: 1, pokemon_count: 1 },
+      { name: 'Silver', spawn_weight: 1000, pokemon_count: 1 },
+      { name: 'Shadow', spawn_weight: 1000, pokemon_count: 1 },
     ],
     getRandomPokemon: (rarity) => ({ id: 1, speciesId: 1, speciesName: rarity, name: rarity, rarity, types: [] }),
     SPECIAL_SPAWN_RESERVED_SPECIES: [], EXPLORE_EXCLUSIVE_SHINY_IDS: new Set(),

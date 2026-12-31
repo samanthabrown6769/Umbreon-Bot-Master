@@ -905,6 +905,8 @@ const userDefinitions = {
   hunt_completed: 'INTEGER NOT NULL DEFAULT 0',
   hunt_rerolls_left: 'INTEGER NOT NULL DEFAULT 1',
   hunt_expires_at: 'INTEGER NOT NULL DEFAULT 0',
+  shiny_hunt_target_id: 'INTEGER NOT NULL DEFAULT 0',
+  shiny_hunt_progress: 'INTEGER NOT NULL DEFAULT 0',
   swap_tokens: 'INTEGER NOT NULL DEFAULT 6',
   swaps_today: 'INTEGER NOT NULL DEFAULT 0',
   last_swap_reset: 'INTEGER NOT NULL DEFAULT 0',
@@ -5473,6 +5475,54 @@ const CHAMBER_CONFIG = {
     closesAfterEvent: 'december-2026',
     icon: '<:7091:1580984279263875135>',
   },
+  latias: {
+    id: 17,
+    key: 'latias',
+    name: 'Mega Latias',
+    monReq: 'Latias',
+    pokemonId: 380,
+    rewardStone: 'Latiasite',
+    megaSlug: 'latias-mega',
+    eventId: 'january-2027',
+    closesAfterEvent: 'january-2027',
+    icon: '<:7139:1587160608422240369>',
+  },
+  diancie: {
+    id: 18,
+    key: 'diancie',
+    name: 'Mega Diancie',
+    monReq: 'Diancie',
+    pokemonId: 719,
+    rewardStone: 'Diancite',
+    megaSlug: 'diancie-mega',
+    eventId: 'january-2027',
+    closesAfterEvent: 'january-2027',
+    icon: '<:7106:1587160621739282524>',
+  },
+  sharpedo: {
+    id: 19,
+    key: 'sharpedo',
+    name: 'Mega Sharpedo',
+    monReq: 'Sharpedo',
+    pokemonId: 319,
+    rewardStone: 'Sharpedonite',
+    megaSlug: 'sharpedo-mega',
+    eventId: 'january-2027',
+    closesAfterEvent: 'january-2027',
+    icon: '<:7103:1587160617352044676>',
+  },
+  heracross: {
+    id: 20,
+    key: 'heracross',
+    name: 'Mega Heracross',
+    monReq: 'Heracross',
+    pokemonId: 214,
+    rewardStone: 'Heracronite',
+    megaSlug: 'heracross-mega',
+    eventId: 'january-2027',
+    closesAfterEvent: 'january-2027',
+    icon: '<:7064:1587160612553883709>',
+  },
 };
 
 // Every Mega Stone (Bulbapedia "Mega Stone"), used for the bag page and grants.
@@ -8080,7 +8130,7 @@ function resetRarityStreaks(userId, rarity = null) {
 function recordRarityCatch(userId, rarity) {
   assertUserId(userId);
   if (typeof rarity !== 'string' || !rarity) throw new TypeError('rarity must be a non-empty string.');
-  if (['mega', 'm', 'shiny mega', 'sm', 'gmax', 'g', 'shiny gmax', 'sg']
+  if (['mega', 'm', 'shiny mega', 'sm', 'gmax', 'g', 'shiny gmax', 'sg', 'silver', 'shadow']
     .includes(rarity.trim().toLowerCase())) return 0;
   return db.transaction(() => {
     getUser(userId);
