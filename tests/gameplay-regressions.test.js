@@ -11,6 +11,7 @@ const { BOXES, VOTE_BOXES, LOOTBOX_EMOJI } = require('../boxes');
 const { pickWeighted } = require('../spawn-weights');
 const { pokemonInfoName } = require('../pokemon-names');
 const { isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
+const battleRewards = require('../battle-rewards');
 
 const indexSource = fs.readFileSync(require.resolve('../index.js'), 'utf8');
 const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
@@ -3469,7 +3470,7 @@ test('challenger invitation odds use the boosted 1-in-100 rate', async () => {
     console,
   });
   vm.runInContext(
-    extract(indexSource, 'const CHALLENGER_INVITE_CHANCE =', '\nfunction halveNpcCoinReward')
+    extract(indexSource, 'const CHALLENGER_INVITE_CHANCE =', '\nconst CHALLENGER_TIERS')
       + extract(indexSource, 'async function maybeSendChallengerInvite(', '\nfunction buildChallengerListEmbed('),
     ctx
   );
@@ -3517,12 +3518,14 @@ test('successful Explore catches do not schedule challenger invitations', async 
 test('challenger list explains that Explore catches do not trigger invitations', () => {
   const ctx = vm.createContext({
     getChallengerInvites: () => [], CHALLENGER_DEFINITION_LIST: [], CHALLENGER_TIERS: {},
-    EMOJIS: { golden: 'golden' }, GOLDEN_TIMBURR_EMOJI: 'timburr', PREFIX: '.', EmbedBuilder,
+    ...battleRewards, EMOJIS: { golden: 'golden', pokecoin: 'coin' },
+    GOLDEN_TIMBURR_EMOJI: 'timburr', PREFIX: '.', EmbedBuilder,
   });
   vm.runInContext(extract(indexSource, 'function buildChallengerListEmbed(', '\nasync function sendLeagueHub('), ctx);
   const embed = ctx.buildChallengerListEmbed({ username: 'Trainer' }, 'trainer').toJSON();
   assert.match(embed.description, /Pokémon or fishing catch has a 1-in-100 chance/);
   assert.match(embed.description, /Explore catches do not/);
+  assert.match(embed.description, /7,000–10,000 PokéCoins/);
 });
 
 test('challenger quest wins count only their specified invited NPC tiers', () => {
@@ -3981,6 +3984,30 @@ test('box coin rewards retain boosts without increasing earned stats', () => {
   assert.match(indexSource, /awardCoinsWithBoost\(userId, rewards\.coins, \{ countInStats: false \}\)/);
   const giveaway = extract(indexSource, 'async function concludeGiveaway(', '\nasync function updateGiveawayEntryDisplay(');
   assert.match(giveaway, /incrementUser\(winnerId, \{ coins: prizeData\.coins \}\)/);
+});
+
+test('battle payouts bypass Amulet Coins while ordinary and catch payouts keep the boost', () => {
+  const increments = [];
+  let boostCalls = 0;
+  const ctx = vm.createContext({
+    assertUserId: () => {},
+    getAmuletCoinBoost: () => { boostCalls += 1; return { multiplier: 1.7, percentBoost: 70 }; },
+    incrementUser: (_id, values) => increments.push({ ...values }),
+  });
+  vm.runInContext(extract(dbSource, 'function awardCoinsWithBoost(', '\nconst VOTE_COOLDOWN_MS'), ctx);
+  assert.equal(ctx.awardCoinsWithBoost('u', 10000).finalAmount, 17000);
+  assert.equal(ctx.awardCoinsWithBoost('u', 10000, { applyAmuletBoost: false }).finalAmount, 10000);
+  assert.equal(ctx.awardCoinsWithBoost('u', 10000, { applyAmuletBoost: false }).boostPercent, 0);
+  assert.equal(boostCalls, 1);
+  assert.deepEqual(increments, [
+    { coins: 17000, pkc_earned: 17000 },
+    { coins: 10000, pkc_earned: 10000 },
+    { coins: 10000, pkc_earned: 10000 },
+  ]);
+  assert.match(extract(dbSource, 'function clearLeagueChallenge(', '\nfunction getChallengerInvites('),
+    /awardCoinsWithBoost\(userId, reward, \{ applyAmuletBoost: false \}\)/);
+  assert.match(extract(dbSource, 'function completeMegaChamber(', '\nfunction megaEvolvePokemon('),
+    /rollBattleCoins\(BATTLE_COIN_RANGES\.megaChamber, 1, Math\.random\), \{ applyAmuletBoost: false \}/);
 });
 
 test('clan stats shortcuts select the same periods as their full names', async () => {
@@ -6241,14 +6268,20 @@ test('coin moves scatter on successful hits and pay once on collection', () => {
     ctx.player.held_item = 'Luck Incense';
     battle.onSwitchIn(ctx, ctx.player, 'player', () => {});
     let paid = 0;
+    const awards = [];
     const vmCtx = vm.createContext({
       EMOJIS: { pokecoin: '$' },
-      awardCoinsWithBoost: (_id, amount) => { paid += amount; return { finalAmount: amount }; },
+      awardCoinsWithBoost: (_id, amount, options) => {
+        paid += amount;
+        awards.push(options?.applyAmuletBoost);
+        return { finalAmount: amount };
+      },
     });
     vm.runInContext(extract(indexSource, 'function collectScatteredBattleCoins(', '\nasync function runPlayerSpar('), vmCtx);
     assert.match(vmCtx.collectScatteredBattleCoins('user', ctx.field, ctx.log), /1,500/);
     assert.equal(vmCtx.collectScatteredBattleCoins('user', ctx.field, ctx.log), '');
     assert.equal(paid, 1500);
+    assert.deepEqual(awards, [false]);
   } finally { Math.random = originalRandom; }
 });
 
@@ -9187,46 +9220,71 @@ test('Simple Beam affects world boss stat changes across switches and damaging m
   assert.ok(ctx.runWorldBossMove('user', [pokemon], boss, 0, 0, 1, bs.mon, bs.boss, moveCtx).damage > 0);
 });
 
-test('NPC coin rewards are halved for first clears, rematches, challengers and Volo', () => {
+test('NPC coin rewards use the requested ranges on clears and rematches without Amulet Coins', () => {
   const math = Object.create(Math);
   let rolls = [];
   math.random = () => {
     assert.ok(rolls.length, 'Unexpected NPC reward roll');
     return rolls.shift();
   };
+  const awards = [];
   const ctx = vm.createContext({
-    Math: math,
-    CHALLENGER_TIERS: { basic: { coins: [5000, 10000] } },
-    awardCoinsWithBoost: (userId, amount) => ({ finalAmount: amount * 2 }),
-    clearLeagueChallenge: (userId, index, amount) => amount * 2,
+    Math: math, ...battleRewards,
+    awardCoinsWithBoost: (userId, amount, options) => {
+      awards.push([amount, options?.applyAmuletBoost]);
+      return { finalAmount: amount * (options?.applyAmuletBoost === false ? 1 : 2) };
+    },
+    clearLeagueChallenge: (userId, index, amount) => amount,
   });
-  const rewardCode = extract(indexSource, '        let rematchCoins = 0;', '\n        if (reward === false)');
+  const rewardCode = extract(indexSource, '        const battleCoinRange =', '\n        if (reward === false)');
   vm.runInContext(
-    extract(indexSource, 'function halveNpcCoinReward(', '\nconst CHALLENGER_TIERS')
-      + `\nfunction calculateNpcRewards(challenge, isRematch, luckIncenseMultiplier) {
+      `function calculateNpcRewards(challenge, isRematch, luckIncenseMultiplier) {
         const userId = 'user', challengeIndex = 0;
         ${rewardCode}
-        return { reward, rematchCoins, voloCoins, challengerCoins };
+        return { reward, rematchCoins, voloCoins, challengerCoins, npcCoins };
       }`,
     ctx
   );
-  assert.equal(ctx.calculateNpcRewards({ reward: 5000 }, false, 1).reward, 2500);
-  assert.equal(ctx.calculateNpcRewards({ reward: 5000 }, false, 2).reward, 5000);
-  rolls = [0.9];
-  const rematch = ctx.calculateNpcRewards({ reward: 5000 }, true, 1);
-  assert.equal(rematch.rematchCoins, 625);
-  assert.equal(rematch.reward, 1250);
+  const gym = { name: 'Kanto Gym — Brock' };
   rolls = [0];
-  assert.equal(ctx.calculateNpcRewards({ invited: true, special: true, challengerTier: 'basic' }, true, 1).challengerCoins, 2500);
+  assert.equal(ctx.calculateNpcRewards(gym, false, 1).reward, 1000);
   rolls = [0.99999];
-  assert.equal(ctx.calculateNpcRewards({ invited: true, special: true, challengerTier: 'basic' }, true, 2).challengerCoins, 10000);
+  assert.equal(ctx.calculateNpcRewards(gym, false, 2).reward, 5000);
+  rolls = [0.9, 0.9];
+  const rematch = ctx.calculateNpcRewards(gym, true, 1);
+  assert.equal(rematch.rematchCoins, 2350);
+  assert.equal(rematch.reward, 2350);
+  rolls = [0];
+  assert.equal(ctx.calculateNpcRewards({ name: 'Johto Elite Four — Will' }, false, 1).reward, 2500);
+  rolls = [0.99999];
+  assert.equal(ctx.calculateNpcRewards({ name: 'Galar Champion Cup — Hop' }, false, 1).reward, 4000);
+  rolls = [0];
+  assert.equal(ctx.calculateNpcRewards({ name: 'Paldea Champion — Geeta' }, false, 1).reward, 4000);
+  rolls = [0.99999];
+  assert.equal(ctx.calculateNpcRewards({ name: 'Paldea Champion — Geeta' }, false, 1).reward, 5000);
+  rolls = [0];
+  assert.equal(ctx.calculateNpcRewards({ factionNpc: true, special: true }, true, 1).reward, 5000);
+  rolls = [0.99999];
+  assert.equal(ctx.calculateNpcRewards({ factionNpc: true, special: true }, true, 2).reward, 12000);
+  rolls = [0];
+  assert.equal(ctx.calculateNpcRewards({ invited: true, special: true, challengerTier: 'basic' }, true, 1).challengerCoins, 7000);
+  rolls = [0.99999];
+  assert.equal(ctx.calculateNpcRewards({ invited: true, special: true, challengerTier: 'master' }, true, 2).challengerCoins, 20000);
   rolls = [0, 0.9];
-  assert.equal(ctx.calculateNpcRewards({ volo: true, special: true }, true, 1).voloCoins, 5000);
+  assert.equal(ctx.calculateNpcRewards({ volo: true, special: true }, true, 1).voloCoins, 7000);
   rolls = [0.99999, 0.9];
-  assert.equal(ctx.calculateNpcRewards({ volo: true, special: true }, true, 2).voloCoins, 30000);
-  assert.equal(ctx.calculateNpcRewards({ special: true }, true, 1).reward, 0);
-  assert.equal(ctx.halveNpcCoinReward(1), 1);
-  assert.equal(ctx.halveNpcCoinReward(0), 0);
+  assert.equal(ctx.calculateNpcRewards({ volo: true, special: true }, true, 2).voloCoins, 20000);
+  rolls = [0];
+  assert.equal(ctx.calculateNpcRewards({ npcId: 171, special: true }, true, 1).npcCoins, 7000);
+  rolls = [0.99999];
+  assert.equal(ctx.calculateNpcRewards({ npcId: 171, special: true }, true, 2).npcCoins, 20000);
+  rolls = [0];
+  assert.equal(ctx.calculateNpcRewards({ evStat: 'atk', special: true }, true, 1).reward, 7000);
+  rolls = [0.99999];
+  assert.equal(ctx.calculateNpcRewards({ expBattle: true, special: true }, true, 1).reward, 10000);
+  assert.equal(ctx.calculateNpcRewards({ special: true, chamberIcon: true }, true, 1).reward, 0);
+  assert.ok(awards.length);
+  assert.ok(awards.every(([, applyAmuletBoost]) => applyAmuletBoost === false));
   assert.match(indexSource, /Rematch won![\s\S]*?\$\{reward\.toLocaleString\(\)\}/);
 });
 
@@ -9269,7 +9327,7 @@ test('battle victory summary separates rewards and includes faction and item emo
   });
   const summaryCode = extract(
     indexSource,
-    'const awardedCoins = challenge.invited ? challengerCoins',
+    'const awardedCoins = reward;',
     '\n          resultSummary += collectScatteredBattleCoins'
   );
   vm.runInContext(`function buildSummary() { let resultSummary = ''; ${summaryCode}\nreturn resultSummary; }`, ctx);

@@ -407,7 +407,7 @@ test('damage contributions survive raid replacement and roll back with failed at
   } finally { db.close(); }
 });
 
-test('reward stats store actual boosted coins including the spawner bonus exactly once', () => {
+test('reward stats store base coins without Amulet Coins and include the spawner bonus exactly once', () => {
   const db = setupDatabase();
   try {
     db.exec(`
@@ -416,20 +416,26 @@ test('reward stats store actual boosted coins including the spawner bonus exactl
     `);
     const math = Object.create(Math);
     math.random = () => 0.99;
+    const awards = [];
     const ctx = vm.createContext({
       db, Math: math, assertUserId: () => {},
       isPokemonVariantRemoved: () => false,
       WORLD_BOSS_POOL: [{ name: 'Charizard Gmax', catchName: 'Charizard Gmax', formId: 1, rarity: 'Gmax' }],
       BOXES: {}, trackClanActivity: () => {}, recordPokemonSeen: () => {}, addFactionPoints: () => 0,
-      incrementUser: () => {}, awardCoinsWithBoost: (_id, amount) => ({ finalAmount: amount * 2 }),
+      incrementUser: () => {},
+      awardCoinsWithBoost: (_id, amount, options) => {
+        awards.push([amount, options?.applyAmuletBoost]);
+        return { finalAmount: amount * (options?.applyAmuletBoost === false ? 1 : 2) };
+      },
       isPlayerBonusActive: () => false, rollWorldBossExtraDrops: () => [],
     });
     vm.runInContext(extract(dbSource, 'function getBossLeaderboard(', '\nfunction getUnclaimedWorldBossReward('), ctx);
     ctx.distributeWorldBossRewards(1);
     assert.deepEqual(db.prepare('SELECT user_id, rank, coins, coins_awarded FROM world_boss_rewards ORDER BY rank').all(), [
-      { user_id: 'alice', rank: 1, coins: 30000, coins_awarded: 60000 },
-      { user_id: 'bob', rank: 2, coins: 12000, coins_awarded: 60000 },
+      { user_id: 'alice', rank: 1, coins: 30000, coins_awarded: 30000 },
+      { user_id: 'bob', rank: 2, coins: 12000, coins_awarded: 30000 },
     ]);
+    assert.deepEqual(awards, [[30000, false], [12000, false], [18000, false]]);
     assert.equal(ctx.distributeWorldBossRewards(1), null);
   } finally { db.close(); }
 });

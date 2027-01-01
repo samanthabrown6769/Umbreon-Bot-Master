@@ -1,8 +1,7 @@
-function challenge(region, stage, trainer, speciesIds, baseLevel, reward) {
+function challenge(region, stage, trainer, speciesIds, baseLevel) {
   return {
     region,
     name: `${region} ${stage} — ${trainer}`,
-    reward,
     team: speciesIds.map((pokemon_id, index) => ({
       pokemon_id,
       level: baseLevel + index * 2,
@@ -12,13 +11,13 @@ function challenge(region, stage, trainer, speciesIds, baseLevel, reward) {
 
 function regionChallenges(region, leaders, eliteFour, champion, eliteStage = 'Elite Four') {
   return [
-    ...leaders.map(([name, team, level], index) =>
-      challenge(region, 'Gym', name, team, level, 5000 + index * 1500)
+    ...leaders.map(([name, team, level]) =>
+      challenge(region, 'Gym', name, team, level)
     ),
-    ...eliteFour.map(([name, team, level], index) =>
-      challenge(region, eliteStage, name, team, level, 30000 + index * 10000)
+    ...eliteFour.map(([name, team, level]) =>
+      challenge(region, eliteStage, name, team, level)
     ),
-    challenge(region, 'Champion', champion[0], champion[1], champion[2], 100000),
+    challenge(region, 'Champion', champion[0], champion[1], champion[2]),
   ];
 }
 
@@ -86,7 +85,7 @@ const challenges = [
     ['Caitlin', [575, 579, 576, 648], 50],
     ['Marshal', [619, 620, 534, 620], 52],
   ], ['Alder', [589, 606, 567, 612, 637, 637], 56]),
-  challenge('Unova', 'Champion', 'Iris', [635, 621, 567, 306, 131, 612], 56, 100000),
+  challenge('Unova', 'Champion', 'Iris', [635, 621, 567, 306, 131, 612], 56),
 
   ...regionChallenges('Kalos', [
     ['Viola', [664, 666], 14],
@@ -118,10 +117,10 @@ const challenges = [
       ['Elite Four', 'Olivia', [744, 745, 248, 476], 51],
       ['Elite Four', 'Acerola', [778, 94, 778, 778, 781], 52],
       ['Elite Four', 'Kahili', [733, 227, 628, 701, 748], 53],
-    ].map(([stage, name, team, level], index) =>
-      challenge('Alola', stage, name, team.map(Number), level, 8000 + index * 5000)
+    ].map(([stage, name, team, level]) =>
+      challenge('Alola', stage, name, team.map(Number), level)
     ),
-    challenge('Alola', 'Champion', 'Kukui', [735, 724, 727, 738, 745, 727], 58, 100000),
+    challenge('Alola', 'Champion', 'Kukui', [735, 724, 727, 738, 745, 727], 58),
   ],
 
   ...regionChallenges('Galar', [
@@ -155,7 +154,7 @@ const challenges = [
     ['Larry', [357, 741, 334, 398, 973], 50],
     ['Hassel', [998, 941, 952, 988, 621], 52],
   ], ['Geeta', [979, 983, 956, 959, 970, 981], 56]),
-  challenge('Paldea', 'Champion', 'Nemona', [979, 983, 956, 959, 970, 998], 58, 100000),
+  challenge('Paldea', 'Champion', 'Nemona', [979, 983, 956, 959, 970, 998], 58),
 ];
 
 module.exports = challenges.flat();

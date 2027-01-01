@@ -511,6 +511,7 @@ function getChamberSpawnSpecies() {
   return [...new Set(Object.values(CHAMBER_CONFIG).filter((chamber) => isChamberOpen(chamber)).map((chamber) => chamber.pokemonId))];
 }
 const { parseAmount } = require('./amounts');
+const { BATTLE_COIN_RANGES, getBattleCoinRange, rollBattleCoins, formatBattleCoinRange } = require('./battle-rewards');
 const { parseTradeMonInput } = require('./trade-parser');
 const {
   getPokemonDexNumbers,
@@ -1296,13 +1297,11 @@ const NPC_SPECIAL_BATTLES = [
         sprite_url: 'https://graphics.tppcrpg.net/xy/golden/487M-1.gif',
       },
     ],
-    reward: 0,
   },
   {
     name: 'Corbeau',
     region: 'Kalos',
     npcId: 171,
-    coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:corbeau:1581304418832359474>',
     team: [
@@ -1311,13 +1310,11 @@ const NPC_SPECIAL_BATTLES = [
       { form_id: 407, level: 100 },
       { form_id: 10288, level: 100 },
     ],
-    reward: 0,
   },
   {
     name: 'Serena',
     region: 'Kalos',
     npcId: 173,
-    coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:serena:1581304497064386560>',
     team: [
@@ -1325,13 +1322,11 @@ const NPC_SPECIAL_BATTLES = [
       { form_id: 674, level: 100, fixedMoves: ['body-slam', 'sky-uppercut', 'crunch', 'leer'] },
       { form_id: 700, level: 100 },
     ],
-    reward: 0,
   },
   {
     name: 'Lillie',
     region: 'Alola',
     npcId: 172,
-    coinRewardRange: [40000, 80000],
     special: true,
     iconEmoji: '<:lillie:1581304446929870898>',
     team: [
@@ -1340,7 +1335,6 @@ const NPC_SPECIAL_BATTLES = [
       { form_id: 801, level: 100 },
       { form_id: 35, level: 100 },
     ],
-    reward: 0,
   },
 ];
 const EV_STAT_LABELS = { hp: 'HP', atk: 'Attack', def: 'Defense', spa: 'Sp. Atk', spdef: 'Sp. Def', spe: 'Speed' };
@@ -1359,7 +1353,7 @@ const EV_TRAINING_NPCS = [
   { evStat: 'spa', name: 'EV Trainer Sabrina', team: evTrainingTeam(65, 94, 282) },
   { evStat: 'spdef', name: 'EV Trainer Wallace', team: evTrainingTeam(73, 226, 178) },
   { evStat: 'spe', name: 'EV Trainer Lt. Surge', team: evTrainingTeam(78, 135, 51) },
-].map((npc) => ({ ...npc, special: true, reward: 0 }));
+].map((npc) => ({ ...npc, special: true }));
 const EXP_BATTLE_REWARD = 50000;
 const EXP_TRAINING_NPCS = [{
   expBattle: true,
@@ -1370,7 +1364,7 @@ const EXP_TRAINING_NPCS = [{
     { form_id: 10206, level: 100, is_shiny: true },
     { pokemon_id: 242, level: 100, is_golden: true },
   ],
-}].map((npc) => ({ ...npc, special: true, reward: 0 }));
+}].map((npc) => ({ ...npc, special: true }));
 const NPC_TRAINER_ICON_EMOJIS = {
   volo: '<:volo:1581300253905264710>',
   brock: '<:brock:1561053190198132816>',
@@ -1666,7 +1660,6 @@ const FACTION_NPC_BATTLES = FACTION_NPC_BATTLE_DEFINITIONS.map(({
       if (!form) throw new Error(`Missing catalog Pokémon ${name} for ${faction.name} NPC ${trainer}.`);
       return { form_id: form.id, level: 100 };
     }),
-    reward: 0,
   };
 });
 NPC_SPECIAL_BATTLES.push(...FACTION_NPC_BATTLES);
@@ -1677,14 +1670,11 @@ const CHALLENGER_STAT_MULTIPLIERS = Object.freeze({
   defense: 1.5,
 });
 const CHALLENGER_INVITE_CHANCE = 1 / 100;
-function halveNpcCoinReward(amount) {
-  return amount > 0 ? Math.max(1, Math.floor(amount / 2)) : 0;
-}
 
 const CHALLENGER_TIERS = {
-  basic: { label: 'Basic', questCategory: 'basic_challenger', coins: [5000, 10000], weight: 70 },
-  boss: { label: 'Boss', questCategory: 'boss_challenger', coins: [15000, 30000], weight: 22 },
-  master: { label: 'Master', questCategory: 'master_challenger', coins: [40000, 80000], weight: 8 },
+  basic: { label: 'Basic', questCategory: 'basic_challenger', weight: 70 },
+  boss: { label: 'Boss', questCategory: 'boss_challenger', weight: 22 },
+  master: { label: 'Master', questCategory: 'master_challenger', weight: 8 },
 };
 const CHALLENGER_DEFINITIONS = [
   { id: 208, key: 'ore_wes', name: 'Ore Wes', tier: 'basic', emoji: '<:orewes:1564683133348220999>', pokemon: ['Espeon', 'Umbreon', 'Heracross'] },
@@ -1717,7 +1707,6 @@ const CHALLENGER_DEFINITIONS = [
     if (!form) throw new Error(`Missing catalog Pokémon ${pokemonName} for challenger ${definition.name}.`);
     return { form_id: form.id, level: 100 };
   }),
-  reward: 0,
 }));
 const CHALLENGER_DEFINITION_LIST = CHALLENGER_DEFINITIONS;
 NPC_SPECIAL_BATTLES.push(...CHALLENGER_DEFINITIONS);
@@ -11373,6 +11362,7 @@ function buildChallengerListEmbed(user, userId) {
     .setDescription(
       `Each successful Pokémon or fishing catch has a 1-in-100 chance to trigger a challenger invitation. Explore catches do not.\n\n` +
       `Type \`${PREFIX}ch <name/id>\` to start the battle.\n\n` +
+      `Each challenger win awards ${EMOJIS.pokecoin} **${formatBattleCoinRange(BATTLE_COIN_RANGES.npc)} PokéCoins** before Luck Incense.\n\n` +
       `All challenges have a *chance* to drop a special battle-exclusive ${EMOJIS.golden} Pokémon and their trainer battle icon.\n\n` +
       sections.join('\n\n') +
       `\n\n**Currently available Battle-exclusive Golden**\n${EMOJIS.golden} ${GOLDEN_TIMBURR_EMOJI} Golden Timburr`
@@ -11615,7 +11605,9 @@ function buildSparParty(userId, defending = false) {
 // Friendly spar: your team against another player's team, which is controlled by the AI. No rewards or records.
 function collectScatteredBattleCoins(userId, field, log) {
   if (!field.scatteredCoins) return '';
-  const amount = awardCoinsWithBoost(userId, field.scatteredCoins * (field.coinBonus ? 2 : 1)).finalAmount;
+  const amount = awardCoinsWithBoost(
+    userId, field.scatteredCoins * (field.coinBonus ? 2 : 1), { applyAmuletBoost: false }
+  ).finalAmount;
   field.scatteredCoins = 0;
   const text = `${EMOJIS.pokecoin} Collected **${amount.toLocaleString()} PokéCoins** scattered during battle.`;
   log.push(text);
@@ -12612,25 +12604,17 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
         const isRematch = challenge.special || challenge.evStat
           || challengeIndex < getLeagueProgress(userId).cleared_challenges;
         const luckIncenseMultiplier = partyData.some((pokemon) => pokemon.held_item === 'Luck Incense') ? 2 : 1;
-        let rematchCoins = 0;
+        const battleCoinRange = getBattleCoinRange(challenge);
+        const battleCoins = rollBattleCoins(battleCoinRange, luckIncenseMultiplier, Math.random);
+        const rematchCoins = isRematch && !challenge.special && !challenge.evStat && !challenge.expBattle ? battleCoins : 0;
         let rematchItem = null;
-        let voloCoins = 0;
         let voloItem = null;
-        let npcCoins = 0;
-        if (challenge.coinRewardRange) {
-          const [minCoins, maxCoins] = challenge.coinRewardRange;
-          npcCoins = awardCoinsWithBoost(
-            userId,
-            Math.max(1, Math.floor(
-              (minCoins + Math.floor(Math.random() * (maxCoins - minCoins + 1))) * luckIncenseMultiplier
-            ))
-          ).finalAmount;
-        }
+        const npcCoins = (challenge.special || challenge.evStat || challenge.expBattle) && battleCoinRange
+          ? awardCoinsWithBoost(userId, battleCoins, { applyAmuletBoost: false }).finalAmount
+          : 0;
+        const voloCoins = challenge.volo ? npcCoins : 0;
+        const challengerCoins = challenge.invited ? npcCoins : 0;
         if (challenge.volo) {
-          voloCoins = awardCoinsWithBoost(
-            userId,
-            halveNpcCoinReward((5000 + Math.floor(Math.random() * 10001)) * luckIncenseMultiplier)
-          ).finalAmount;
           const voloDrops = [
             ['rare_candies', 2, 'Rare Candy'],
             ['ultraballs', 3, 'Ultraball'],
@@ -12639,21 +12623,8 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
           ];
           if (Math.random() < 0.4) voloItem = voloDrops[Math.floor(Math.random() * voloDrops.length)];
         }
-        let challengerCoins = 0;
-        if (challenge.invited) {
-          const [minCoins, maxCoins] = CHALLENGER_TIERS[challenge.challengerTier].coins;
-          challengerCoins = awardCoinsWithBoost(
-            userId,
-            halveNpcCoinReward(Math.floor(
-              (minCoins + Math.floor(Math.random() * (maxCoins - minCoins + 1))) * luckIncenseMultiplier * 0.5
-            ))
-          ).finalAmount;
-        }
-        if (isRematch) {
-          rematchCoins = challenge.special || challenge.evStat
-            ? 0
-            : halveNpcCoinReward(Math.max(1, Math.floor(challenge.reward * 0.25 * luckIncenseMultiplier)));
-          if (!challenge.special && !challenge.evStat && Math.random() < 0.25) {
+        if (isRematch && !challenge.special && !challenge.evStat && !challenge.expBattle) {
+          if (Math.random() < 0.25) {
             const drops = [
               ['greatballs', 3, 'Greatball'],
               ['ultraballs', 2, 'Ultraball'],
@@ -12663,16 +12634,11 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
             rematchItem = drops[Math.floor(Math.random() * drops.length)];
           }
         }
-        const reward = challenge.npcId
+        const reward = challenge.special || challenge.evStat || challenge.expBattle
           ? npcCoins
-          : challenge.special || challenge.evStat
-            ? 0
-            : isRematch
-            ? awardCoinsWithBoost(userId, rematchCoins).finalAmount
-            : clearLeagueChallenge(
-              userId, challengeIndex,
-              halveNpcCoinReward(Math.max(1, Math.floor(challenge.reward * luckIncenseMultiplier * 0.5)))
-            );
+          : isRematch
+            ? awardCoinsWithBoost(userId, rematchCoins, { applyAmuletBoost: false }).finalAmount
+            : clearLeagueChallenge(userId, challengeIndex, battleCoins);
         if (reward === false) {
           log.push('Your league progress changed during battle; this challenge was not counted twice.');
           resultSummary = '🏆 **Victory!** Your league progress changed during battle, so no rewards were granted.';
@@ -12749,29 +12715,23 @@ async function runLeagueChallenge(message, userId, challengeIndex, challenges = 
           });
           announceQuestCompletions(userId, message.channel, completedQuests);
           log.push(challenge.expBattle
-            ? `🏆 **${challenge.name} defeated!**`
+            ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${npcCoins.toLocaleString()} PokéCoins**.`
             : challenge.evStat
-            ? `🏆 **${challenge.name} defeated!**\n💪 ${evText}`
+            ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${npcCoins.toLocaleString()} PokéCoins**.\n💪 ${evText}`
             : challenge.invited
             ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${challengerCoins.toLocaleString()} PokéCoins**.`
             : challenge.volo
             ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${voloCoins.toLocaleString()} PokéCoins**` +
               `${voloItem ? ` and **${voloItem[1]}x ${voloItem[2]}**` : ''}.`
-            : challenge.npcId
-              ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${npcCoins.toLocaleString()} PokéCoins**.`
             : challenge.factionNpc
-              ? `🏆 **${challenge.name} defeated!** You earned **${factionPointsAwarded.toLocaleString()} faction points**.`
+              ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${npcCoins.toLocaleString()} PokéCoins** and **${factionPointsAwarded.toLocaleString()} faction points**.`
+            : challenge.special || challenge.evStat || challenge.expBattle
+              ? `🏆 **${challenge.name} defeated!** You earned ${EMOJIS.pokecoin} **${npcCoins.toLocaleString()} PokéCoins**.`
             : isRematch
               ? `🏆 **Rematch won!** You earned ${EMOJIS.pokecoin} **${reward.toLocaleString()} PokéCoins**` +
                 `${rematchItem ? ` and **${rematchItem[1]}x ${rematchItem[2]}**` : ''}.`
               : `🏆 **Challenge cleared!** You earned ${EMOJIS.pokecoin} **${reward.toLocaleString()} PokéCoins**.`);
-          const awardedCoins = challenge.invited
-            ? challengerCoins
-            : challenge.volo
-              ? voloCoins
-              : challenge.npcId
-                ? npcCoins
-                : reward;
+          const awardedCoins = reward;
           const rewardLines = [];
           if (awardedCoins > 0) {
             rewardLines.push(`${EMOJIS.pokecoin} **${awardedCoins.toLocaleString()} PokéCoins**`);
@@ -19245,11 +19205,13 @@ async function handleMessageCreate(message) {
       const action = args[1]?.toLowerCase();
 
       if (
-        ['globalreward', 'rarity', 'servers', 'users'].includes(subtype)
+        ['globalreward', 'rarity', 'users'].includes(subtype)
+        || (command !== 'admin' && (subtype === 'servers'
+          || (subtype === 'server' && (action === 'info' || args[2]?.toLowerCase() === 'info'))))
         || (subtype === 'set' && action === 'rarity')
         || (subtype === 'pokemon' && ['rarity', 'add'].includes(action))
         || (subtype === 'bot' && action === 'ban')
-        || (subtype === 'server' && ['info', 'transcript'].includes(action))
+        || (subtype === 'server' && action === 'transcript')
         || (/^\d{15,25}$/.test(subtype || '')
           && ((action === 'search' && args[2]?.toLowerCase() === 'message')
             || (args[2]?.toLowerCase() === 'messages' && /^(?:<@!?\d{15,25}>|\d{15,25})$/.test(action || ''))))
@@ -19257,6 +19219,80 @@ async function handleMessageCreate(message) {
           && subtype !== 'remove' && action !== 'remove' && !(subtype === 'grant' && action === 'role'))
       ) {
         return message.reply(`Invalid sub-command. Use \`${PREFIX}admin help\`.`);
+      }
+
+      if (command === 'admin' && subtype === 'servers') {
+        if (args.length !== 1) return message.reply(`Usage: \`${PREFIX}admin servers\`.`);
+        const guilds = [...client.guilds.cache.values()]
+          .sort((first, second) => first.name.localeCompare(second.name));
+        if (!guilds.length) return message.reply('The bot is not currently in any servers.');
+        const pages = [];
+        const pageSize = 10;
+        for (let offset = 0; offset < guilds.length; offset += pageSize) {
+          pages.push(new EmbedBuilder()
+            .setColor(0x5865f2)
+            .setTitle(`🤖 Bot Servers (${guilds.length})`)
+            .setDescription(guilds.slice(offset, offset + pageSize).map((guild) =>
+              `**${guild.name}**\nID: \`${guild.id}\` • Members: ${guild.memberCount ?? 'Unknown'}`
+            ).join('\n\n')));
+        }
+        try {
+          await sendPagedEmbeds({
+            author: message.author, reply: (payload) => message.author.send(payload),
+          }, pages, 'Bot Servers', { parse: [] });
+        } catch (error) {
+          console.error(`Failed to DM server list to bot admin ${userId}:`, error);
+          return message.reply('❌ I could not DM you the server list. Please enable direct messages and try again.');
+        }
+        return message.reply(`✅ Sent the server list (${guilds.length} servers) to your DMs.`);
+      }
+
+      if (command === 'admin' && subtype === 'server'
+          && (action === 'info' || args[2]?.toLowerCase() === 'info'
+            || /^\d{15,25}$/.test(args[1] || '') || args.length === 1)) {
+        const guildId = action === 'info' ? args[2] : args[1];
+        const infoAction = action === 'info' ? action : args[2]?.toLowerCase();
+        if (args.length !== 3 || infoAction !== 'info' || !/^\d{15,25}$/.test(guildId || '')) {
+          return message.reply(
+            `Usage: \`${PREFIX}admin server <server ID> info\` or \`${PREFIX}admin server info <server ID>\`.`
+          );
+        }
+        let guild;
+        let members;
+        try {
+          guild = await client.guilds.fetch(guildId);
+          members = await guild.members.fetch();
+        } catch (error) {
+          console.error(`Failed to fetch members for server ${guildId} requested by bot admin ${userId}:`, error);
+          return message.reply('❌ I could not retrieve that server or its members. Check the server ID and bot access.');
+        }
+        if (!members.size) return message.reply(`The bot found no members in **${guild.name}**.`);
+        const serverMembers = [...members.values()]
+          .sort((first, second) => first.user.username.localeCompare(second.user.username));
+        const pages = [];
+        const pageSize = 25;
+        for (let offset = 0; offset < serverMembers.length; offset += pageSize) {
+          const lines = serverMembers.slice(offset, offset + pageSize).map((member) => {
+            const botLabel = member.user.bot ? ' • bot' : '';
+            return `**${member.displayName}** (@${member.user.username}) — \`${member.id}\`${botLabel}`;
+          });
+          const serverDetails = offset === 0
+            ? `Server ID: \`${guild.id}\`${guild.ownerId ? ` • Owner: \`${guild.ownerId}\`` : ''}\n\n`
+            : '';
+          pages.push(new EmbedBuilder()
+            .setColor(0x5865f2)
+            .setTitle(`👥 ${guild.name} Members (${serverMembers.length})`)
+            .setDescription(serverDetails + lines.join('\n')));
+        }
+        try {
+          await sendPagedEmbeds({
+            author: message.author, reply: (payload) => message.author.send(payload),
+          }, pages, 'Server Members', { parse: [] });
+        } catch (error) {
+          console.error(`Failed to DM server member list to bot admin ${userId}:`, error);
+          return message.reply('❌ I could not DM you the member list. Please enable direct messages and try again.');
+        }
+        return message.reply(`✅ Sent the member list for **${guild.name}** (${serverMembers.length} members) to your DMs.`);
       }
 
       if (command === 'admin' && subtype === 'clear' && action === 'messages') {
@@ -19654,6 +19690,8 @@ async function handleMessageCreate(message) {
           ),
           new EmbedBuilder().setColor(0xe67e22).setTitle('🛠️ Admin Help — Market & Misc').setDescription(
             `• \`${PREFIX}admin auction start\` — Start up to 15 random queued auctions (duplicates allowed)\n` +
+            `• \`${PREFIX}admin servers\` — DM the servers the bot is in\n` +
+            `• \`${PREFIX}admin server <server ID> info\` (also \`${PREFIX}admin server info <server ID>\`) — DM the server's member list\n` +
             `• \`${PREFIX}admin clear messages\` — delete up to 100 of the bot's messages from this channel\n` +
             `• \`${PREFIX}admin market listings\` — Create 10 random market listings\n` +
             `• \`${PREFIX}admin perks [@user|user ID]\` — Check someone's Patreon perks\n` +
@@ -20480,6 +20518,8 @@ async function handleMessageCreate(message) {
       if (!target) {
         return message.reply(
           '**Usage:**\n' +
+          `• \`${PREFIX}admin servers\` — DM the servers the bot is in\n` +
+          `• \`${PREFIX}admin server <server ID> info\` — DM the server's member list\n` +
           `• \`${PREFIX}admin coins <@User|user ID> <amount>\`\n` +
           `• \`${PREFIX}admin token <@User|user ID> <amount>\`\n` +
           `• \`${PREFIX}admin factionpoints <@User|user ID> <amount>\`\n` +
@@ -22120,7 +22160,7 @@ async function handleMessageCreate(message) {
             'Catch Rate III: increases catch rate by 5% total',
             'Shiny Rate III: increases shiny rate by 5% total',
             'Event Rate I: reduces the event shiny weight denominator by 5%',
-            'Amulet Boost I: increases coin rewards by 5%',
+            'Amulet Boost I: increases eligible coin rewards by 5%, excluding battles',
           ],
           diamond: [
             'Catch Rate IV: increases catch rate by 10% total',
@@ -22136,7 +22176,7 @@ async function handleMessageCreate(message) {
           onyx: [
             'Event Rate IV: reduces the event shiny weight denominator by 20%',
             'Shop Boost II: discounts eligible shop purchases by 10% total',
-            'Amulet Boost II: increases coin rewards by 10% total',
+            'Amulet Boost II: increases eligible coin rewards by 10% total, excluding battles',
             'Promo Rate II: increases promo item drop rate by 10% total',
             'Hatch Bonus: eggs hatch 2x faster',
           ],
@@ -25773,7 +25813,7 @@ async function handleMessageCreate(message) {
             command === 'league' ? '🏆 Regional NPC Campaign' : '🏆 Kanto Gym Challenge',
             `**Progress:** ${cleared}/${challenges.length} challenges cleared\n` +
             (next
-              ? `**Next:** ${next.name}\n**Base reward:** ${EMOJIS.pokecoin} ${halveNpcCoinReward(Math.max(1, Math.floor(next.reward * 0.5))).toLocaleString()} PokéCoins\n\n` +
+              ? `**Next:** ${next.name}\n**Coin reward:** ${EMOJIS.pokecoin} ${formatBattleCoinRange(getBattleCoinRange(next))} PokéCoins\n\n` +
                 `Use \`${PREFIX}battle npc ${cleared + 1}\` to battle.`
               : command === 'league'
                 ? '**You have cleared every regional Gym, Trial, Elite Four, and Champion challenge!**'
@@ -26607,7 +26647,7 @@ async function handleMessageCreate(message) {
         return (
           `${icon ? `${icon} ` : ''}**${config.id}. ${config.name} Chamber** — sacrifice ${config.monReq} ×${required}\n` +
           `Bank: ${formatMegaChamberSacrifices(progress.sacrifices, required)} • Clears: **${progress.clears}**\n` +
-          `Reward: ${stoneLabel(config.rewardStone)} + 15,000 PokéCoins`
+          `Reward: ${stoneLabel(config.rewardStone)} + ${formatBattleCoinRange(BATTLE_COIN_RANGES.megaChamber)} PokéCoins`
         );
       }).join('\n\n');
       return message.reply({
@@ -28671,7 +28711,7 @@ async function handleMessageCreate(message) {
             `**Explore bonus:** ${EMOJIS.amuletcoin} **${boost.explore}/1**\n` +
             `**Effective bonus:** **+${boost.percentBoost}%** ` +
             `(${boost.invisible} invisible bonus coin${boost.invisible === 1 ? '' : 's'} included)\n\n` +
-            `**Usage**\nAutomatically active when you earn PokéCoins.\n\n` +
+            `**Usage**\nAutomatically active when you earn eligible PokéCoins; battle rewards do not receive this boost.\n\n` +
             `**How to obtain**\n` +
             `• Buy for ${EMOJIS.pokecoin} **150,000 each** with \`${PREFIX}shop buy amulet coin [amount]\` (maximum 10 purchased).\n` +
             `• Gold and Amethyst clan perks provide invisible Amulet Coins (Amethyst includes both perk levels).\n` +

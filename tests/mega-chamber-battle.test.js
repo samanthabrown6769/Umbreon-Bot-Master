@@ -67,7 +67,7 @@ function setup() {
     runTurn: (context) => turn(context), runSwitchTurn: () => {},
     applyGuaranteedPveBattleWin: () => {}, getChamberIconIndex: () => 0,
     recordBattleIconTrainerWin: (_id, index) => wins.push(index),
-    completeMegaChamber: () => ({ stone: 'Gardevoirite', coins: 27750, remainingSacrifices: 63 }),
+    completeMegaChamber: () => ({ stone: 'Gardevoirite', coins: 5500, remainingSacrifices: 63 }),
     getChamberRequirement: () => 7, incrementUser: () => {}, recordBattleIconBattle: () => {},
     CHAMBER_ICON_DROP_CHANCE: 0, unlockBattleIcon: () => false, advanceQuestProgress: () => [],
     announceQuestCompletions: () => {}, trackClanActivity: () => {}, rollActivityPromoDrops: () => {},
@@ -140,7 +140,7 @@ test('Mega Chamber victory shows the requested reward and remaining run summary'
   assert.equal(embed.title, 'Mega Chamber Gauntlet: Mega Gardevoir');
   assert.equal(embed.description,
     '🎉 Victory!\n' +
-    'Earned **1x :gardevoirite: Gardevoirite** and **:pokecoin: 27,750 PokéCoins.**\n' +
+    'Earned **1x :gardevoirite: Gardevoirite** and **:pokecoin: 5,500 PokéCoins.**\n' +
     '63/7 sacrifices — **9 runs ready** remain.');
   assert.equal(embed.footer.text, 'Mega Chamber cleared!');
   assert.equal(state.edits.at(-1).components.length, 0);

@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
 const { pickWeighted } = require('./spawn-weights');
+const { BATTLE_COIN_RANGES, rollBattleCoins } = require('./battle-rewards');
 const {
   getPokemonDexNumbers,
   getGoldenDexNumber,
@@ -3094,13 +3095,13 @@ function getAmuletCoinBoost(userId) {
   };
 }
 
-function awardCoinsWithBoost(userId, baseAmount, { countInStats = true } = {}) {
+function awardCoinsWithBoost(userId, baseAmount, { countInStats = true, applyAmuletBoost = true } = {}) {
   assertUserId(userId);
   if (!Number.isSafeInteger(baseAmount) || baseAmount < 0) {
     throw new TypeError('Coin reward must be a non-negative safe integer.');
   }
 
-  const amuletBoost = getAmuletCoinBoost(userId);
+  const amuletBoost = applyAmuletBoost ? getAmuletCoinBoost(userId) : { multiplier: 1, percentBoost: 0 };
   const finalAmount = Math.floor(baseAmount * amuletBoost.multiplier);
   if (!Number.isSafeInteger(finalAmount)) {
     throw new RangeError('Boosted coin reward exceeds the safe integer range.');
@@ -5267,7 +5268,7 @@ function clearLeagueChallenge(userId, expectedChallenge, reward) {
       WHERE user_id = ? AND cleared_challenges = ?
     `).run(userId, expectedChallenge);
     if (!result.changes) return false;
-    return awardCoinsWithBoost(userId, reward).finalAmount;
+    return awardCoinsWithBoost(userId, reward, { applyAmuletBoost: false }).finalAmount;
   }).immediate();
 }
 
@@ -5679,7 +5680,9 @@ function completeMegaChamber(userId, chamberKey) {
       VALUES (?, ?, 1)
       ON CONFLICT(user_id, stone_name) DO UPDATE SET amount = mega_stones.amount + 1
     `).run(userId, config.rewardStone);
-    const coins = awardCoinsWithBoost(userId, 15000).finalAmount;
+    const coins = awardCoinsWithBoost(
+      userId, rollBattleCoins(BATTLE_COIN_RANGES.megaChamber, 1, Math.random), { applyAmuletBoost: false }
+    ).finalAmount;
     incrementUser(userId, {
       mega_chambers_won: 1,
       battles_won: 1,
@@ -8608,11 +8611,11 @@ function distributeWorldBossRewards(bossId) {
           lootboxes: 3,
           world_boss_mvps: 1,
         });
-        coinsAwarded = awardCoinsWithBoost(entry.user_id, 30000).finalAmount;
+        coinsAwarded = awardCoinsWithBoost(entry.user_id, 30000, { applyAmuletBoost: false }).finalAmount;
         received.push({ name: 'Masterball', amount: 2 }, { name: 'Lootbox', amount: 3 });
       } else {
         incrementUser(entry.user_id, { ultraballs: 5, lootboxes: 1 });
-        coinsAwarded = awardCoinsWithBoost(entry.user_id, 12000).finalAmount;
+        coinsAwarded = awardCoinsWithBoost(entry.user_id, 12000, { applyAmuletBoost: false }).finalAmount;
         received.push({ name: 'Ultraball', amount: 5 }, { name: 'Lootbox', amount: 1 });
       }
       const isSpawner = boss.spawned_by === entry.user_id;
@@ -8670,7 +8673,7 @@ function distributeWorldBossRewards(bossId) {
       }
       if (isSpawnerBoosted) {
         incrementUser(entry.user_id, { ultraballs: 10, lootboxes: 2 });
-        coinsAwarded += awardCoinsWithBoost(entry.user_id, 18000).finalAmount;
+        coinsAwarded += awardCoinsWithBoost(entry.user_id, 18000, { applyAmuletBoost: false }).finalAmount;
         received.push({ name: 'Ultraball', amount: 10 }, { name: 'Lootbox', amount: 2 });
       }
       for (const extra of rollWorldBossExtraDrops(isMvp)) {

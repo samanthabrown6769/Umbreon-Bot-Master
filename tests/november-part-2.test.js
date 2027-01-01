@@ -16,6 +16,7 @@ const { getPokemonDexNumbers, isGoldenDexNumber } = require('../pokemon-dex-numb
 const { getPokemonShowdownSprite } = require('../pokemon-sprites');
 const { isPaldeaEventOnlyEncounter } = require('../pokemon-regions');
 const { appendCustomPokemonForms } = require('../scripts/pokemon-custom-forms');
+const battleRewards = require('../battle-rewards');
 
 const dbSource = fs.readFileSync(require.resolve('../db.js'), 'utf8');
 const indexSource = fs.readFileSync(require.resolve('../index.js'), 'utf8');
@@ -629,8 +630,11 @@ test('November Part 2 chambers open and close with the event and award the corre
         PRIMARY KEY (user_id, stone_name));
     `);
     let now = Date.parse(event.startsAt) - 1;
+    let coinRoll = 0;
+    const math = Object.create(Math);
+    math.random = () => coinRoll;
     const ctx = vm.createContext({
-      db, ALL_EVENTS: [previousEvent, event, nextEvent],
+      db, ALL_EVENTS: [previousEvent, event, nextEvent], Math: math, ...battleRewards,
       Date: class extends Date { static now() { return now; } },
       assertUserId: () => {}, getPatreonPerks: () => null,
       awardCoinsWithBoost: (_id, amount) => ({ finalAmount: amount }), incrementUser: () => {},
@@ -672,6 +676,8 @@ test('November Part 2 chambers open and close with the event and award the corre
       for (let i = 0; i < required; i++) ctx.creditChamberSacrifice('user', species);
       const reward = ctx.completeMegaChamber('user', key);
       assert.equal(reward.stone, stone);
+      assert.equal(reward.coins, coinRoll === 0 ? 5000 : 6000);
+      coinRoll = 0.99999;
       assert.equal(reward.remainingSacrifices, 0);
       assert.equal(db.prepare('SELECT amount FROM mega_stones WHERE user_id = ? AND stone_name = ?')
         .get('user', stone).amount, 1);
@@ -726,7 +732,7 @@ test('clearing either Mewtwo chamber consumes the shared Mewtwo sacrifice run', 
         PRIMARY KEY (user_id, stone_name));
     `);
     const ctx = vm.createContext({
-      db, assertUserId: () => {}, getPatreonPerks: () => null,
+      db, assertUserId: () => {}, getPatreonPerks: () => null, ...battleRewards,
       awardCoinsWithBoost: (_id, amount) => ({ finalAmount: amount }), incrementUser: () => {},
     });
     vm.runInContext(`${extract(dbSource, 'const CHAMBER_CONFIG =', '\nfunction getUserChambers(')}
