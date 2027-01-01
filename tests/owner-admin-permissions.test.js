@@ -127,7 +127,7 @@ test('owner commands are logged and can target banned users without hitting the 
       `.owner remove admin ${target}`, 'owner', ['remove', 'admin', target]);
     assert.equal(result, null);
     assert.match(index, /if \(command === 'owner'\) return handleOwnerCommand\(message, args\)/);
-    assert.match(index, /\{ name: 'owner', description: .*user: true, adminOnly: true \}/);
+    assert.match(index, /const RETIRED_ADMIN_SLASH_COMMANDS = new Set\(\[.*'owner'/);
   } finally { db.close(); }
 });
 

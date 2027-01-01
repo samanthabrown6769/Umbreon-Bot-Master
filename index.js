@@ -14580,10 +14580,6 @@ const ADDITIONAL_SLASH_COMMANDS = [
   { name: 'maxrepel', description: 'Use Max Repels.' },
   { name: 'patreon', description: 'View the Patreon shop.' },
   { name: 'channel', description: 'View or manage channel boosts.' },
-  { name: 'admin', description: 'Use configured bot administrator commands.', adminOnly: true },
-  { name: 'admingive', description: 'Use configured administrator grant commands.', adminOnly: true },
-  { name: 'adminboss', description: 'Spawn an administrator World Boss.', adminOnly: true },
-  { name: 'owner', description: 'Manage bot administrator permissions (owner only).', user: true, adminOnly: true },
 ];
 
 function createSlashResponse(interaction) {
@@ -14636,6 +14632,8 @@ function createSlashResponse(interaction) {
   return { reply, finish, get replied() { return replied; } };
 }
 
+const RETIRED_ADMIN_SLASH_COMMANDS = new Set(['admin', 'admingive', 'adminboss', 'owner']);
+
 async function handleSlashCommand(interaction) {
   const { user, channel, commandName } = interaction;
   const argumentsText = interaction.options?.getString?.('arguments')?.trim() || '';
@@ -14647,6 +14645,12 @@ async function handleSlashCommand(interaction) {
       author: user,
       guild: interaction.guild,
       content: `/${commandName}${argumentsText ? ` ${argumentsText}` : ''}`,
+    });
+  }
+  if (RETIRED_ADMIN_SLASH_COMMANDS.has(commandName)) {
+    return interaction.reply({
+      content: `❌ /${commandName} is no longer available. Use \`${PREFIX}${commandName}\` instead.`,
+      flags: MessageFlags.Ephemeral,
     });
   }
   if (!channel || typeof channel.send !== 'function') {
@@ -14739,7 +14743,8 @@ async function handleInteractionCreate(interaction) {
       }
       return handleSlashEncounter(interaction);
     }
-    if (ADDITIONAL_SLASH_COMMANDS.some((command) => command.name === interaction.commandName)) {
+    if (RETIRED_ADMIN_SLASH_COMMANDS.has(interaction.commandName)
+        || ADDITIONAL_SLASH_COMMANDS.some((command) => command.name === interaction.commandName)) {
       return handleSlashCommand(interaction);
     }
     return;
@@ -33455,13 +33460,9 @@ async function registerEncounterSlashCommands(application) {
         required: false,
       }],
     },
-    ...ADDITIONAL_SLASH_COMMANDS.map(({ name, description, user, channel, role, adminOnly }) => ({
+    ...ADDITIONAL_SLASH_COMMANDS.map(({ name, description, user, channel, role }) => ({
       name,
       description,
-      ...(adminOnly ? {
-        defaultMemberPermissions: '0',
-        contexts: [InteractionContextType.Guild],
-      } : {}),
       options: [
         {
           type: ApplicationCommandOptionType.String,
@@ -33517,12 +33518,13 @@ async function registerEncounterSlashCommands(application) {
   }
   for (const command of existingCommands.values()) {
     const replacement = { p: 'pokemon', f: 'fish' }[command.name];
-    if (command.type !== ApplicationCommandType.ChatInput || !replacement || !registered.has(replacement)) continue;
+    if (command.type !== ApplicationCommandType.ChatInput
+        || (!RETIRED_ADMIN_SLASH_COMMANDS.has(command.name) && (!replacement || !registered.has(replacement)))) continue;
     try {
       await application.commands.delete(command.id);
-      console.log(`Removed legacy global /${command.name}.`);
+      console.log(`Removed ${RETIRED_ADMIN_SLASH_COMMANDS.has(command.name) ? 'retired' : 'legacy'} global /${command.name}.`);
     } catch (error) {
-      console.error(`Failed to remove legacy global /${command.name}:`, error);
+      console.error(`Failed to remove global /${command.name}:`, error);
     }
   }
 }

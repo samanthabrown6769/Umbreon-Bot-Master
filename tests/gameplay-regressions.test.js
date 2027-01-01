@@ -1122,8 +1122,13 @@ test('slash registration adds the selected commands without replacing other comm
       fetch: async () => new Map([
         ['p', { id: 'old-p', name: 'p', type: ApplicationCommandType.ChatInput }],
         ['f', { id: 'old-f', name: 'f', type: ApplicationCommandType.ChatInput }],
+        ['admin', { id: 'old-admin', name: 'admin', type: ApplicationCommandType.ChatInput }],
+        ['admingive', { id: 'old-admingive', name: 'admingive', type: ApplicationCommandType.ChatInput }],
+        ['adminboss', { id: 'old-adminboss', name: 'adminboss', type: ApplicationCommandType.ChatInput }],
+        ['owner', { id: 'old-owner', name: 'owner', type: ApplicationCommandType.ChatInput }],
         ['other', { id: 'other', name: 'other', type: ApplicationCommandType.ChatInput }],
         ['user-command', { id: 'user-command', name: 'p', type: ApplicationCommandType.User }],
+        ['admin-user-command', { id: 'admin-user-command', name: 'admin', type: ApplicationCommandType.User }],
       ]),
       delete: async (id) => removed.push(id),
     },
@@ -1140,7 +1145,7 @@ test('slash registration adds the selected commands without replacing other comm
     'counters', 'streak', 'bonus', 'challenges', 'hold', 'unhold', 'evoitems',
     'charges', 'lootbox', 'incense', 'pokeradar', 'doublexp', 'repel', 'honey',
     'grazz', 'promo', 'lottery', 'token', 'autospawn', 'rarespawn', 'giveaway',
-    'pokedex', 'superrepel', 'maxrepel', 'patreon', 'channel', 'admin', 'admingive', 'adminboss', 'owner',
+    'pokedex', 'superrepel', 'maxrepel', 'patreon', 'channel',
   ]);
   assert.ok(commands.length <= 100);
   assert.equal(commands[0].options[0].type, ApplicationCommandOptionType.String);
@@ -1150,7 +1155,7 @@ test('slash registration adds the selected commands without replacing other comm
     assert.equal(command.options[0].type, ApplicationCommandOptionType.String);
   }
   assert.equal(commands.find((command) => command.name === 'battle').options[1].type, ApplicationCommandOptionType.User);
-  for (const name of ['trade', 'gift', 'give', 'clan', 'collection', 'balldex', 'perks', 'pokedex', 'leaderboard', 'owner']) {
+  for (const name of ['trade', 'gift', 'give', 'clan', 'collection', 'balldex', 'perks', 'pokedex', 'leaderboard']) {
     assert.equal(commands.find((command) => command.name === name).options[1].type, ApplicationCommandOptionType.User);
   }
   for (const name of ['lottery', 'autospawn', 'rarespawn', 'giveaway']) {
@@ -1160,15 +1165,10 @@ test('slash registration adds the selected commands without replacing other comm
   assert.equal(commands.find((command) => command.name === 'shop').options.length, 1);
   for (const command of commands) {
     const data = ApplicationCommandManager.transformCommand(command);
-    if (['admin', 'admingive', 'adminboss', 'owner'].includes(command.name)) {
-      assert.equal(data.default_member_permissions, '0');
-      assert.deepEqual(Array.from(data.contexts), [InteractionContextType.Guild]);
-    } else {
-      assert.equal(data.default_member_permissions, undefined);
-      assert.equal(data.contexts, undefined);
-    }
+    assert.equal(data.default_member_permissions, undefined);
+    assert.equal(data.contexts, undefined);
   }
-  assert.deepEqual(removed, ['old-p', 'old-f']);
+  assert.deepEqual(removed, ['old-p', 'old-f', 'old-admin', 'old-admingive', 'old-adminboss', 'old-owner']);
   assert.equal(ids.get('pokemon'), 'pokemon-id');
   assert.equal(ids.get('fish'), 'fish-id');
 });
@@ -1191,11 +1191,12 @@ test('failed slash registration keeps the corresponding old command', async () =
       fetch: async () => new Map([
         ['p', { id: 'old-p', name: 'p', type: ApplicationCommandType.ChatInput }],
         ['f', { id: 'old-f', name: 'f', type: ApplicationCommandType.ChatInput }],
+        ['admin', { id: 'old-admin', name: 'admin', type: ApplicationCommandType.ChatInput }],
       ]),
       delete: async (id) => removed.push(id),
     },
   });
-  assert.deepEqual(removed, ['old-f']);
+  assert.deepEqual(removed, ['old-f', 'old-admin']);
   assert.match(errors[0][0], /Failed to register \/pokemon/);
 });
 
@@ -1237,16 +1238,14 @@ test('slash registration only fetches once and writes new or changed commands', 
 
   existing.get('pokemon').description = 'outdated';
   existing.get('fish').options[0].description = 'outdated';
-  existing.get('admin').contexts = [InteractionContextType.Guild, InteractionContextType.BotDM];
-  existing.get('admin').defaultMemberPermissions = null;
   existing.get('balance').defaultMemberPermissions = '0';
   existing.get('balance').contexts = [InteractionContextType.Guild];
   existing.set('old-p', { id: 'old-p', name: 'p', type: ApplicationCommandType.ChatInput });
+  existing.set('old-admin', { id: 'old-admin', name: 'admin', type: ApplicationCommandType.ChatInput });
   existing.set('other', { id: 'other', name: 'other', type: ApplicationCommandType.ChatInput });
   await ctx.registerEncounterSlashCommands({ commands });
-  assert.deepEqual(calls, ['fetch', 'fetch', 'edit:pokemon', 'edit:fish', 'edit:balance', 'edit:admin', 'delete:old-p']);
-  assert.equal(existing.get('admin').defaultMemberPermissions, '0');
-  assert.deepEqual(Array.from(existing.get('admin').contexts), [InteractionContextType.Guild]);
+  assert.deepEqual(calls, ['fetch', 'fetch', 'edit:pokemon', 'edit:fish', 'edit:balance', 'delete:old-p', 'delete:old-admin']);
+  assert.equal(existing.has('old-admin'), false);
   assert.equal(existing.get('balance').defaultMemberPermissions, null);
   assert.deepEqual(Array.from(existing.get('balance').contexts), [
     InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel,
@@ -1258,6 +1257,37 @@ test('slash registration only fetches once and writes new or changed commands', 
   await ctx.registerEncounterSlashCommands({ commands });
   assert.deepEqual(calls, []);
   assert.match(errors[0][0], /skipping registration/);
+});
+
+test('retired admin slash deletion failures are logged and retried without affecting other commands', async () => {
+  const calls = [];
+  const errors = [];
+  const existing = new Map([
+    ['admin', { id: 'admin', name: 'admin', type: ApplicationCommandType.ChatInput }],
+    ['owner', { id: 'owner', name: 'owner', type: ApplicationCommandType.ChatInput }],
+  ]);
+  const ctx = vm.createContext({
+    ApplicationCommand, ApplicationCommandOptionType, ApplicationCommandType, InteractionContextType,
+    slashEncounterCommandIds: new Map(), console: { log: () => {}, error: (...args) => errors.push(args) },
+  });
+  vm.runInContext(extract(indexSource, 'const ADDITIONAL_SLASH_COMMANDS =', '\nasync function handleSlashCommand('), ctx);
+  vm.runInContext(extract(indexSource, 'function normalizeSlashCommandOptions(', "\nclient.once('clientReady'"), ctx);
+  const commands = {
+    fetch: async () => existing,
+    create: async (command) => ({ id: command.name }),
+    delete: async (id) => {
+      calls.push(id);
+      if (id === 'admin' && calls.length === 1) throw new Error('Discord unavailable');
+      existing.delete(id);
+    },
+  };
+  await ctx.registerEncounterSlashCommands({ commands });
+  assert.deepEqual(calls, ['admin', 'owner']);
+  assert.match(errors[0][0], /Failed to remove global \/admin/);
+  assert.equal(existing.has('owner'), false);
+  await ctx.registerEncounterSlashCommands({ commands });
+  assert.deepEqual(calls, ['admin', 'owner', 'admin']);
+  assert.equal(existing.has('admin'), false);
 });
 
 test('slash dispatch only handles supported commands and respects bans', async () => {
@@ -1291,13 +1321,15 @@ test('slash dispatch only handles supported commands and respects bans', async (
   listener(pokemonAdmin);
   listener(makeInteraction('other', 'player'));
   listener(makeInteraction('pokemon', 'banned'));
+  for (const name of ['admin', 'admingive', 'adminboss', 'owner']) listener(makeInteraction(name, 'player'));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls.slice(0, 5), [
     'encounter:pokemon', 'encounter:fish', 'command:quest', 'command:fish', 'command:pokemon',
   ]);
   assert.match(calls[5].content, /banned/);
   assert.equal(calls[5].flags, MessageFlags.Ephemeral);
-  assert.equal(calls.length, 6);
+  assert.deepEqual(calls.slice(6), ['command:admin', 'command:admingive', 'command:adminboss', 'command:owner']);
+  assert.equal(calls.length, 10);
 });
 
 test('slash commands reuse prefix routing, arguments, bans, throttling and interactive messages', async () => {
@@ -4950,9 +4982,10 @@ test('admin DM failures do not prevent optional channel logging', async () => {
   assert.match(errors[0][0], /Failed to DM admin command.*1514082847609061541/);
 });
 
-test('slash admin attempts are logged before validation and not duplicated by prefix routing', async () => {
+test('retired admin slash attempts are logged and rejected without prefix routing', async () => {
   const logged = [];
   const routed = [];
+  const replies = [];
   const user = { id: 'trainer', username: 'Trainer' };
   const ctx = vm.createContext({
     PREFIX: '.', MessageFlags, Collection,
@@ -4968,20 +5001,27 @@ test('slash admin attempts are logged before validation and not duplicated by pr
     commandName, user, channel, guild: { id: 'guild', name: 'Server' },
     options: { getString: () => args, getUser: () => null },
     deferReply: async () => {}, editReply: async () => ({}), followUp: async () => ({}),
-    reply: async () => {},
+    reply: async (payload) => replies.push(payload),
   });
   await ctx.handleSlashCommand(interaction('admin', 'pc'));
   assert.equal(logged.length, 1);
   assert.equal(logged[0].content, '/admin pc');
-  assert.equal(routed.length, 1);
-  assert.equal(routed[0].adminCommandLogged, true);
+  assert.equal(routed.length, 0);
+  assert.match(replies[0].content, /Use `\.admin` instead/);
+  assert.equal(replies[0].flags, MessageFlags.Ephemeral);
   await ctx.handleSlashCommand(interaction('admin', 'pc', null));
   assert.equal(logged.length, 2);
-  assert.equal(routed.length, 1);
+  assert.equal(routed.length, 0);
+  assert.equal(replies.length, 2);
+  for (const command of ['admingive', 'adminboss', 'owner']) {
+    await ctx.handleSlashCommand(interaction(command, 'pc'));
+    assert.match(replies.at(-1).content, new RegExp(`Use \`\\.${command}\` instead`));
+    assert.equal(replies.at(-1).flags, MessageFlags.Ephemeral);
+  }
   await ctx.handleSlashCommand(interaction('quest', 'status'));
   assert.equal(logged.length, 2);
-  assert.equal(routed.length, 2);
-  assert.equal(routed[1].adminCommandLogged, false);
+  assert.equal(routed.length, 1);
+  assert.equal(routed[0].adminCommandLogged, false);
 });
 
 test('prefix admin attempts are logged independently of channel logging and slash deduplication', () => {
